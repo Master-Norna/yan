@@ -159,8 +159,7 @@ async function workToggleEditor() {
     const position = draft.office ? workOfficePosition() : null;
     workDrafts.delete(tab.path);
     await workActivate(work.active);
-    if (work.tabs[work.active] === tab && viewerHost === "stage" && viewerSource?.file === tab.path)
-      workRestoreOfficePosition(position);
+    if (work.tabs[work.active] === tab && viewerHost === "stage" && viewerSource?.file === tab.path) workRestoreOfficePosition(position);
     return;
   }
   const scope = { workdir: work.root, path: tab.path, roam: false };
@@ -774,8 +773,9 @@ function workActivate(index, trigger = null) {
   if (!tab || !work.open) return;
   const previous = work.tabs[work.active],
     draft = previous && !previous.diff && workDrafts.get(previous.path);
-  if (draft?.office && viewerHost === "stage" && viewerSource?.file === previous.path && $("#fileViewerStage [data-office-field]"))
+  if (draft?.office && viewerHost === "stage" && viewerSource?.file === previous.path && $("#fileViewerStage [data-office-field]")) {
     draft.office.position = workOfficePosition();
+  }
   work.active = index;
   workPaint();
   if (tab.diff) {
