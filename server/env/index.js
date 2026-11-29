@@ -16,6 +16,7 @@ const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { spawn, execFileSync } = require("node:child_process");
 const PACKS = require("./packs.js");
+const { droppedPackages } = require("./package-names.js");
 const { pickSource } = require("../mirror.js");
 
 const PYTHON = "3.12",
@@ -164,8 +165,8 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
     const pipPackages = unique([...chosen.flatMap(pack => pack.pip || []), ...pip]),
       npmPackages = unique([...chosen.flatMap(pack => pack.npm || []), ...npm]),
       // 上回装了、这回不要的：去掉仍被别组或「另装」用着的
-      pipDrop = unique([...dropped.flatMap(pack => pack.pip || []), ...(before?.pip || [])]).filter(name => !pipPackages.includes(name)),
-      npmDrop = unique([...dropped.flatMap(pack => pack.npm || []), ...(before?.npm || [])]).filter(name => !npmPackages.includes(name)),
+      pipDrop = droppedPackages([...dropped.flatMap(pack => pack.pip || []), ...(before?.pip || [])], pipPackages, "pip"),
+      npmDrop = droppedPackages([...dropped.flatMap(pack => pack.npm || []), ...(before?.npm || [])], npmPackages, "npm"),
       env = { ...process.env, ...uvVars(m) },
       npmEnv = { ...process.env, npm_config_prefix: d.node, npm_config_registry: m.npm, npm_config_cache: path.join(d.cache, "npm") },
       python = path.join(d.py, "Scripts", "python.exe");
