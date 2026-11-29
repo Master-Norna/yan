@@ -176,7 +176,7 @@ function insideSkills(raw, conversation) {
   return `${normalizeWorkPath(full).toLowerCase()}/`.startsWith(`${normalizeWorkPath(skills).toLowerCase()}/`);
 }
 
-/** 交审查模型判：准即返回 null 照做（step.reviewed 记下，带 kind 供同类外发计数），驳即交回结果。出错退回没开审查时的样子 @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx @param {{ why: string, kind?: string, label?: string }} flag */
+/** 交审查模型判：准即返回 null 照做（step.reviewed 记下，带 kind 供同类外发计数），驳即交回结果。出错不执行标疑的步骤 @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx @param {{ why: string, kind?: string, label?: string }} flag */
 async function reviewGate(step, args, ctx, flag) {
   const key = `${ctx.assistant.id}|${step.scope || ""}`,
     tally = reviewTally.get(key) || { streak: 0, total: 0 };
@@ -301,7 +301,7 @@ async function askReviewer(step, args, ctx, flag) {
       ).trim();
   if (reviewWord(await ask(prompt("review.quick"), 1500)).startsWith("准")) return { ok: true, why: "" };
   const said = reviewWord(await ask(prompt("review.reason"), 3000));
-  // 首字既不是准也不是驳（写空了、答非所问）：当审查出错，退回照规则，不拿它当驳
+  // 首字既不是准也不是驳（写空了、答非所问）：当审查出错，不拿它当准或驳
   if (!/^[准驳]/.test(said)) throw Error("审查模型没给出准或驳");
   return { ok: said.startsWith("准"), why: said.replace(/^[准驳][\s*_`"'：:，,。.、」』”’】\])）]*/, "").slice(0, 120) };
 }
