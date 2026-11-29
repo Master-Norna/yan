@@ -143,6 +143,7 @@ function bindPresetEvents() {
       if (!(await askConfirm({ title: t`删除预设「${preset.name}」？`, body: t("选用它的对话将回到本色。"), ok: t("删除") }))) return;
       store.settings.presets = store.settings.presets.filter(item => item !== preset);
       if (store.settings.presetId === preset.id) store.settings.presetId = "";
+      for (const group of store.settings.groups) if (group.presetId === preset.id) group.presetId = "";
       for (const c of store.conversations)
         if (c.presetId === preset.id) {
           c.presetId = "";

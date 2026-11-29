@@ -233,8 +233,22 @@ function mcpFormConfig(form, previous) {
     ...(value("note") ? { note: value("note") } : {})
   };
 }
+// 只迁移明确的改名；JSON 整体替换无从判断改名，按移除处理。全给的 null 不变。
+function syncPresetMcpReferences(before, after, renamed = "", replacement = "") {
+  for (const preset of store.settings.presets) {
+    if (!preset.mcp) continue;
+    preset.mcp = [
+      ...new Set(
+        preset.mcp
+          .map(name => (renamed && name === renamed ? replacement : name))
+          .filter(name => !Object.hasOwn(before, name) || Object.hasOwn(after, name))
+      )
+    ];
+  }
+}
 function bindMcpEvents() {
-  const commit = (servers, restart = []) => {
+  const commit = (servers, restart = [], renamed = "", replacement = "") => {
+    syncPresetMcpReferences(mcpUserConfigs(), servers, renamed, replacement);
     store.settings.mcpServers = servers;
     saveStore();
     for (const name of restart) delete mcp.servers[name];
@@ -354,7 +368,7 @@ function bindMcpEvents() {
         : { ...mcpUserConfigs(), [name]: config };
       mcpEditing = null;
       delete mcp.servers[before];
-      commit(servers, [name]);
+      commit(servers, [name], before, name);
     } catch (problem) {
       error.textContent = String(problem.message || problem);
     }
