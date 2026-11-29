@@ -139,13 +139,20 @@ defineTool({
     step.date = c.updatedAt || c.createdAt;
     if (c.id === conversation.id) return { ok: false, content: t("这是当前对话，无需读取"), display: "当前对话" };
     const lines = c.messages.filter(m => (m.role === "user" || m.role === "assistant") && (m.content || m.attachments?.length));
-    const offset = Math.max(1, Number(args.offset) || 1),
-      limit = clampNumber(Number(args.limit), 40, 1, 100),
+    const offset = Math.max(1, Math.floor(Number(args.offset) || 1)),
+      charOffset = Math.max(1, Math.floor(Number(args.char_offset) || 1)),
+      limit = args.char_offset == null ? Math.floor(clampNumber(Number(args.limit), 40, 1, 100)) : 1,
       slice = lines.slice(offset - 1, offset - 1 + limit);
     const body = slice
       .map((m, i) => {
         const text = String(m.content || t("（附件）")).trim();
-        return `${offset + i}. 【${m.role === "user" ? t("用户") : t("助手")}】${text.length > CONVERSATION_MESSAGE_CHARS ? `${text.slice(0, CONVERSATION_MESSAGE_CHARS)}…` : text}`;
+        let start = Math.min(text.length, charOffset - 1);
+        if (/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(start - 1, start + 1))) start--;
+        let end = Math.min(text.length, start + CONVERSATION_MESSAGE_CHARS);
+        if (/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(end - 1, end + 1))) end--;
+        const part = text.slice(start, end),
+          more = end < text.length ? `…（本条共 ${text.length} 字符，续读 offset=${offset + i}, char_offset=${end + 1}）` : "";
+        return `${offset + i}. 【${m.role === "user" ? t("用户") : t("助手")}】${start ? `［从字符 ${start + 1} 起］` : ""}${part}${more}`;
       })
       .join("\n\n");
     const end = offset - 1 + slice.length;
