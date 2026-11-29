@@ -123,7 +123,7 @@ const DOCUMENT_LIST_LIMIT = 60;
 /** @param {Step} step */
 function documentList(step, docs) {
   const attached = docs.filter(d => !d.archive && d.kind !== "skill"),
-    skills = docs.filter(d => d.kind === "skill" && !d.manual),
+    skills = docs.filter(d => d.kind === "skill"),
     archived = docs.filter(d => d.archive).sort((a, b) => new Date(b.modifiedAt || 0).getTime() - new Date(a.modifiedAt || 0).getTime());
   step.title ||= t("可读文档");
   // 同名的标上大小，模型与人都分得清是哪一件（名字一样的两件，光看名字没法指）
@@ -159,8 +159,15 @@ function availableDocuments(conversation) {
     seen.add(`arc:${entry.path}`);
     docs.push({ name: entry.name, archive: entry.path, size: entry.size, modifiedAt: entry.modifiedAt, kind: "archive" });
   }
+  // 只凭点名的技能不参加自动匹配；这一问点名后才可继续翻它的参考。
+  const named = new Set(
+    (conversation?.messages || [])
+      .findLast(message => message.role === "user")
+      ?.attachments?.filter(file => file.skill)
+      .map(file => file.skill.toLowerCase()) || []
+  );
   for (const doc of skillDocuments())
-    if (!seen.has(`skill:${doc.name}`)) {
+    if ((!doc.manual || named.has(doc.skill.toLowerCase())) && !seen.has(`skill:${doc.name}`)) {
       seen.add(`skill:${doc.name}`);
       docs.push(doc);
     }
