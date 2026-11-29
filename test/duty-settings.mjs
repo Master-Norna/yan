@@ -78,6 +78,14 @@ await evalJs(
   `(i => { i.value = "fake-review"; i.dispatchEvent(new Event("input")); })(document.querySelector('[data-duty="review"] [data-duty-field="model"]')); true`
 );
 
+// 点击题头、空白和提示时，不应触发供应商按钮。
+check(
+  "点击审查接口栏空白不改接口或地址",
+  await evalJs(
+    `(() => { const b = document.querySelector('[data-duty="review"] [data-duty-api="siliconflow"]'); const before = JSON.stringify(__yanState().settings.dutyReview); b.parentElement.parentElement.click(); return before === JSON.stringify(__yanState().settings.dutyReview); })()`
+  )
+);
+
 // 审查可走 ChatGPT 订阅：账号一行代替地址与 Key，有模型即算配好；换回去，地址与 Key 还在
 await evalJs(`document.querySelector('[data-duty="review"] [data-duty-api="chatgpt"]').click(); true`);
 await sleep(200);
