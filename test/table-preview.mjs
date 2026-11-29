@@ -73,10 +73,11 @@ try {
       await shut();
     }
     await open("小表.csv");
-    check(
-      "CSV/TSV 文件网格有横竖边界",
-      await evalJs(`(() => { const cell = document.querySelector("#fileViewerStage .file-viewer-table td"), css = getComputedStyle(cell); return css.borderLeftStyle === "solid" && css.borderRightWidth === "1px" && css.borderBottomWidth === "1px"; })()`)
-    );
+    const csvGrid = await evalJs(`(() => {
+      const cell = document.querySelector("#fileViewerStage .file-viewer-table td"), css = getComputedStyle(cell);
+      return css.borderLeftStyle === "solid" && css.borderRightWidth === "1px" && css.borderBottomWidth === "1px";
+    })()`);
+    check("CSV/TSV 文件网格有横竖边界", csvGrid);
     const small = JSON.parse(
       await evalJs(`(() => {
       const stage = document.querySelector("#fileViewerStage"), paper = stage.querySelector(".file-viewer-fit"), box = paper.getBoundingClientRect();
