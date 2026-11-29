@@ -15,6 +15,7 @@ function section(file, from, to) {
 const downloads = [
   section("03-ui-utils.js", "function downloadHref(", "// 把正文里的某条消息滚到视口"),
   section("03-ui-utils.js", "function localISO(", "// 汉字数字"),
+  section("01-store/90-open.js", "async function storeBridge(", "async function switchStoreRoot("),
   section("13-files/00-ingest.js", "async function downloadAttachment("),
   section("13-files/15-refs.js", "function localFileUrl(", "/** 一答的正文"),
   section("13-files/20-viewer.js", "function skillFileUrl(", "async function viewerReader("),
@@ -64,6 +65,7 @@ function setup(overrides = {}) {
     AbortSignal,
     t: (text, ...values) => (typeof text === "string" ? text : text.reduce((s, part, i) => s + part + (values[i] ?? ""), "")),
     toast: message => notices.push(message),
+    bootstrap: { store: { root: "A" } },
     bridge: async () => ({ has: [] }),
     getAttachment: async () => null,
     attachmentBlob: file => new Blob([file.data]),
@@ -99,12 +101,27 @@ test("磁盘附件留空 download，由服务端给原名，不回收同源 URL"
     bridge: async (path, body) => {
       assert.equal(path, "/api/files/has");
       assert.equal(body.ids[0], "附件 &1");
+      assert.equal(body.root, "A");
       return { has: ["附件 &1"] };
     },
     getAttachment: () => assert.fail("磁盘原件不读进页面")
   });
   await run.context.downloadAttachment("附件 &1");
   assert.deepEqual(run.clicks, [{ href: `/api/files/raw?id=${encodeURIComponent("附件 &1")}&download=1`, name: "" }]);
+  run.noRecycle();
+});
+
+test("附件探测跨过换根时不下载旧原件或读取浏览器暂存", async () => {
+  const gate = Promise.withResolvers(),
+    run = setup({
+      bridge: () => gate.promise,
+      getAttachment: () => assert.fail("换根后不应读取旧附件")
+    });
+  const pending = run.context.downloadAttachment("old");
+  run.context.bootstrap.store = { root: "B" };
+  gate.resolve({ has: ["old"] });
+  await pending;
+  assert.deepEqual(run.clicks, []);
   run.noRecycle();
 });
 
