@@ -88,7 +88,7 @@ function presetFormHtml(preset) {
 // 复制配置而不复制身份，白名单各自独立；新卡接着走已有编辑入口。
 /** @param {Preset} preset */
 function duplicatePreset(preset) {
-  return normalizePreset({ ...preset, id: uid(), name: `${preset.name} · ${t("复制")}`.slice(0, 24) });
+  return normalizePreset({ ...preset, id: uid(), name: `${preset.name.slice(0, 24 - t("复制").length - 3)} · ${t("复制")}` });
 }
 function policyName(policy) {
   return { ask: t("问而后行"), review: t("审而后行"), auto: t("径行") }[policy] || "";
