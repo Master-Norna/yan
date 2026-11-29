@@ -244,6 +244,13 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
       from = body.dir ? await ownSkillDir(body.dir, root) : "",
       clash = (await listSkills(root)).find(skill => skill.name.toLowerCase() === name.toLowerCase());
     if (clash && (await fs.promises.realpath(clash.dir)) !== from) throw Error(`已有一份叫「${name}」`);
+    const old = from ? await fs.promises.readFile(path.join(from, SKILL_FILE), "utf8") : "",
+      head = /^﻿?---\r?\n([\s\S]*?)\r?\n---/.exec(old)?.[1] || "",
+      // 留下的几项：按「顶格的 key:」分段，name / description 连同它们的续行一并换掉
+      kept = head.split(/\r?\n(?=[A-Za-z][\w-]*:)/).filter(entry => entry.trim() && !/^(name|description):/.test(entry));
+    const file = `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\n${kept.map(entry => `${entry}\n`).join("")}---\n\n${text.trim()}\n`;
+    const bytes = Buffer.byteLength(file, "utf8");
+    if (bytes > SKILL_READ_LIMIT) throw Error(`文件过大（${Math.round(bytes / 1024)} KB）`);
     let dir = from || path.join(home, name);
     if (!from) {
       // 独占创建：失效链接和并发新建也不能被当作空目录。
@@ -258,11 +265,6 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
           () => from
         );
     }
-    const old = from ? await fs.promises.readFile(path.join(dir, SKILL_FILE), "utf8").catch(() => "") : "",
-      head = /^﻿?---\r?\n([\s\S]*?)\r?\n---/.exec(old)?.[1] || "",
-      // 留下的几项：按「顶格的 key:」分段，name / description 连同它们的续行一并换掉
-      kept = head.split(/\r?\n(?=[A-Za-z][\w-]*:)/).filter(entry => entry.trim() && !/^(name|description):/.test(entry));
-    const file = `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\n${kept.map(entry => `${entry}\n`).join("")}---\n\n${text.trim()}\n`;
     await fs.promises.writeFile(path.join(dir, SKILL_FILE), file);
     return { dir };
   });
