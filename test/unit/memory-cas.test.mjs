@@ -302,3 +302,37 @@ test("remember 删除落盘失败：不得误报已删去，也不能解引用�
   assert.match(result.content, /还没写进存储目录/);
   assert.doesNotMatch(result.content, /已删去/);
 });
+
+test("remember：本页相同的正文仍须确认落盘", async () => {
+  const f = setup();
+  f.store.memory.items = [item("m1", "偏好", "新正文")];
+  const memory = new Map([["偏好", f.memoryStamp(f.store.memory.items[0])]]);
+  const ctx = { memory, memoryUpdates: new Map(), conversation: { id: "c1" } };
+  f.setFlush(async () => false);
+  assert.equal((await f.TOOLS.get("remember").run({}, { category: "偏好", text: "新正文" }, ctx)).display, "待落盘");
+  f.setFlush(async () => true);
+  assert.equal((await f.TOOLS.get("remember").run({}, { category: "偏好", text: "新正文" }, ctx)).ok, true);
+});
+
+test("无基准时待确认的删除遇到磁盘同类须回报冲突", () => {
+  const f = load(["mergeConfig", "notePendingMemory", "takeMemoryClash", "store"]);
+  f.store.memory.items = [];
+  f.notePendingMemory("偏好");
+  f.mergeConfig(meta([item("m1", "偏好", "磁盘正文")]));
+  assert.equal(f.takeMemoryClash("偏好"), "磁盘正文");
+});
+
+test("remember：等待落盘时本页同类被删，不报成功或解引用空值", async () => {
+  const f = setup();
+  f.store.memory.items = [item("m1", "偏好", "旧正文")];
+  const memory = new Map([["偏好", f.memoryStamp(f.store.memory.items[0])]]);
+  f.setFlush(async () => {
+    f.store.memory.items = [];
+    return true;
+  });
+  const result = await f.TOOLS.get("remember").run({}, { category: "偏好", text: "新正文" }, {
+    memory, memoryUpdates: new Map(), conversation: { id: "c1" }
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.content, /已删去/);
+});

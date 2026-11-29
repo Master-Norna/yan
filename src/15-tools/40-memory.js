@@ -24,26 +24,24 @@ defineTool({
         display: "记忆已变化"
       };
     }
-    const did = writeMemory(category, args.text);
-    memoryUpdates?.set(category, memoryStamp(memoryOf(category)));
-    let flushed = true;
-    if (did) {
-      notePendingMemory(category);
-      saveStore();
-      // 本页的版本核对挡不住别的浏览器：真落盘时若那边也改过这一类，磁盘上的留作正本，把最新正文交回重写
-      // （见 01-store/20-config.js 的 mergeMemoryItems）。写不成（桥接不在、超时）时判不了冲突，
-      // 但也不能报「已写入」——这一答里按新内容算，落盘留给退避重试，回话里说清
-      flushed = await flushConfig();
-      const clash = takeMemoryClash(category);
-      if (clash !== null) {
-        memoryUpdates?.set(category, memoryStamp(memoryOf(category)));
-        refreshMemorySettings();
-        return {
-          ok: false,
-          content: `「${category}」在别处改过，没有写入。请以以下最新内容为基础重新修改：\n${clash || "（此类已删去）"}`,
-          display: "记忆已变化"
-        };
-      }
+    const did = writeMemory(category, args.text),
+      wanted = memoryStamp(memoryOf(category));
+    memoryUpdates?.set(category, wanted);
+    // 即使本页没有变化，也须确认此前未落盘的记忆；删空后重试同理。
+    notePendingMemory(category);
+    if (did) saveStore();
+    const flushed = await flushConfig(),
+      clash = takeMemoryClash(category),
+      current = memoryOf(category);
+    // 落盘等待期间，本页其他对话或设置也可能改过这一类。
+    if (clash !== null || memoryStamp(current) !== wanted) {
+      memoryUpdates?.set(category, memoryStamp(current));
+      refreshMemorySettings();
+      return {
+        ok: false,
+        content: `「${category}」在别处改过，没有写入。请以以下最新内容为基础重新修改：\n${current?.text || "（此类已删去）"}`,
+        display: "记忆已变化"
+      };
     }
     refreshMemorySettings();
     if (did === "delete") {
@@ -57,7 +55,10 @@ defineTool({
         };
       return { ok: true, content: t`已删去「${category}」`, display: "删去" };
     }
-    if (!did) return { ok: true, content: t`「${category}」没有变`, display: "未变" };
+    if (!did) {
+      if (!flushed) return { ok: false, content: `「${category}」本页没有变，但尚未确认落盘。`, display: "待落盘" };
+      return { ok: true, content: t`「${category}」没有变`, display: "未变" };
+    }
     if (!flushed)
       return {
         ok: true,

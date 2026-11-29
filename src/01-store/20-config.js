@@ -409,7 +409,7 @@ function mergeConfig(config) {
   for (const category of pendingMemoryWrites) {
     const diskItem = disk.memory.items.find(item => item.category === category),
       localItem = store.memory.items.find(item => item.category === category);
-    if (diskItem && localItem && diskItem.text !== localItem.text) noteMemoryClash(category, diskItem);
+    if (diskItem && diskItem.text !== localItem?.text) noteMemoryClash(category, diskItem);
   }
   store.memory = normalizeMemory({
     items: [

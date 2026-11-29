@@ -91,7 +91,9 @@ test("主模型同一答内可连续修改、增加、删除；成功结果给�
   assert.equal(deleted.ok, false, "存储目录未确认落盘，删除不应报告成功");
   assert.match(deleted.content, /还没写进存储目录/);
   assert(!f.memory().items.some(item => item.category === "计划"));
-  assert.equal((await f.write(seen, "", "计划")).ok, true);
+  const retry = await f.write(seen, "", "计划");
+  assert.equal(retry.ok, false, "重复删除仍须确认落盘");
+  assert.equal(retry.display, "待落盘");
 });
 
 for (const change of ["edit", "delete", "recreate", "add"])
