@@ -207,7 +207,10 @@ test("浏览器暂存与内存缓存的同 id 附件按存储根隔离", async (
     [f.attachmentSpillKey("A", "same"), { id: f.attachmentSpillKey("A", "same"), data: "A" }],
     [f.attachmentSpillKey("B", "same"), { id: f.attachmentSpillKey("B", "same"), data: "B" }]
   ]);
-  f.setup(async () => ({}), async (_mode, operation) => operation({ get: key => shelf.get(key) }));
+  f.setup(
+    async () => ({}),
+    async (_mode, operation) => operation({ get: key => shelf.get(key) })
+  );
   assert.equal((await f.getAttachment("same")).data, "A");
   f.move("B");
   assert.equal((await f.getAttachmentMeta("same")).data, "B");
