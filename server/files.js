@@ -241,11 +241,12 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute }
       for (const name of fs.readdirSync(dir)) {
         const id = name.split(".")[0],
           validId = ID.test(id),
-          temp = name.endsWith(".tmp") && (!validId || name !== `${id}.tmp`);
+          generation = /^\.v-\d+-[a-z0-9]+(?:\.[a-z0-9]{1,10})?$/i.test(name.slice(id.length)),
+          temp = name.endsWith(".tmp") && !generation && (!validId || name !== `${id}.tmp`);
         if (!temp && !validId) continue;
         if (!temp && keep.has(id)) {
           // 旧版原件仍可能被本机程序打开。只有新式换版孤件、且确定不是当前提交的那份时才清。
-          if (!/^\.v-\d+-[a-z0-9]+(?:\.[a-z0-9]{1,10})?$/i.test(name.slice(id.length))) continue;
+          if (!generation) continue;
           const meta = readMeta(dir, id);
           if (!meta || rawFileOf(dir, id, meta) === name) continue;
         }
