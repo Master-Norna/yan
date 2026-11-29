@@ -59,8 +59,8 @@ function landing(title, line) {
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title} · 言</title><style>html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#fbfaf6;color:#292724;font-family:"Noto Serif SC","Songti SC","STSong",serif}@media(prefers-color-scheme:dark){body{background:#1e1c19;color:#e6e1d6}}main{text-align:center;letter-spacing:.06em}.seal{display:inline-grid;place-items:center;width:34px;height:34px;border:1px solid #9b5540;color:#9b5540;font-size:18px;transform:rotate(-3deg)}h1{margin:18px 0 8px;font-weight:500;font-size:24px}p{margin:0;opacity:.6;font-size:13px}</style></head><body><main><span class="seal">言</span><h1>${title}</h1><p>${line}</p></main></body></html>`;
 }
 
-/** @param {{ home: () => string }} options 存储根 */
-module.exports = function createChatgpt({ home }) {
+/** @param {{ home: () => string, route?: typeof jsonRoute }} options 存储根 */
+module.exports = function createChatgpt({ home, route = jsonRoute }) {
   const file = () => path.join(home(), "ChatGPT 登录.json");
   /** @returns {{ hostId?: string, clientId?: string, email?: string, tokens?: { access_token: string, refresh_token: string, id_token?: string, expires_at: number } }} */
   function load() {
@@ -307,9 +307,9 @@ module.exports = function createChatgpt({ home }) {
   const levels = model => levelsByModel.get(model) || [];
 
   const routes = {
-    "POST /api/chatgpt/login": jsonRoute(startLogin),
-    "POST /api/chatgpt/status": jsonRoute(status),
-    "POST /api/chatgpt/logout": jsonRoute(logout)
+    "POST /api/chatgpt/login": route(startLogin),
+    "POST /api/chatgpt/status": route(status),
+    "POST /api/chatgpt/logout": route(logout)
   };
   const provider = {
     needsBaseUrl: false,
