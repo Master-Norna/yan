@@ -4,7 +4,7 @@
 // 每一问只多背一张目录。接一个没见过的服务只需在设置里添一条配置，这里不用改
 /**
  * @typedef {{ name: string, title?: string, description?: string, inputSchema: Record<string, any>, annotations?: Record<string, any> }} McpToolSpec
- * @typedef {{ ok: boolean, error?: string, tools?: McpToolSpec[], instructions?: string, server?: Record<string, any> }} McpServerState
+ * @typedef {{ ok: boolean, pending?: boolean, error?: string, tools?: McpToolSpec[], instructions?: string, server?: Record<string, any> }} McpServerState
  */
 // 一个服务的工具定义超过这么多字就按需给（配置里写 load: "inline" 或 "lazy" 可以指定）
 const MCP_INLINE_LIMIT = 12000;
@@ -43,12 +43,13 @@ function mcpReady(restart = []) {
   mcp.waitWarned = false;
   // 空清单也报给桥接：停用最后一个服务后，旧会话要靠这一回报才会关掉（见 server/mcp/index.js 的 drop）。
   // 不会因此多报——清单没变的调用在上面就返回了
-  const loading = bridge("/api/mcp/list", { servers, restart }, AbortSignal.timeout(90000))
+  const loading = bridge("/api/mcp/list", { servers, restart, partial: true }, AbortSignal.timeout(90000))
     .then(
       data => {
         if (mcp.loading !== loading) return;
         mcp.servers = data.servers || {};
-        if (Object.values(mcp.servers).some(state => !state.ok)) mcp.retryAt = Date.now() + 30000;
+        if (Object.values(mcp.servers).some(state => state.pending)) mcp.retryAt = Date.now() + 1000;
+        else if (Object.values(mcp.servers).some(state => !state.ok)) mcp.retryAt = Date.now() + 30000;
       },
       error => {
         if (mcp.loading !== loading) return;
@@ -62,6 +63,10 @@ function mcpReady(restart = []) {
       mcp.loading = null;
       registerMcpTools();
       renderMcpStatus();
+      if (Object.values(mcp.servers).some(state => state.pending))
+        setTimeout(() => {
+          if (mcp.key === key && !mcp.loading && Object.values(mcp.servers).some(state => state.pending)) void mcpReady();
+        }, 1100);
     });
   mcp.loading = loading;
   return loading;
@@ -69,7 +74,7 @@ function mcpReady(restart = []) {
 // 首问等一个短窗口；慢或坏掉的外部服务不应挡住内置工具与正文。
 async function mcpForTurn() {
   const loading = mcpReady();
-  if (!mcp.loading) return loading;
+  if (!mcp.loading || Object.values(mcp.servers).some(state => state.ok)) return;
   let timer;
   const ready = await Promise.race([loading.then(() => true), new Promise(resolve => (timer = setTimeout(() => resolve(false), 10000)))]);
   clearTimeout(timer);
@@ -496,7 +501,7 @@ function mcpConfigReport(reveal = false) {
       state = mcp.servers[name],
       status = config.disabled
         ? t("停用")
-        : !state
+        : !state || state.pending
           ? t("未连")
           : state.ok
             ? t`已连接 · ${state.tools.length} 件工具${mcp.lazy.includes(name) ? t("（按需给）") : ""}`
