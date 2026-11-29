@@ -27,13 +27,25 @@ else {
     const kv = /^([A-Za-z][\w-]*):[ \t]*(.*)$/.exec(lines[i]);
     if (!kv) continue;
     let value = kv[2].trim();
-    if (/^[|>][+-]?$/.test(value)) {
-      const block = [];
-      while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) block.push(lines[++i].trim());
-      value = value[0] === "|" ? block.join("\n") : block.join(" ");
-    } else if (/^(["']).*\1$/.test(value)) value = value.slice(1, -1);
-    else while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) value += ` ${lines[++i].trim()}`;
-    meta[kv[1]] = value.trim();
+    // 行尾注释只在引号之外；双引号与单引号先各认自己的转义。
+    const double = /^("(?:\\.|[^"\\])*")(?:\s+#.*)?$/.exec(value),
+      single = /^'((?:''|[^'])*)'(?:\s+#.*)?$/.exec(value);
+    if (double) {
+      try {
+        value = JSON.parse(double[1]);
+      } catch {
+        value = double[1].slice(1, -1);
+      }
+    } else if (single) value = single[1].replace(/''/g, "'");
+    else {
+      value = value.replace(/(?:^|\s+)#.*$/, "").trim();
+      if (/^[|>][+-]?$/.test(value)) {
+        const block = [];
+        while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) block.push(lines[++i].trim());
+        value = value[0] === "|" ? block.join("\n") : block.join(" ");
+      } else while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) value += " " + lines[++i].trim();
+    }
+    meta[kv[1]] = String(value).trim();
   }
 }
 const body = head ? text.slice(head[0].length) : text;
