@@ -403,7 +403,18 @@ function mcpResultText(result, names = []) {
               ? (item.resource.text ?? t`[资源 ${item.resource.uri}（${item.resource.mimeType || t("二进制")}）]`)
               : JSON.stringify(item)
   );
-  if (!parts.length && result.structuredContent) parts.push(JSON.stringify(result.structuredContent, null, 2));
+  if (result.structuredContent !== undefined) {
+    const compact = JSON.stringify(result.structuredContent);
+    const duplicate = (result.content || []).some(item => {
+      if (item.type !== "text") return false;
+      try {
+        return JSON.stringify(JSON.parse(item.text)) === compact;
+      } catch {
+        return false;
+      }
+    });
+    if (!duplicate) parts.push(JSON.stringify(result.structuredContent, null, 2));
+  }
   return parts.join("\n\n") || t("（无输出）");
 }
 // 设置里那份 MCP 配置也在模型手里：能看、能改——与设置页改的是同一份 store.settings.mcpServers，存在 配置.json，
