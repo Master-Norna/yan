@@ -1,5 +1,5 @@
 // Office 编辑只暴露可独立写回的文字与单元格，不将抽出的 Markdown 当原件。
-/** @typedef {{part:string,label:string,value:string,related:string[],set:(value:string)=>void}} OfficeField */
+/** @typedef {{part:string,label:string,value:string,related:string[],source?:string,set:(value:string)=>void}} OfficeField */
 // ODF 的空白不按 XML 原样显示：段落首尾的空白与连续空格会被折叠，额外的空格要用 <text:s text:c="n"/>
 // 表示（ODF 1.3 §6.1.2–6.1.3）。读只认由纯文字与 text:s 组成的段落——文字里带首尾/连续空格、tab、
 // 换行或别的元素就返回 null，不开放这一段，免得把显示值读歪；写把空格一律编成 text:s，文字节点里不留空格，
@@ -39,11 +39,11 @@ function officeEditorModel(parts, extension) {
   /** @type {OfficeField[]} */
   const fields = [];
   let chars = 0;
-  const add = (part, label, value, set, related = []) => {
+  const add = (part, label, value, set, related = [], source = undefined) => {
     if (/[\u0000-\u001f]/.test(value)) return;
     chars += value.length;
     if (fields.length >= 2000 || chars > 200000) throw Error(t("可编辑项目过多，请使用本机程序"));
-    fields.push({ part, label, value, set, related });
+    fields.push({ part, label, value, set, related, source });
   };
   const simpleText = node => node && !node.children.length && !/[\u0000-\u001f]/.test(node.textContent);
   const replaceText = (node, value) => {
@@ -63,28 +63,13 @@ function officeEditorModel(parts, extension) {
     const part = "word/document.xml",
       doc = docs.get(part);
     if (!doc) throw Error(t("此文档没有可安全编辑的内容"));
-    const ns = doc.documentElement.namespaceURI;
-    let fieldDepth = 0;
-    for (const [i, paragraph] of xmlDeep(doc, "p").entries()) {
-      if (paragraph.namespaceURI !== ns || inside(paragraph, ["p", "ins", "del", "sdt", "fldSimple", "moveFrom", "moveTo"])) continue;
-      const markers = xmlDeep(paragraph, "fldChar");
-      if (markers.length || fieldDepth || xmlDeep(paragraph, "instrText").length) {
-        for (const marker of markers) {
-          const kind = marker.getAttributeNS(ns, "fldCharType");
-          if (kind === "begin") fieldDepth++;
-          else if (kind === "end") fieldDepth = Math.max(0, fieldDepth - 1);
-        }
-        continue;
-      }
-      const runs = xmlKids(paragraph, "r").filter(run => {
-        if (run.namespaceURI !== ns) return false;
-        return [...run.children].every(child => child.namespaceURI === ns && ["rPr", "t"].includes(child.localName));
-      });
-      for (const [j, run] of runs.entries()) {
-        const nodes = xmlKids(run, "t");
-        if (nodes.length !== 1 || !simpleText(nodes[0])) continue;
-        const node = nodes[0];
-        add(part, t("段落") + " " + (i + 1) + " · " + (j + 1), node.textContent, value => replaceText(node, value));
+    let i = 0;
+    for (const runs of docxSourceModel(doc).values()) {
+      i++;
+      for (const run of runs) {
+        const node = run.editable;
+        if (!node) continue;
+        add(part, t("段落") + " " + i + " · " + run.ordinal, node.textContent, value => replaceText(node, value), [], run.source);
       }
     }
   } else if (extension === "xlsx") {

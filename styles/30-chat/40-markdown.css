@@ -314,11 +314,10 @@
   font-size: 0.92em;
 }
 /* 表格是书页上的三线表：顶底两道粗墨、表头下一道细墨、不画竖线，行间一道淡朱丝栏（与设置的丝栏同色）。
-   帮手回报（80-trail）与 CSV 预览（85-components）同此。落选的：满格框线、表头铺底（表格软件的画法，纸墨里最硬）。见 设计稿/26 三 */
-.markdown table,
+   帮手回报（80-trail）同此；工作簿与 CSV/TSV 预览另用单元格网格（85-components）。见 设计稿/26 三 */
+.markdown:where(:not(.viewer-sheet)) table,
 .trail-note table,
-.sub-report table,
-.file-viewer-table {
+.sub-report table {
   border-top: 1.6px solid color-mix(in srgb, var(--ink) 70%, transparent);
   border-bottom: 1.6px solid color-mix(in srgb, var(--ink) 70%, transparent);
 }
@@ -328,14 +327,14 @@
   text-align: left;
   vertical-align: top;
 }
-:is(.markdown, .trail-note, .sub-report, .file-viewer-table) th {
+:is(.markdown:where(:not(.viewer-sheet)), .trail-note, .sub-report) th {
   border-bottom: 0.8px solid color-mix(in srgb, var(--ink) 45%, transparent);
   font-weight: 600;
 }
-:is(.markdown, .trail-note, .sub-report, .file-viewer-table) tr + tr td {
+:is(.markdown:where(:not(.viewer-sheet)), .trail-note, .sub-report) tr + tr td {
   border-top: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
 }
-:is(.markdown, .trail-note, .sub-report, .file-viewer-table) :is(th, td):last-child {
+:is(.markdown:where(:not(.viewer-sheet)), .trail-note, .sub-report) :is(th, td):last-child {
   padding-right: 2px;
 }
 /* 不挂在 .markdown 下：行迹里的话、帮手回报、前文摘要也走 renderMarkdown 却不带 .markdown，长公式在那里得一样横向滚动 */

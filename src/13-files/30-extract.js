@@ -356,9 +356,48 @@ function docxNumbering(stylesXml, numberingXml) {
   }
   return { styleNum, levels };
 }
+// DOCX 的文字片段以原始段落、run 顺序作标识，不以抽取后的 Markdown、可编辑项的序号或显示文字定位。
+// 预览与编辑共用这份结构；复杂 run 仍可抽取，但不开放写回。标识只在同一份原件快照内有效。
+function docxSourceModel(doc) {
+  const ns = doc.documentElement.namespaceURI,
+    model = new Map();
+  let fieldDepth = 0;
+  for (const [i, paragraph] of xmlDeep(doc, "p").entries()) {
+    const runs = xmlDeep(paragraph, "r").map((node, j) => ({ node, source: `${i}:${j}`, editable: /** @type {Element|null} */ (null), ordinal: 0 }));
+    model.set(paragraph, runs);
+    let blocked = paragraph.namespaceURI !== ns;
+    for (let parent = paragraph.parentElement; parent; parent = parent.parentElement)
+      if (["p", "ins", "del", "sdt", "fldSimple", "moveFrom", "moveTo"].includes(parent.localName)) blocked = true;
+    if (blocked) continue;
+    const markers = xmlDeep(paragraph, "fldChar");
+    if (markers.length || fieldDepth || xmlDeep(paragraph, "instrText").length) {
+      for (const marker of markers) {
+        const kind = marker.getAttributeNS(ns, "fldCharType");
+        if (kind === "begin") fieldDepth++;
+        else if (kind === "end") fieldDepth = Math.max(0, fieldDepth - 1);
+      }
+      continue;
+    }
+    let ordinal = 0;
+    for (const run of runs) {
+      if (
+        run.node.parentElement !== paragraph ||
+        run.node.namespaceURI !== ns ||
+        ![...run.node.children].every(child => child.namespaceURI === ns && ["rPr", "t"].includes(child.localName))
+      )
+        continue;
+      run.ordinal = ++ordinal;
+      const nodes = xmlKids(run.node, "t");
+      if (nodes.length === 1 && !nodes[0].children.length && !/[\u0000-\u001f]/.test(nodes[0].textContent)) run.editable = nodes[0];
+    }
+  }
+  return model;
+}
 // docx：正文按块走（段落、表格，内容控件等容器往里钻）；标题认样式名（styles.xml 里的 heading n / Title，中文版 Word 的样式 id 是数字）
 function docxMarkdown(documentXml, stylesXml, relsXml, numberingXml) {
-  const styleNames = new Map(),
+  const doc = parseXml(documentXml),
+    source = docxSourceModel(doc),
+    styleNames = new Map(),
     images = zipRels(relsXml, "word"),
     lists = docxNumbering(stylesXml, numberingXml),
     // 各号列表自己的计数：Markdown 的有序列表靠数字开头，序号得自己数（渲染器会重排，但读原文的人与模型看的是这个）
@@ -413,7 +452,7 @@ function docxMarkdown(documentXml, stylesXml, relsXml, numberingXml) {
       numId = ownId !== undefined ? ownId : inherited?.numId,
       depth = ownLevel !== undefined ? Number(ownLevel) || 0 : (inherited?.ilvl ?? 0),
       mark = numId && numId !== "0" ? listMark(numId, depth) : "";
-    const segments = xmlDeep(p, "r").map(run => {
+    const segments = (source.get(p) || []).map(({ node: run }) => {
       const rp = xmlKids(run, "rPr")[0];
       return { text: runText(run), bold: !level && flag(rp && xmlKids(rp, "b")[0]), italic: flag(rp && xmlKids(rp, "i")[0]) };
     });
@@ -435,7 +474,7 @@ function docxMarkdown(documentXml, stylesXml, relsXml, numberingXml) {
   };
   const cellText = cell =>
     xmlDeep(cell, "p")
-      .map(p => xmlDeep(p, "r").map(runText).join(""))
+      .map(p => (source.get(p) || []).map(({ node }) => runText(node)).join(""))
       .join(" ");
   const out = [];
   const walk = node => {
@@ -445,7 +484,7 @@ function docxMarkdown(documentXml, stylesXml, relsXml, numberingXml) {
       else if (child.localName !== "sectPr") walk(child);
     }
   };
-  const body = xmlDeep(parseXml(documentXml), "body")[0];
+  const body = xmlDeep(doc, "body")[0];
   if (body) walk(body);
   // 列表项之间不空行，别的块之间空一行
   return out

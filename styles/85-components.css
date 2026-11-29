@@ -571,11 +571,16 @@ button.source-local {
   border-collapse: collapse;
   font-size: var(--fs-small);
 }
-.file-viewer-table th,
-.file-viewer-table td {
-  padding: 5px 16px 5px 2px;
+/* 表格文件是单元格网格，不是答复里的三线表；沿用纸墨色，只让行列边界明确。 */
+:is(.file-viewer-table, .viewer-sheet table) :is(th, td) {
+  border: 1px solid color-mix(in srgb, var(--ink-3) 65%, transparent);
+  padding: 5px 10px;
   text-align: left;
   vertical-align: top;
+}
+:is(.file-viewer-table, .viewer-sheet table) th {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
 /* 一件文件在这一答里的改动：各步一段红绿，前面一行小注说是哪一步 */
 .change-diff .file-viewer-note:first-child {
