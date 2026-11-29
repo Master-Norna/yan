@@ -359,7 +359,9 @@ const officeOpen = async name => {
   await waitFor('!!document.querySelector("[data-office-field][contenteditable]")');
   check(
     "Office 原地编辑沿用文档预览，不另列输入框",
-    await evalJs('!!document.querySelector("#fileViewerStage .file-viewer-text [data-office-field]") && !document.querySelector(".work-office-editor")')
+    await evalJs(
+      '!!document.querySelector("#fileViewerStage .file-viewer-text [data-office-field]") && !document.querySelector(".work-office-editor")'
+    )
   );
 };
 const officeSet = async (index, value) => {
@@ -377,14 +379,18 @@ const officeSave = async () => {
 await officeOpen("编辑.docx");
 check(
   "同样式 Word run 连成一个编辑面",
-  await evalJs('document.querySelectorAll("[data-office-field]").length === 1 && document.querySelector("strong [data-office-field]")?.textContent === "原文字"')
+  await evalJs(
+    'document.querySelectorAll("[data-office-field]").length === 1 && document.querySelector("strong [data-office-field]")?.textContent === "原文字"'
+  )
 );
 await officeSet(0, "改后的文字 & < >");
 await officeSave();
 const word = readOffice("编辑.docx", readFileSync(ROOT + "/编辑.docx"))["word/document.xml"];
 check("Word 原地修改并保留加粗属性", /改<\/w:t>[\s\S]*?后的文字 &amp; &lt; (?:&gt;|>)/.test(word) && /<w:b(?:\s|\/|>)/.test(word));
 await evalJs('document.querySelector("[data-work-edit]").click(); true');
-await waitFor('!document.querySelector("[data-office-field]") && document.querySelector("#fileViewerStage strong")?.textContent === "改后的文字 & < >"');
+await waitFor(
+  '!document.querySelector("[data-office-field]") && document.querySelector("#fileViewerStage strong")?.textContent === "改后的文字 & < >"'
+);
 await officeOpen("编辑.xlsx");
 check(
   "公式单元格仍在表里但不可编辑",
@@ -427,7 +433,12 @@ check(
 );
 await evalJs('document.querySelector("[data-work-edit]").click(); true');
 await officeOpen("保真.odt");
-check("ODT 存回后再打开仍是同一串空格", await evalJs(`(document.querySelectorAll("[data-office-field]")[0].focus(), document.querySelectorAll("[data-office-field]")[0].textContent === "  Alpha   Beta  ")`));
+check(
+  "ODT 存回后再打开仍是同一串空格",
+  await evalJs(
+    `(document.querySelectorAll("[data-office-field]")[0].focus(), document.querySelectorAll("[data-office-field]")[0].textContent === "  Alpha   Beta  ")`
+  )
+);
 await evalJs('document.querySelector("[data-work-edit]").click(); true');
 
 // ODS：矩阵公式的结果格没有 table:formula，却也是公式的一部分；整张表不开放，普通表照常可改。
