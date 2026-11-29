@@ -758,6 +758,7 @@ var YAN_EN = {
   "千 (k)": "Thousand (k)",
   "百万 (m)": "Million (m)",
   "亿 (e)": "100 million (e)",
+  用量上限: "Token limit",
   "用量上限{0}": "Token limit{0}",
   接口: "API",
   "OpenAI 兼容": "OpenAI compatible",
