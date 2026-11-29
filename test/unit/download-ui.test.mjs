@@ -14,6 +14,7 @@ function section(file, from, to) {
 }
 const downloads = [
   section("03-ui-utils.js", "function downloadHref(", "// 把正文里的某条消息滚到视口"),
+  section("03-ui-utils.js", "function localISO(", "// 汉字数字"),
   section("13-files/00-ingest.js", "async function downloadAttachment("),
   section("13-files/15-refs.js", "function localFileUrl(", "/** 一答的正文"),
   section("13-files/20-viewer.js", "function skillFileUrl(", "async function viewerReader("),

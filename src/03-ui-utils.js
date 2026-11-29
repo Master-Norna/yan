@@ -29,6 +29,12 @@ function formatTime(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? String(date) : TIME_FORMAT.format(date);
 }
+// 文件名里的本地时刻（2026-11-29T07:30:05）：toISOString 按 UTC 写，东八区凌晨会落成前一天
+function localISO(value) {
+  const date = value === undefined ? new Date() : new Date(value),
+    pad = n => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
 // 汉字数字：一、十二、二十三；2 单独出现时用「两」（如「两问」）
 const DIGITS = "〇一二三四五六七八九";
 function chineseNumber(n, twoAsLiang = false) {
