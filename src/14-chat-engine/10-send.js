@@ -193,7 +193,9 @@ function sendSupplement() {
   const c = currentConversation(),
     job = c && requestJob(c.id),
     assistant = c?.messages.find(message => message.id === job?.assistantId);
-  if (!c || !job || !assistant || assistant.status !== "streaming") return stopGeneration();
+  // 作业还在、这一答却已收尾（成品条还在解析链接的那段）：照旧收进队列——settleSupplements 会把
+  // 写完的另起一问、停了的放回案上。此前这里落到 stopGeneration，话被静默吞掉，还顺手停了后台帮手。
+  if (!c || !job || !assistant) return stopGeneration();
   const user = takeComposer($("#chatInput"));
   // 引文另记在这一步上：行迹里画短的那句（游目圈点的连同画面），给模型的那份（带网址与各处的位置）递上时才拼进去（见 50-note.js 的 replay）
   const text = user.content || user.quote?.text || "";
