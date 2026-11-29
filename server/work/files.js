@@ -160,7 +160,9 @@ module.exports = function createFiles(work) {
       limit = Math.floor(clampNumber(body.limit, 400, 1, 2000));
     const slice = lines.slice(offset - 1, offset - 1 + limit);
     let text = slice.map((line, i) => `${String(offset + i).padStart(4)}| ${line}`).join("\n");
-    if (text.length > WORK_FILE_LIMIT) text = `${text.slice(0, WORK_FILE_LIMIT)}\n…（内容过长已截断，请缩小 limit）`;
+    // limit 最小就是 1 行；单行本身就超上限时，再读一次也还是同一行、同一处截断，教模型改走指令
+    if (text.length > WORK_FILE_LIMIT)
+      text = `${text.slice(0, WORK_FILE_LIMIT)}\n…（内容过长已截断；单行超过 ${WORK_FILE_LIMIT} 字时 read_file 取不到余下的，可改用 run_command 分段取）`;
     return {
       path: shownPath(workdir, file),
       totalLines: lines.length,
