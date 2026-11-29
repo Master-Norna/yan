@@ -14,7 +14,7 @@ const f = load([
 f.quiet();
 
 test("A 还没读完就换到 B：A 迟到的结果不覆盖喇叭", async () => {
-  const audio = { dataset: {}, addEventListener() {}, removeAttribute() {}, pause() {}, src: "" };
+  const audio = { dataset: {}, addEventListener() {}, removeAttribute() { this.src = ""; }, pause() {}, load() {}, src: "" };
   const query = f.doc().querySelector;
   f.doc().querySelector = selector => (selector === "#listenAudio" ? audio : query(selector));
   try {
@@ -35,4 +35,27 @@ test("A 还没读完就换到 B：A 迟到的结果不覆盖喇叭", async () =>
   } finally {
     f.doc().querySelector = query;
   }
+});
+
+test("读曲期间不把新曲身份交给旧播放器，失败后仍可重新加载", async () => {
+  const audio = { dataset: {}, addEventListener() {}, removeAttribute() { this.src = ""; }, pause() {}, load() {}, src: "old" };
+  const x = load([
+    "listenLoad",
+    "listenToggle",
+    "track: () => listenTrack",
+    "setup: (el, old) => { listenTrack = old; document.querySelector = () => el; listenSync = listenRenderPage = () => {}; listenPageLive = () => false; toast = () => {}; }"
+  ]);
+  const old = { key: "old", url: "old" };
+  x.setup(audio, old);
+  let reject;
+  const next = { key: "next", url: "blob:next", bytes: () => new Promise((_resolve, fail) => (reject = fail)) };
+  const loading = x.listenLoad(next);
+  assert.equal(x.track(), null);
+  assert.equal(audio.src, "");
+  reject(Error("failed"));
+  await loading;
+  assert.equal(x.track(), null);
+  await x.listenLoad({ key: "next", url: "http://local/next.wav" });
+  assert.equal(x.track().key, "next");
+  assert.equal(audio.src, "http://local/next.wav");
 });

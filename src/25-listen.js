@@ -5,13 +5,15 @@
 // 放音、声纹、上下首、随声而摆都在这一件里；往后别处要放一段音（卷宗之外的来源），交一条 track 给 listenLoad 即可。
 // 落选的：缩小后另起一个播放器接着放（两份音频要交接进度）；右下角浮一张纸签、顶栏一行、侧栏底一条（见 设计稿/18–23）
 
-/** @typedef {{ key: string, name: string, url: string, where: string, source: {path?: string, attachmentId?: string}, bytes: () => Promise<ArrayBuffer>, list: any[] }} ListenTrack */
+/** @typedef {{ key: string, cacheKey?: string, name: string, url: string, where: string, source: {file?: string, attachmentId?: string, skillDir?: string, skillPath?: string}, bytes: () => Promise<ArrayBuffer>, list: any[] }} ListenTrack */
 /** @type {ListenTrack | null} 喇叭里的这一曲 */
 let listenTrack = null,
   /** @type {ListenTrack | null} 预览整页上摆着的那一曲（可能还没放，与 listenTrack 不同） */
   listenShown = null,
   listenOwnUrl = "",
   listenRevision = 0,
+  /** @type {{track: ListenTrack, play: boolean} | null} 读原件期间尚未装进喇叭的曲 */
+  listenLoading = null,
   listenSeekCancel = null,
   listenFrameId = 0,
   listenGraph = null,
@@ -26,11 +28,13 @@ const listenClock = seconds => {
 };
 
 // ---------- 一曲：卷宗里的一件、或对话里的一件附件 ----------
-function listenArchiveTrack(entry) {
+function listenArchiveTrack(entry, stamp = "") {
   const dir = entry.path.split("/").slice(0, -1),
-    file = archiveFile(entry.path);
+    file = archiveFile(entry.path),
+    key = `p:${file}`;
   return {
-    key: `p:${entry.path}`,
+    key,
+    cacheKey: JSON.stringify([key, stamp || (entry.modifiedAt ? `${entry.modifiedAt}|${entry.size}` : uid())]),
     name: entry.name,
     url: localFileUrl(file),
     where: [t("卷宗"), ...dir].join(" › ") + ` · ${fileExtension(entry.name).toUpperCase()} · ${formatFileSize(entry.size || 0)}`,
@@ -48,17 +52,19 @@ function listenTrackFrom(source, name, reader) {
       siblings = (archiveEntries || []).filter(
         file => file.path.split("/").slice(0, -1).join("/") === dir && fileKind(file.name).group === "audio"
       ),
-      list = (siblings.length ? siblings : [entry]).map(listenArchiveTrack);
-    const track = listenArchiveTrack(entry);
+      track = listenArchiveTrack(entry, reader.stamp),
+      list = (siblings.length ? siblings : [entry]).map(item => (item.path === rel ? track : listenArchiveTrack(item)));
     for (const item of list) item.list = list;
     track.list = list;
-    return list.find(item => item.key === track.key) || track;
+    return track;
   }
   // 别处目录里的、附件，或技能带的一件（设置 → 技能里点开）
   const skill = !!source?.skillDir,
     ext = fileExtension(name).toUpperCase(),
+    key = source?.file ? `r:${source.file}` : JSON.stringify([bootstrap.store?.root, skill ? [source.skillDir, source.skillPath] : source?.attachmentId]),
     track = {
-      key: source?.file ? `r:${source.file}` : skill ? `s:${source.skillDir}/${source.skillPath}` : `a:${source?.attachmentId}`,
+      key,
+      cacheKey: JSON.stringify([key, reader.stamp || uid()]),
       name,
       url: reader.url(),
       where: source?.file ? `${pathTail(parentDir(source.file))} · ${ext}` : skill ? t`Skill · ${ext}` : t`附件 · ${ext}`,
@@ -72,7 +78,8 @@ function listenTrackFrom(source, name, reader) {
 
 // ---------- 声纹：本机解开音频，量出每一段的峰 ----------
 async function listenPeaks(track) {
-  if (listenPeakCache.has(track.key)) return listenPeakCache.get(track.key);
+  const key = track.cacheKey || track.key;
+  if (listenPeakCache.has(key)) return listenPeakCache.get(key);
   let peaks;
   try {
     const decoded = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await track.bytes()),
@@ -88,7 +95,7 @@ async function listenPeaks(track) {
   } catch {
     peaks = null;
   }
-  listenPeakCache.set(track.key, peaks);
+  if (peaks) listenPeakCache.set(key, peaks);
   return peaks;
 }
 // 圆相：一曲是一笔圆，自正上方偏左起笔、顺时针走 336 度，缺口留在左上；声音的强弱就是笔的粗细。
@@ -96,8 +103,9 @@ async function listenPeaks(track) {
 const LISTEN_RING = { c: 150, r: 118, from: -78, span: 336 };
 const listenRings = new Map();
 function listenRing(track) {
-  const peaks = listenPeakCache.get(track.key);
-  if (peaks && listenRings.has(track.key)) return listenRings.get(track.key);
+  const key = track.cacheKey || track.key,
+    peaks = listenPeakCache.get(key);
+  if (peaks && listenRings.has(key)) return listenRings.get(key);
   const n = LISTEN_BARS,
     soft = Array.from({ length: n }, (_, i) => {
       let sum = 0,
@@ -111,7 +119,7 @@ function listenRing(track) {
       if (i > n - 10) width *= (n - 1 - i) / 9 + 0.15;
       return { angle: ((LISTEN_RING.from + (LISTEN_RING.span * i) / (n - 1)) * Math.PI) / 180, width };
     });
-  if (peaks) listenRings.set(track.key, ring);
+  if (peaks) listenRings.set(key, ring);
   return ring;
 }
 function listenRingD(ring, from, to, tip = false) {
@@ -152,30 +160,45 @@ async function listenLoad(track, play = false) {
   const revision = ++listenRevision;
   listenSeekCancel?.();
   listenInit();
-  const el = listenEl();
+  const el = listenEl(),
+    follow = listenPageLive() || (!!listenLoading && listenShown?.key === listenLoading.track.key),
+    loading = { track, play };
+  listenLoading = loading;
+  // 读新原件时不让旧曲继续受新曲的控制，直到新地址与身份一同装进喇叭。
+  listenTrack = null;
+  el.pause();
+  el.removeAttribute("src");
+  el.load();
   if (listenOwnUrl) URL.revokeObjectURL(listenOwnUrl);
   listenOwnUrl = "";
-  // 整页正摆着喇叭里这一曲时，换曲（上下首、放完接下一首）整页跟着换
-  const follow = listenPageLive();
-  listenTrack = track;
   if (follow && listenShown?.key !== track.key) listenShowPage(track);
-  // 预览器关页时会收回自己造的 blob 地址，喇叭另要一份自己管
+  listenSync();
   let url = track.url;
-  if (url.startsWith("blob:")) {
-    const bytes = await track.bytes();
-    // 读着字节的工夫已换了曲（快点上下首）或收了喇叭：这一份作废，别盖掉后来那一首
-    if (revision !== listenRevision) return;
-    if (listenOwnUrl) URL.revokeObjectURL(listenOwnUrl);
-    url = listenOwnUrl = URL.createObjectURL(new Blob([bytes]));
+  try {
+    if (url.startsWith("blob:")) {
+      const bytes = await track.bytes();
+      if (revision !== listenRevision) return;
+      url = listenOwnUrl = URL.createObjectURL(new Blob([bytes]));
+    }
+  } catch {
+    if (revision === listenRevision) {
+      listenLoading = null;
+      toast(t("此曲无法播放"));
+      listenSync();
+    }
+    return;
   }
+  listenLoading = null;
+  listenTrack = track;
   el.src = url;
-  if (play) await listenPlay();
+  if (loading.play) await listenPlay();
   if (revision !== listenRevision) return;
   listenSync();
   listenRenderPage();
 }
 async function listenPlay() {
-  const el = listenEl();
+  const el = listenEl(),
+    revision = listenRevision;
   // 随声而摆要量响度：头一回放时把喇叭接进一张小图（只能接一次，好在喇叭始终是这一个）
   if (!listenGraph && window.AudioContext) {
     try {
@@ -188,11 +211,12 @@ async function listenPlay() {
       listenGraph = { context: null, analyser: null, buffer: null };
     }
   }
-  if (listenGraph?.context?.state === "suspended") await listenGraph.context.resume();
-  await el.play().catch(() => {});
+  if (listenGraph?.context?.state === "suspended") await listenGraph.context.resume().catch(() => {});
+  if (revision === listenRevision && listenTrack) await el.play().catch(() => {});
 }
 function listenRelease() {
   listenRevision++;
+  listenLoading = null;
   listenSeekCancel?.();
   const el = listenEl();
   el.pause();
@@ -206,6 +230,10 @@ function listenRelease() {
 // 放 / 停：整页上摆着的若不是喇叭里那一曲，按下即换过来放
 async function listenToggle(track = listenTrack) {
   if (!track) return;
+  if (listenLoading?.track.key === track.key) {
+    listenLoading.play = !listenLoading.play;
+    return;
+  }
   if (listenTrack?.key !== track.key) return listenLoad(track, true);
   if (listenEl().paused) await listenPlay();
   else listenEl().pause();
@@ -260,8 +288,10 @@ function listenPageHtml(track) {
     bindListenPage(stage);
   }
   // 喇叭闲着就先把这一曲装上（不放），时长即知；正放着别的就不去动它
-  if (!listenTrack || listenEl().paused)
-    setTimeout(() => void (listenShown === track && listenTrack?.key !== track.key && listenLoad(track)), 0);
+  if (!listenLoading && (!listenTrack || listenEl().paused))
+    setTimeout(() => {
+      if (listenShown === track && !listenLoading && listenTrack?.key !== track.key) void listenLoad(track);
+    }, 0);
   setTimeout(async () => {
     await listenPeaks(track);
     const rest = $("#fileViewerStage .listen-rest");
@@ -460,8 +490,10 @@ function listenFrame() {
 // 预览关了：× 是停；别的关法是收——正放着就挂上顶栏，停着（没放过或已停）就一并收掉。
 // 整页摆的不是喇叭里那一曲（边放边翻开了另一件），关它不碰正放着的
 function listenViewerClosed(stop) {
-  const mine = !!listenTrack && listenShown?.key === listenTrack.key && !!$("#fileViewerStage .listen-page");
+  const pending = listenLoading,
+    track = pending?.track || listenTrack,
+    mine = !!track && listenShown?.key === track.key && !!$("#fileViewerStage .listen-page");
   listenShown = null;
-  if (mine && (stop || listenEl().paused)) listenRelease();
+  if (mine && (stop || (pending ? !pending.play : listenEl().paused))) listenRelease();
   else setTimeout(listenSync, 0);
 }
