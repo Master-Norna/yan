@@ -307,7 +307,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
           : !mcpReadOnly(spec, server) && !(config.autoApprove || []).includes(tool)
             ? { why: `调外部服务 ${server} 的写操作 ${tool}`, kind: `mcp:${server}:${tool}`, label: `${server} · ${tool}` }
             : null;
-    const denied = flag && (await reviewGate(step, args, ctx, flag));
+    const denied = flag && (await reviewGate(step, server === STAGE_SERVER ? maskedEgressArgs(args, tool) : args, ctx, flag));
     if (denied) return denied;
   }
   // 请示与审查可能等很久；清单已变就不拿旧的准许去调用新定义。
