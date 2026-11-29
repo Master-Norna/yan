@@ -14,7 +14,16 @@ const f = load([
 f.quiet();
 
 test("A 还没读完就换到 B：A 迟到的结果不覆盖喇叭", async () => {
-  const audio = { dataset: {}, addEventListener() {}, removeAttribute() { this.src = ""; }, pause() {}, load() {}, src: "" };
+  const audio = {
+    dataset: {},
+    addEventListener() {},
+    removeAttribute() {
+      this.src = "";
+    },
+    pause() {},
+    load() {},
+    src: ""
+  };
   const query = f.doc().querySelector;
   f.doc().querySelector = selector => (selector === "#listenAudio" ? audio : query(selector));
   try {
@@ -38,7 +47,16 @@ test("A 还没读完就换到 B：A 迟到的结果不覆盖喇叭", async () =>
 });
 
 test("读曲期间不把新曲身份交给旧播放器，失败后仍可重新加载", async () => {
-  const audio = { dataset: {}, addEventListener() {}, removeAttribute() { this.src = ""; }, pause() {}, load() {}, src: "old" };
+  const audio = {
+    dataset: {},
+    addEventListener() {},
+    removeAttribute() {
+      this.src = "";
+    },
+    pause() {},
+    load() {},
+    src: "old"
+  };
   const x = load([
     "listenLoad",
     "listenToggle",
@@ -58,4 +76,44 @@ test("读曲期间不把新曲身份交给旧播放器，失败后仍可重新�
   await x.listenLoad({ key: "next", url: "http://local/next.wav" });
   assert.equal(x.track().key, "next");
   assert.equal(audio.src, "http://local/next.wav");
+});
+
+test("声纹缓存按原件身份和版本核对，解码失败不缓存", async t => {
+  const previous = globalThis.OfflineAudioContext;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.OfflineAudioContext;
+    else globalThis.OfflineAudioContext = previous;
+  });
+  globalThis.OfflineAudioContext = class {
+    async decodeAudioData() {
+      return { getChannelData: () => new Float32Array(150).fill(0.5) };
+    }
+  };
+  const x = load(["listenPeaks", "listenRing", "cache: () => listenPeakCache"]);
+  let reads = 0;
+  const bytes = async () => {
+    reads++;
+    return new ArrayBuffer(8);
+  };
+  const a = { key: "root-a/file.wav", cacheKey: "v1", bytes },
+    b = { ...a, cacheKey: "v2" },
+    c = { ...a, key: "root-b/file.wav" };
+  await x.listenPeaks(a);
+  await x.listenPeaks(a);
+  assert.equal(reads, 1);
+  const ring = x.listenRing(a);
+  await x.listenPeaks(b);
+  assert.notEqual(x.listenRing(b), ring);
+  assert.equal(x.cache().size, 1);
+  await x.listenPeaks(c);
+  assert.equal(reads, 3);
+  const broken = {
+    ...a,
+    key: "broken",
+    bytes: async () => {
+      throw Error("unavailable");
+    }
+  };
+  assert.equal(await x.listenPeaks(broken), null);
+  assert.equal(x.cache().has("broken"), false);
 });
