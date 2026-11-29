@@ -74,8 +74,17 @@ module.exports = function createChatgpt({ home }) {
     ...(fresh.id_token || kept.id_token ? { id_token: fresh.id_token || kept.id_token } : {}),
     expires_at: Date.now() + (Number(fresh.expires_in) || 3600) * 1000
   });
+  async function readOAuthJson(response) {
+    const { buffer, truncated } = await readLimitedBytes(response, response.ok ? MODELS_LIMIT : ERROR_BODY_LIMIT);
+    if (truncated) throw Object.assign(Error(`OpenAI 授权回话过大（${response.status}）`), { status: 502 });
+    try {
+      return JSON.parse(buffer.toString("utf8"));
+    } catch {
+      return {};
+    }
+  }
   async function tokenRequest(form) {
-    const response = await fetch(`${AUTH}/api/accounts/oauth/token`, {
+    const response = await fetchUpstream(`${AUTH}/api/accounts/oauth/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ ...form, resource: RESOURCE }),
@@ -88,7 +97,7 @@ module.exports = function createChatgpt({ home }) {
         { status: 502 }
       );
     });
-    const data = /** @type {any} */ (await response.json().catch(() => ({})));
+    const data = await readOAuthJson(response);
     if (!response.ok) {
       // 两种样子：OAuth 的 { error: "invalid_grant", error_description }，与接口那种 { error: { code, message } }（地区被拒就是这种）；另有 { detail }
       const nested = data.error && typeof data.error === "object" ? data.error : null,
@@ -258,16 +267,18 @@ module.exports = function createChatgpt({ home }) {
     const { tokens, ...rest } = auth;
     save(rest);
     try {
-      const config = /** @type {any} */ (
-        await (await fetch(`${AUTH}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(10000) })).json()
+      const config = await readOAuthJson(
+        await fetchUpstream(`${AUTH}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(10000) })
       );
-      if (config.revocation_endpoint)
-        await fetch(config.revocation_endpoint, {
+      if (config.revocation_endpoint) {
+        const response = await fetchUpstream(config.revocation_endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ token: auth.tokens.refresh_token, token_type_hint: "refresh_token", client_id: auth.clientId || "" }),
           signal: AbortSignal.timeout(10000)
         });
+        await response.body?.cancel().catch(() => {});
+      }
     } catch {}
     return status();
   }
