@@ -224,7 +224,13 @@ test("技能根只作容器；跳过过大主文件与越界主文件链接", as
   }
   const { routes } = createSkills({ skillsHome: () => home });
   const listed = await call(routes["POST /api/skills/list"], {});
-  assert.deepEqual(listed.data.skills.map(skill => skill.name), ["good"]);
+  assert.deepEqual(
+    listed.data.skills.map(skill => skill.name),
+    ["good"]
+  );
+  const save = routes["POST /api/skills/save"];
+  assert.equal((await call(save, { name: "too-large", body: "x".repeat(2 * 1024 * 1024) })).status, 400);
+  assert.equal(fs.existsSync(path.join(home, "too-large")), false);
   if (linkedOk) {
     assert.equal((await call(routes["POST /api/skills/save"], { dir: linked, name: "linked", body: "不该写" })).status, 400);
     assert.equal((await call(routes["POST /api/skills/manual"], { dir: linked, manual: true })).status, 400);
