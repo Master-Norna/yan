@@ -174,13 +174,13 @@ const MCP_LAZY_TOOLS = [
     offer: ctx => mcpLazyServers(ctx.preset).some(server => mcpServerTools(server, ctx.lookup).length),
     vars: ctx => ({ directory: mcpDirectory(ctx.preset, ctx.lookup) }),
     parallel: true,
-    cache: true,
+    // 目录在本机，随时可能撤权；不复用早先的参数表。
     run(step, args, ctx) {
       const state = mcpLazyServers(presetOf(ctx.conversation)).includes(args.server) ? mcp.servers[args.server] : null;
       step.title = `${args.server} · ${args.tools.join("、")}`;
-      if (!state?.ok) return mcpUnknown(args.server, "");
+      if (!state?.ok) return mcpUnknown(args.server, "", ctx);
       const found = args.tools.map(name => mcpServerTools(args.server, ctx.lookup).find(tool => tool.name === name)).filter(Boolean);
-      if (!found.length) return mcpUnknown(args.server, args.tools.join("、"));
+      if (!found.length) return mcpUnknown(args.server, args.tools.join("、"), ctx);
       const text = found
         .map(tool => {
           const mark = mcpReadOnly(tool, args.server) ? t("（只读）") : "";
@@ -201,9 +201,10 @@ const MCP_LAZY_TOOLS = [
     approval: mcpApprovalHtml,
     digest: true,
     run(step, args, ctx) {
+      if (!mcpLazyServers(presetOf(ctx.conversation)).includes(args.server)) return mcpUnknown(args.server, args.tool, ctx);
       const spec = mcp.servers[args.server]?.tools?.find(tool => tool.name === args.tool);
       step.title = `${args.server} · ${args.tool}`;
-      if (!spec) return mcpUnknown(args.server, args.tool);
+      if (!spec) return mcpUnknown(args.server, args.tool, ctx);
       if (ctx.lookup && !mcpReadOnly(spec, args.server))
         return { ok: false, content: t`旁注只查不改：${args.server} 的 ${args.tool} 不是只读的工具，此处不调`, display: "非只读" };
       // 外层只核了 server / tool；params 对着目标工具自己的参数表再理一遍
@@ -252,15 +253,12 @@ function mcpDirectory(preset, lookup = false) {
     })
     .join("\n");
 }
-function mcpUnknown(server, tool) {
-  const state = mcp.servers[server];
-  const known = state?.ok
-    ? t`${server} 有：${state.tools.map(t => t.name).join("、")}`
-    : t`已接入的服务：${
-        Object.keys(mcp.servers)
-          .filter(name => mcp.servers[name].ok)
-          .join("、") || t("无")
-      }`;
+/** @param {ToolContext} ctx */
+function mcpUnknown(server, tool, ctx) {
+  const allowed = mcpLazyServers(presetOf(ctx.conversation)).filter(name => mcp.servers[name]?.ok && mcpServerTools(name, ctx.lookup).length),
+    known = allowed.includes(server)
+      ? t`${server} 有：${mcpServerTools(server, ctx.lookup).map(t => t.name).join("、")}`
+      : t`已接入的服务：${allowed.join("、") || t("无")}`;
   return { ok: false, content: prompt("mcp.unknown", { server, tool, known }), display: "未找到" };
 }
 // 调一件：服务标了只读的径直跑；其余在「问而后行」里请示一声（配置 autoApprove 里列了的免问），另两档照跑
@@ -272,7 +270,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
   const config = mcpConfigs()[server],
     spec = mcp.servers[server]?.tools?.find(item => item.name === tool);
   // 预设没挑这个服务：照着名字调来的也不跑
-  if (!config || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server }))) return mcpUnknown(server, tool);
+  if (!config || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server }))) return mcpUnknown(server, tool, ctx);
   const readOnlyAtStart = mcpReadOnly(spec, server);
   step.title ||= spec.title || tool;
   step.code = JSON.stringify(args, null, 2);
@@ -311,6 +309,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
     if (denied) return denied;
   }
   // 请示与审查可能等很久；清单已变就不拿旧的准许去调用新定义。
+  if (!presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server }))) return mcpUnknown(server, tool, ctx);
   const current = mcp.servers[server]?.tools?.find(item => item.name === tool);
   if (
     !current ||
