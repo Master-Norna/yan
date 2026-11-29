@@ -14,11 +14,11 @@ import { load } from "./harness.mjs";
 const require = createRequire(import.meta.url);
 const createFiles = require("../../server/files.js");
 
-async function serveAttachments(t, playable = (_req, file) => file) {
+async function serveAttachments(t, playable = (_req, file) => file, options = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-attachment-raw-")),
     filesHome = path.join(base, "files");
   fs.mkdirSync(filesHome);
-  const { routes } = createFiles({ filesHome: () => filesHome, playable });
+  const { routes } = createFiles({ filesHome: () => filesHome, playable, ...options });
   const server = http.createServer((req, res) => routes[`${req.method} ${req.url.split("?")[0]}`](req, res)).listen(0, "127.0.0.1");
   t.after(async () => {
     server.closeAllConnections();
@@ -250,3 +250,30 @@ for (const at of ["回执", "打开 IndexedDB"]) {
     assert.deepEqual(removed, []);
   });
 }
+
+test("页面清单落后时磁盘对话、冷行迹和草稿仍保护原件，读不全则不清", async t => {
+  let paths;
+  const { base, filesHome, bridge, disk } = await serveAttachments(t, undefined, { storePaths: () => paths });
+  paths = { chats: path.join(base, "chats"), config: path.join(base, "config.json") };
+  fs.mkdirSync(paths.chats);
+  const chat = path.join(paths.chats, "chat.json");
+  fs.writeFileSync(
+    chat,
+    JSON.stringify({ conversation: { id: "c", messages: [{ attachments: [{ id: "used" }], cold: { files: [{ id: "cold" }] } }] } })
+  );
+  fs.writeFileSync(paths.config, JSON.stringify({ drafts: { c: { attachments: [{ id: "draft" }] } } }));
+  const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  for (const id of ["used", "cold", "draft", "unused"]) {
+    disk.meta(id, `${id}.txt`);
+    disk.file(`${id}.txt`, id);
+    for (const name of [`${id}.json`, `${id}.txt`]) fs.utimesSync(path.join(filesHome, name), old, old);
+  }
+  assert.deepEqual((await bridge("/api/files/delete", { ids: ["used", "cold", "draft"] })).kept, ["used", "cold", "draft"]);
+  fs.writeFileSync(chat, "{");
+  await assert.rejects(bridge("/api/files/clean", { keep: [] }));
+  assert.ok(fs.existsSync(path.join(filesHome, "unused.txt")));
+  fs.writeFileSync(chat, JSON.stringify({ conversation: { id: "c", messages: [{ attachments: [{ id: "used" }], cold: { files: [{ id: "cold" }] } }] } }));
+  await bridge("/api/files/clean", { keep: [] });
+  assert.equal(fs.existsSync(path.join(filesHome, "unused.txt")), false);
+  for (const id of ["used", "cold", "draft"]) assert.ok(fs.existsSync(path.join(filesHome, `${id}.txt`)));
+});

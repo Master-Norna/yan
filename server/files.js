@@ -13,12 +13,14 @@ const {
   receiveUpload,
   sendFile,
   openWithSystem,
-  readJsonFile
+  readJsonFile,
+  parseJsonText
 } = require("./http.js");
 const fs = require("node:fs");
 const path = require("node:path");
 
-module.exports = function createFiles({ filesHome, playable, route = jsonRoute }) {
+/** @param {{ filesHome: () => string, playable?: (...args: any[]) => any, route?: typeof jsonRoute, storePaths?: () => { chats: string, config: string } }} options */
+module.exports = function createFiles({ filesHome, playable, route = jsonRoute, storePaths }) {
   const ID = /^[A-Za-z0-9_-]{1,80}$/,
     EXTENSION = /^\.[A-Za-z0-9]{1,10}$/,
     // 页面那头单件上限 256 MB（见 src/13-files/00-ingest.js），与收入卷宗同
@@ -197,31 +199,76 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute }
     },
     error => errorText(error, 200)
   );
+  // 页面清单可能落后于别页的磁盘版本。桥接在破坏原件之前再核对所有已落盘的引用；
+  // 引用未读全时不清。尚未落盘的引用仍由页面保留清单及清扫宽限期保护。
+  function diskReferences() {
+    const keep = new Set();
+    if (!storePaths) return keep;
+    const { chats, config } = storePaths();
+    const read = file => parseJsonText(fs.readFileSync(file, "utf8"));
+    const visit = value => {
+      const pending = [value];
+      while (pending.length) {
+        const item = pending.pop();
+        if (!item || typeof item !== "object") continue;
+        for (const list of [item.attachments, item.cold?.files])
+          if (Array.isArray(list)) for (const attachment of list) if (attachment?.id) keep.add(String(attachment.id));
+        for (const child of Object.values(item)) if (child && typeof child === "object") pending.push(child);
+      }
+    };
+    try {
+      const data = read(config);
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw Error("配置读不出来");
+      visit(data.drafts);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    let names = [];
+    try {
+      names = fs.readdirSync(chats);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    for (const name of names) {
+      if (!name.endsWith(".json") || ["设置.json", "删除记录.json"].includes(name)) continue;
+      const data = read(path.join(chats, name));
+      if (!data?.conversation?.id || !Array.isArray(data.conversation.messages)) throw Error("对话目录未读全");
+      visit(data.conversation);
+    }
+    return keep;
+  }
   const handleDelete = route(
     async body => {
-      const dir = home();
+      const dir = home(),
+        keep = diskReferences(),
+        kept = [];
       let removed = 0;
       for (const value of Array.isArray(body.ids) ? body.ids : [body.id]) {
         if (!ID.test(String(value || ""))) continue;
-        const id = String(value),
-          raw = rawFileOf(dir, id, readMeta(dir, id));
+        const id = String(value);
+        if (keep.has(id)) {
+          kept.push(id);
+          continue;
+        }
+        const raw = rawFileOf(dir, id, readMeta(dir, id));
         if (raw) fs.rmSync(path.join(dir, raw), { force: true });
         if (fs.existsSync(path.join(dir, `${id}.json`))) {
           fs.rmSync(path.join(dir, `${id}.json`), { force: true });
           removed += 1;
         }
       }
-      return { removed };
+      return { removed, ...(kept.length ? { kept } : {}) };
     },
     error => `附件未能删除：${errorText(error, 200)}`
   );
-  // 按页面给的 keep 清理，不由桥接重扫引用：清单含各段对话及版本、旁注、行迹、草稿与待发保留项。
+  // 清理以页面 keep 与磁盘引用的并集为准；页面还提供尚未落盘的待发保留项。
   // 不在 keep 的条目按各自的修改时间清理；旧 .tmp 单独处理，不计入 removed / bytes。显式删除不等一天。
   const handleClean = route(
     async body => {
       if (!Array.isArray(body.keep)) throw Error("缺少仍在用的附件清单");
-      const keep = new Set(body.keep.map(String)),
-        dir = home(),
+      const keep = diskReferences();
+      for (const id of body.keep) keep.add(String(id));
+      const dir = home(),
         cutoff = Date.now() - CLEAN_GRACE_MS;
       let removed = 0,
         bytes = 0;
