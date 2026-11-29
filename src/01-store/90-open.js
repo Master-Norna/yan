@@ -6,9 +6,9 @@ let store = loadStore();
 window.__yanState = () => store;
 window.__yanSave = () => saveStore();
 // 归当前存储根的接口：发起时定下根，回话仍归这一回。换根原地进行，旧请求不能跟着去新处读写或递信。
-async function storeBridge(path, payload, signal = undefined) {
+async function storeBridge(path, payload, signal = undefined, rootKey = "root") {
   const scope = bootstrap.store;
-  const data = await bridge(path, { ...payload, root: scope?.root }, signal);
+  const data = await bridge(path, { ...payload, [rootKey]: scope?.root }, signal);
   if (bootstrap.store !== scope) throw new DOMException("存储位置已变化", "AbortError");
   return data;
 }
@@ -50,6 +50,8 @@ async function switchStoreRoot(data) {
   // 拷贝时磁盘见过的时刻作废，三方合并的旧正文不作废：否则 B 里复制来的旧题会覆盖 A 尚未落盘的新题。
   if (data.adopted) for (const state of [dirtyChatIds, chatHashes, chatStamps, chatBases]) state.clear();
   resetChatLeases();
+  rewinding.clear();
+  checkpointing.clear();
   resetEnvStatus();
   readChatDeleteMarkers([]);
   // 只有拷贝迁移才复制删除意图；原处也保留其删除记号，不能改写成目标根。

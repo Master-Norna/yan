@@ -71,7 +71,11 @@ function reserveTokens(profile, amount) {
 // 记下花掉的墨。记在此刻表里的那一份上：请求开工时拿住的模型对象，作答途中可能已被配置同步整份换掉，记在旧的上就丢了。
 // kind 是用量簿里记在哪一类（见 noteUsage）
 /** @param {Profile} profile @param {UsageKind} [kind] @returns {Profile} 记上账的那一份 */
-function spendTokens(profile, amount, kind = "main") {
+function spendTokens(profile, amount, kind = "main", scope = bootstrap.store) {
+  if (scope !== bootstrap.store) {
+    noteUsage(kind, amount, scope?.root);
+    return profile;
+  }
   const live = profiles().find(p => p.id === profile.id) || profile;
   live.usedTokens = Math.max(0, Number(live.usedTokens || 0)) + amount;
   noteSpend(live.id, amount);
@@ -89,14 +93,39 @@ function localDay(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 /** @param {UsageKind} kind */
-function noteUsage(kind, amount) {
+function noteUsage(kind, amount, root = bootstrap.store?.root) {
   if (!(amount > 0)) return;
-  const root = bootstrap.store?.root,
-    pending = usagePending.get(root) || new Map(),
+  const pending = usagePending.get(root) || new Map(),
     key = `${localDay()}|${kind}`;
   pending.set(key, (pending.get(key) || 0) + amount);
   usagePending.set(root, pending);
   usageTimer ||= setTimeout(flushUsage, 3000);
+}
+// 已成批的用量留在本机，按批次独立存放：不同页面不会相互覆盖，桥接按 batchId 去重。
+const USAGE_BATCH_PREFIX = "yan-usage-batch:";
+function rememberUsageBatch(batch) {
+  try {
+    localStorage.setItem(USAGE_BATCH_PREFIX + batch.batchId, JSON.stringify(batch));
+  } catch {}
+}
+function forgetUsageBatch(batch) {
+  try {
+    localStorage.removeItem(USAGE_BATCH_PREFIX + batch.batchId);
+  } catch {}
+}
+function recoverUsageBatches(root) {
+  try {
+    const known = new Set(usageBatches.map(batch => batch.batchId));
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(USAGE_BATCH_PREFIX)) continue;
+      const batch = JSON.parse(localStorage.getItem(key) || "null");
+      if (batch?.root !== root || !batch?.batchId || key !== USAGE_BATCH_PREFIX + batch.batchId || known.has(batch.batchId)) continue;
+      if (!Array.isArray(batch.items)) continue;
+      known.add(batch.batchId);
+      usageBatches.push(batch);
+    }
+  } catch {}
 }
 async function flushUsage(leaving = false) {
   clearTimeout(usageTimer);
@@ -104,13 +133,15 @@ async function flushUsage(leaving = false) {
   // 一个批次一旦形成就固定内容和编号。响应丢失时重发原批次，而不是把数值
   // 混回 usagePending 生成新编号（那会把已落盘的用量重复记账）。
   const scope = bootstrap.store,
-    root = scope?.root,
-    pending = usagePending.get(root);
-  if (pending?.size) {
-    const items = [...pending].map(([key, amount]) => ({ day: key.split("|")[0], kind: key.split("|")[1], amount }));
-    usageBatches.push({ root, batchId: uid(), items });
-    usagePending.delete(root);
+    root = scope?.root;
+  for (const [owner, pending] of usagePending) {
+    const items = [...pending].map(([key, amount]) => ({ day: key.split("|")[0], kind: key.split("|")[1], amount })),
+      batch = { root: owner, batchId: uid(), items };
+    usageBatches.push(batch);
+    rememberUsageBatch(batch);
+    usagePending.delete(owner);
   }
+  recoverUsageBatches(root);
   if (!usageBatches.some(batch => batch.root === root)) return;
   if (leaving) {
     for (const batch of usageBatches.filter(batch => batch.root === root))
@@ -131,6 +162,7 @@ async function flushUsage(leaving = false) {
       try {
         await bridge("/api/usage/add", batch);
         usageBatches.splice(usageBatches.indexOf(batch), 1);
+        forgetUsageBatch(batch);
       } catch {
         usageTimer ||= setTimeout(flushUsage, 30000);
         break;

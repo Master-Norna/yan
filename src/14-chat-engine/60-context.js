@@ -93,12 +93,14 @@ async function compactContext(c, { auto = false, before = null, profile = active
 // 请模型把一段文字压成摘要：前文压缩与轮内压缩共用。不带系统提示；输出上限不另给，随平时的走；花的墨记在模型上
 /** @param {Profile} profile */
 async function summarize(profile, ask, signal, reasoning = "") {
-  const response = await requestPatiently(profile, [{ role: "user", content: ask }], signal, {
+  const scope = bootstrap.store,
+    response = await requestPatiently(profile, [{ role: "user", content: ask }], signal, {
     systemPrompt: "",
     reasoning: reasoning ? "low" : ""
   });
   if (!response.ok) throw Error(await describeResponseError(response));
-  const temp = await readAside(response, profile, ask);
+  const temp = await readAside(response, profile, ask, scope);
+  if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
   const text = String(temp.content || ""),
     summary = (parseInlineThink(text)?.content ?? text).trim();
   if (!summary) throw Error(temp.reasoning ? t("模型只写了思考、没写出撮要（输出被上限截断）") : t("模型没有写出撮要"));
