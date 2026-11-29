@@ -206,8 +206,10 @@ test("HTTP：服务端请求的回复及通知均有独立发送时限", async (
   });
   const transport = module.exports.createTransport({ url: "https://example.test/mcp" });
   await assert.rejects(() => transport.send({ jsonrpc: "2.0", id: 1, result: {} }));
-  await assert.rejects(() => transport.send({ jsonrpc: "2.0", method: "notifications/initialized" }));
+  await assert.rejects(() => transport.send({ jsonrpc: "2.0", method: "notifications/cancelled" }));
   assert.equal(timers.length, 2);
+  await assert.rejects(() => transport.send({ jsonrpc: "2.0", method: "notifications/initialized" }));
+  assert.equal(timers.length, 2, "初始化继续使用握手时限");
   await assert.rejects(() => transport.send({ jsonrpc: "2.0", id: 2, method: "tools/call" }));
   assert.equal(timers.length, 2, "普通请求继续由客户端限时");
 });
