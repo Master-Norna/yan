@@ -372,7 +372,10 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
     try {
       // 清空也可能删到一半才失败：先撤掉已备状态，保留重试所需的清单。
       const before = readJsonFile(repairFile()) || readManifest();
-      if (before) writeAtomic(repairFile(), JSON.stringify(before));
+      if (before) {
+        writeAtomic(repairFile(), JSON.stringify(before));
+        fs.rmSync(path.join(envHome(), STATE_FILE), { force: true });
+      }
       await fs.promises.rm(envHome(), { recursive: true, force: true });
       job = null;
     } catch (error) {
