@@ -152,9 +152,29 @@ function mcpValidateServers(servers, previous) {
   if (!servers || typeof servers !== "object" || Array.isArray(servers)) throw Error(t('应是 { "mcpServers": { 名字: 配置 } }'));
   for (const [name, config] of Object.entries(servers)) {
     // 名字会当键写进配置对象：__proto__ 之类会改原型而不是记一项
-    if (!name.trim() || ["__proto__", "constructor", "prototype"].includes(name)) throw Error(t`服务名「${name}」不可用`);
+    if (!name.trim() || [STAGE_SERVER, "__proto__", "constructor", "prototype"].includes(name)) throw Error(t`服务名「${name}」不可用`);
     if (!config || typeof config !== "object" || !(typeof config.command === "string" || typeof config.url === "string"))
       throw Error(t`「${name}」要有 command（本机程序）或 url（远端服务）`);
+    if (
+      Array.isArray(config) ||
+      Boolean(typeof config.command === "string" && config.command.trim()) === Boolean(typeof config.url === "string" && config.url.trim()) ||
+      (config.command !== undefined && (typeof config.command !== "string" || !config.command.trim())) ||
+      (config.url !== undefined && (typeof config.url !== "string" || !/^https?:\\/\\//i.test(config.url))) ||
+      config.stage !== undefined
+    )
+      throw Error(t`「${name}」要有 command（本机程序）或 url（远端服务）`);
+    for (const key of ["args", "autoApprove", "readOnlyTools"])
+      if (config[key] !== undefined && (!Array.isArray(config[key]) || config[key].some(value => typeof value !== "string")))
+        throw Error(`${name}: ${key} must be an array of strings`);
+    for (const key of ["env", "headers"])
+      if (
+        config[key] !== undefined &&
+        (!config[key] || typeof config[key] !== "object" || Array.isArray(config[key]) ||
+          Object.values(config[key]).some(value => typeof value !== "string"))
+      )
+        throw Error(`${name}: ${key} must be an object of strings`);
+    if (config.timeout !== undefined && (typeof config.timeout !== "number" || !Number.isFinite(config.timeout) || config.timeout <= 0))
+      throw Error(`${name}: timeout must be a positive number`);
     mcpUnmask(name, config, previous?.[name]);
   }
   return servers;
@@ -274,7 +294,6 @@ function bindMcpEvents() {
       try {
         const servers = parseMcpConfig($("#mcpConfig").value);
         mcpEditing = null;
-        mcp.servers = {};
         commit(servers);
       } catch (error) {
         $("#mcpError").textContent = tr(String(error.message || error));
@@ -352,9 +371,10 @@ function bindMcpEvents() {
       const servers = before
         ? Object.fromEntries(Object.entries(mcpUserConfigs()).map(([key, value]) => (key === before ? [name, config] : [key, value])))
         : { ...mcpUserConfigs(), [name]: config };
+      const validated = mcpValidateServers(servers, mcpUserConfigs());
       mcpEditing = null;
       delete mcp.servers[before];
-      commit(servers, [name]);
+      commit(validated, [name]);
     } catch (problem) {
       error.textContent = String(problem.message || problem);
     }
