@@ -136,7 +136,7 @@ function mcpInlineTool(server, spec) {
     run: (step, args, ctx) => runMcpTool(step, server, spec.name, args, ctx)
   };
 }
-// 与桥接所认的工具定义一致；不把连接配置或密钥放进请求身份。
+// 定义身份不随对象原地修改；用于开工时和准许之后的两次核对。
 function mcpToolIdentity(spec) {
   return JSON.stringify([spec.name, spec.inputSchema, spec.description, spec.title, spec.annotations]);
 }
@@ -208,9 +208,7 @@ const MCP_LAZY_TOOLS = [
     approval: mcpApprovalHtml,
     digest: true,
     run(step, args, ctx) {
-      const spec = mcpLazyServers(presetOf(ctx.conversation)).includes(args.server)
-        ? mcpServerTools(args.server).find(tool => tool.name === args.tool)
-        : null;
+      const spec = mcp.servers[args.server]?.tools?.find(tool => tool.name === args.tool);
       step.title = `${args.server} · ${args.tool}`;
       if (!spec) return mcpUnknown(args.server, args.tool);
       if (ctx.lookup && !mcpReadOnly(spec, args.server))
@@ -281,13 +279,10 @@ async function runMcpTool(step, server, tool, args, ctx) {
   const config = mcpConfigs()[server],
     spec = mcp.servers[server]?.tools?.find(item => item.name === tool);
   // 预设没挑这个服务：照着名字调来的也不跑
-  if (!config || config.disabled || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server })))
-    return mcpUnknown(server, tool);
-  if (ctx.lookup && !mcpReadOnly(spec, server))
-    return { ok: false, content: t`旁注只查不改：${server} 的 ${tool} 不是只读的工具，此处不调`, display: "非只读" };
-  const identity = mcpToolIdentity(spec),
-    configAtStart = JSON.stringify(config);
-  const readOnlyAtStart = mcpReadOnly(spec, server);
+  if (!config || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server }))) return mcpUnknown(server, tool);
+  const readOnlyAtStart = mcpReadOnly(spec, server),
+    configAtStart = JSON.stringify(config),
+    identityAtStart = mcpToolIdentity(spec);
   step.title ||= spec.title || tool;
   step.code = JSON.stringify(args, null, 2);
   // 守的关口刚批过这一步（见 keepHook）：不再另问
@@ -329,13 +324,11 @@ async function runMcpTool(step, server, tool, args, ctx) {
   if (
     !current ||
     JSON.stringify(mcpConfigs()[server]) !== configAtStart ||
-    !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server })) ||
-    mcpToolIdentity(current) !== identity ||
+    mcpToolIdentity(current) !== identityAtStart ||
     mcpReadOnly(current, server) !== readOnlyAtStart
   )
     return { ok: false, content: t("MCP 工具定义或配置已变，请刷新后重试。"), display: "工具已变" };
-  ctx.signal.throwIfAborted();
-  const data = await bridge("/api/mcp/call", { server, config, tool, identity, arguments: args, timeout: config.timeout }, ctx.signal)
+  const data = await bridge("/api/mcp/call", { server, config, tool, arguments: args, timeout: config.timeout }, ctx.signal)
     .catch(error => {
       // 桥接按当前清单拒绝了旧工具：让下一问重新拉清单，不持续展示过期工具。
       if (error.data?.toolsChanged) mcp.key = "";
