@@ -33,11 +33,23 @@ function recoverConversation(conversation) {
 function recoverInterruptedMessages() {
   let changed = false;
   for (const conversation of store.conversations)
-    if (!remoteBusy.has(conversation.id) && recoverConversation(conversation)) {
+    if (!remoteBusy.has(conversation.id) && !busyHere(conversation.id) && !rewinding.has(conversation.id) && recoverConversation(conversation)) {
       markDirty(conversation.id);
       changed = true;
     }
   if (changed) saveStore();
+}
+// 未收到真实租约回话，不把磁盘里的「生成中」当成孤儿；初次失败留给下一次报到重试。
+let bootRecoveryPending = true;
+async function syncBootLeases() {
+  if (!(await syncLeases()) || !bootRecoveryPending) return;
+  bootRecoveryPending = false;
+  recoverInterruptedMessages();
+  rewatchBackground();
+  void reconcileTimers();
+  void listenTimers();
+  renderHistory();
+  if (currentId && view === "chat") renderConversation(false);
 }
 async function boot() {
   // 时令那一件只看日子：先画上，等桥接那一阵角上就是它，不先露出底下那两道圈
@@ -54,12 +66,7 @@ async function boot() {
   void refreshSkills();
   if (!profiles().some(p => p.id === store.settings.activeProfileId)) store.settings.activeProfileId = profiles()[0]?.id || "";
   // 先问一声别处在作答什么，那几段不当成中断
-  await syncLeases();
-  recoverInterruptedMessages();
-  rewatchBackground();
-  // 约好的时刻：对一遍桥接那头的，再等着到点（页面关着时到的这时递上）
-  void reconcileTimers();
-  void listenTimers();
+  await syncBootLeases();
   applyAppearance();
   bindEvents();
   // 模型所用的浏览器若已开着（页面刷新过、桥接重启过），看台直接接上
@@ -79,7 +86,7 @@ async function boot() {
     else if (hasPendingChatDeletes() || hasDiscardedChatSpills()) void syncChatsWithDisk();
   }, 45000);
   // 每三秒报到：这边持有哪些对话、别处持有哪些。跟读另行等磁盘，不拖住下一次报到。
-  setInterval(() => void syncLeases(), 3000);
+  setInterval(() => void syncBootLeases(), 3000);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) sweepConversations();
     else {
