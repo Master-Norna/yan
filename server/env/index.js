@@ -55,7 +55,7 @@ const SYSTEM_TOOLS = [
   { id: "ffmpeg", bins: ["ffmpeg"], args: ["-version"] }
 ];
 
-module.exports = function createEnv({ envHome, route = jsonRoute }) {
+module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => false }) {
   /** @type {{ running: boolean, step: string, log: string[], error: string } | null} */
   let job = null,
     clearing = false,
@@ -95,6 +95,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
   // Windows 备好后才接环境的 PATH 前缀与 pip、uv、npm 等变量；macOS 只添系统工具目录。
   // Windows 上环境变量名不分大小写，PATH 常写作 Path：照原来的键名接，不另起一个
   function apply(base) {
+    if (process.platform === "win32" && (clearing || job?.running)) throw Error("环境作业正在运行，结束后再执行");
     // macOS 不备环境包：把 brew 的 bin 目录接进 PATH，指令里直接用 ffmpeg、python3 也能找着
     // （探测选中的 brew 目录先，其余 brew 目录其次，原 PATH 最后）
     if (process.platform === "darwin") {
@@ -292,6 +293,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
   // 桥接自己要调它时用：.cmd 入口得经 cmd 才起得来，直接起 exe 省一层。
   // 没有有效入口时，macOS 退回系统里探到的那一份（如 Homebrew 的 ffmpeg）
   function toolPath(name) {
+    if (process.platform === "win32" && (clearing || job?.running)) return "";
     try {
       const found = /^@"([^"]+)"/.exec(fs.readFileSync(path.join(dirs().bin, `${name}.cmd`), "utf8"))?.[1] || "";
       if (found && fs.existsSync(found)) return found;
@@ -344,7 +346,10 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       // macOS 不装包，「准备」就是重探一遍系统工具
       if (process.platform !== "win32" && process.platform !== "darwin")
         throw Error("环境工具包只备了 Windows 版；在这套系统上请用系统里的 Python 与 Node");
-      if (!job?.running) void startPrepare(body);
+      if (!job?.running) {
+        if (process.platform === "win32" && inUse()) throw Error("本机工具进程仍在运行，结束或断开后再更新环境");
+        void startPrepare(body);
+      }
       return status();
     },
     error => errorText(error, Infinity)
@@ -352,6 +357,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
   const handleClear = route(async () => {
     if (job?.running) throw Error("环境正在准备，稍候再清");
     if (clearing) throw Error("环境正在清空，稍候再试");
+    if (process.platform === "win32" && inUse()) throw Error("本机工具进程仍在运行，结束或断开后再更新环境");
     clearing = true;
     try {
       await fs.promises.rm(envHome(), { recursive: true, force: true });
