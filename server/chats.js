@@ -30,7 +30,7 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
     const cutoff = Date.now() - TOMBSTONE_DAYS * 86400000,
       kept = Object.fromEntries(Object.entries(deleted).filter(([, at]) => Number(at) > cutoff));
     if (!Object.keys(kept).length) return fs.rmSync(path.join(home, TOMBSTONE_FILE), { force: true });
-    writeAtomic(path.join(home, TOMBSTONE_FILE), JSON.stringify({ 言: "删除记录", deleted: kept }, null, 1));
+    writeAtomic(path.join(home, TOMBSTONE_FILE), JSON.stringify({ 言: "删除记录", deleted: kept }, null, 1), true);
   }
   // 请求可带来目录；留空用存储根里的对话目录
   function ensureDir(raw) {
