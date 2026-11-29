@@ -131,14 +131,20 @@ module.exports = function createStore({
     const p = paths();
     return { ...p, parent: path.dirname(root), fresh: !fs.existsSync(p.config) };
   }
+  function readConfig(file) {
+    let data;
+    try {
+      data = parseJsonText(fs.readFileSync(file, "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") return { config: null, savedAt: 0 };
+      throw error;
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw Error("配置读不出来");
+    const { 言: _mark, savedAt, ...config } = data;
+    return { config, savedAt: Number(savedAt) || 0 };
+  }
   const handleConfigLoad = scopedRoute(
-    () => {
-      const file = paths().config;
-      if (!fs.existsSync(file)) return { config: null, savedAt: 0 };
-      const data = parseJsonText(fs.readFileSync(file, "utf8"));
-      const { 言: _mark, savedAt, ...config } = data || {};
-      return { config, savedAt: Number(savedAt) || 0 };
-    },
+    () => readConfig(paths().config),
     error => `配置读不出来：${errorText(error, 200)}`
   );
   const handleConfigSave = scopedRoute(
@@ -217,7 +223,9 @@ module.exports = function createStore({
       if (environment()) throw Error("有环境作业还在跑，等它结束再换");
       // 把已接收、尚未落盘的用量等批次先交代在旧根；后面拷贝与切换全程同步。
       beforeMove();
-      const existing = fs.existsSync(path.join(next, CONFIG_FILE));
+      // 接用已有根前先读稳配置，并将同一份交给页面；不能切根后把读取失败当作空配置。
+      const adoptedConfig = readConfig(path.join(next, CONFIG_FILE)),
+        existing = adoptedConfig.config !== null;
       let locked = [];
       if (!existing) {
         fs.mkdirSync(next, { recursive: true });
@@ -237,7 +245,15 @@ module.exports = function createStore({
       }
       revision += 1;
       onMove();
-      return { ...describe(), moved: true, adopted: existing, previous, busy: locked.slice(0, 20), busyCount: locked.length };
+      return {
+        ...describe(),
+        moved: true,
+        adopted: existing,
+        ...(existing ? { adoptedConfig } : {}),
+        previous,
+        busy: locked.slice(0, 20),
+        busyCount: locked.length
+      };
     },
     error => `存储位置未能更换：${errorText(error, 200)}`
   );
