@@ -139,7 +139,7 @@ function stageLocate() {
     .catch(() => {})
     .finally(() => {
       stage.locating = null;
-      if (key && key !== stageServiceKey()) void stageLocate();
+      if (key !== stageServiceKey()) void stageLocate();
     });
   return stage.locating;
 }
@@ -176,7 +176,7 @@ function stageDisconnect(ws) {
   }
   stage.pending.clear();
   $("#stageFrame").removeAttribute("src");
-  ws.close();
+  if (ws.readyState < WebSocket.CLOSING) ws.close();
   stageSync();
 }
 /** @param {string} url @param {string} front @param {string} key */
@@ -191,7 +191,7 @@ function stageConnect(url, front, key) {
       resolve();
     }, 10000);
     ws.onmessage = event => {
-      if (current()) stageMessage(JSON.parse(event.data));
+      if (stage.ws === ws) stageMessage(JSON.parse(event.data));
     };
     ws.onclose = () => {
       clearTimeout(timer);
