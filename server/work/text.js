@@ -58,7 +58,9 @@ function decodeText(buffer) {
     else if (char >= "\u0800") good++;
     else if (char > "\u007f") good += 0.5;
   }
-  if (bad < good) return { text, encoding: "utf-8" };
+  // 整篇 ASCII、只夹一个坏字节（下载截断、别的工具写坏）：没有好字可比，仍按 UTF-8 读，不整篇当 GBK 转码。
+  // 真 GBK 的一个汉字按 UTF-8 解通常出两个以上 U+FFFD，不会落进这一条
+  if (bad < good || (good === 0 && bad === 1)) return { text, encoding: "utf-8" };
   return { text: new TextDecoder("gb18030").decode(buffer), encoding: "gbk" };
 }
 // 按原来的编码写回；GBK 编不回去（Node 只会编 UTF-8 / UTF-16），给 null，由调用者拒绝

@@ -65,6 +65,8 @@ function describeFsError(error, target = "") {
   if (code === "EACCES" || code === "EPERM") return `没有访问权限${where}`;
   if (code === "EISDIR") return `目标是目录，不是文件${where}`;
   if (code === "EBUSY") return `文件正被占用${where}`;
+  // Windows 的 rename 遇到名字里的冒号、通配符这类字符会回 EINVAL，别让模型面对英文原话
+  if (code === "EINVAL") return `名称或参数不被文件系统接受${where}`;
   return String(error?.message || error).slice(0, 200);
 }
 function clampNumber(value, fallback, min, max) {

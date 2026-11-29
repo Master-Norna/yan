@@ -79,6 +79,14 @@ test("短 GBK 的「系统信息」：三对凑巧配上的两字节字压不过
   assert.equal(decoded.text, "系统信息");
 });
 
+test("整篇 ASCII 只夹一个坏字节：仍按 UTF-8 读，不当 GBK 转码", () => {
+  for (const bad of [0xff, 0xe4]) {
+    const decoded = decodeText(Buffer.concat([Buffer.from("hello world\nsecond line\n", "ascii"), Buffer.from([bad])]));
+    assert.equal(decoded.encoding, "utf-8", `坏字节 0x${bad.toString(16)}`);
+    assert.match(decoded.text, /\uFFFD$/);
+  }
+});
+
 test("纯 ASCII、空文件、带 BOM 的照旧", () => {
   assert.deepEqual(decodeText(Buffer.from("hello\nworld\n", "utf8")), { text: "hello\nworld\n", encoding: "utf-8" });
   assert.deepEqual(decodeText(Buffer.alloc(0)), { text: "", encoding: "utf-8" });

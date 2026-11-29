@@ -17,7 +17,10 @@ module.exports = async function writeTextAtomic(file, content, signal, verify) {
     if (error.code !== "ENOENT") throw error;
     return null;
   });
-  const temporary = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
+  // 临时名照抄基名会在 Windows 上出事：a.txt:ads 的冒号把临时件变成 .a.txt 的一条数据流，
+  // 换名失败后 0 字节的 .a.txt 会留下来。临时件只用合法字符，正式落点仍按原名交给调用方判。
+  const base = path.basename(target).replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_"),
+    temporary = path.join(path.dirname(target), `.${base}.${randomUUID()}.tmp`);
   try {
     signal?.throwIfAborted();
     const handle = await fs.promises.open(temporary, "wx", original?.mode);
@@ -31,8 +34,19 @@ module.exports = async function writeTextAtomic(file, content, signal, verify) {
     // 停止要盖住写临时文件与刷盘的等待，原件在最后一步才替换。
     signal?.throwIfAborted();
     if (verify && !(await verify())) throw Object.assign(Error("原件在保存途中被别处改动"), { code: "YAN_STALE" });
-    await fs.promises.rename(temporary, target);
+    await replace(temporary, target);
   } finally {
     await fs.promises.rm(temporary, { force: true }).catch(() => {});
   }
 };
+// 替换原件。Windows 上目标文件被索引器、杀毒程序或同步盘短暂打开时，rename 会回 EPERM / EACCES / EBUSY：
+// 等几个很短的间隔再试同一份临时文件；永久错误仍原样交给调用方（与 server/http.js 的 replaceFile 同口径）
+async function replace(temporary, target) {
+  for (let attempt = 0; ; attempt++)
+    try {
+      return await fs.promises.rename(temporary, target);
+    } catch (error) {
+      if (attempt >= 3 || !["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 15 * 2 ** attempt));
+    }
+}
