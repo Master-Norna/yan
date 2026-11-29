@@ -226,6 +226,7 @@ async function historyForApi(source, lastUserId, budget = inlineTextBudget()) {
   }
   const last = history.at(-1);
   if (trail && typeof last?.content === "string") last.content = `${last.content}\n\n${trail}`.trim();
+  else if (trail && Array.isArray(last?.content)) last.content.push({ type: "text", text: trail });
   return history;
 }
 /** @param {Message} message @param {boolean} [images] 图片整份送（这一问、或最近带图的那一问，见 keptImageQuestion） */
