@@ -22,7 +22,7 @@ function mcpCardHtml(name) {
     state = mcp.servers[name];
   const [kind, text] = config.disabled
     ? ["", t("已停用")]
-    : !state
+    : !state || state.pending
       ? ["", t("接通中…")]
       : state.ok
         ? [
