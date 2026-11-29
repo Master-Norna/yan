@@ -241,7 +241,7 @@ const BUS = require("./server/bus.js")({
   }
 });
 // 模型转发：测试连接、列模型、对话；各家接口的差异都在 server/model/ 的登记表里（ChatGPT 订阅的登录凭证随存储根）
-const MODEL = require("./server/model/index.js")({ home: () => STORE.paths().root });
+const MODEL = require("./server/model/index.js")({ home: () => STORE.paths().root, route: STORE.scopedRoute });
 // 用量簿：按日记各类花了多少，给设置里的用量卡看（见 server/usage.js）
 const USAGE = require("./server/usage.js")({ file: () => path.join(STORE.paths().root, "用量.json") });
 
