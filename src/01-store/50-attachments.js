@@ -103,9 +103,11 @@ async function getAttachmentMeta(id) {
   if (!id) return null;
   if (attachmentCache.has(id)) return attachmentCache.get(id);
   try {
-    const record = (await bridge("/api/files/get", { id, meta: true }, AbortSignal.timeout(60000))).record;
+    const record = (await storeBridge("/api/files/get", { id, meta: true }, AbortSignal.timeout(60000))).record;
     if (record) return record;
-  } catch {}
+  } catch (error) {
+    if (attachmentStoreMoved(error)) throw error;
+  }
   return (await fileStoreRequest("readonly", db => db.get(id)).catch(() => null)) || null;
 }
 function deleteAttachment(id) {
