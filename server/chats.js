@@ -167,6 +167,7 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
           const suffix = suffixOf(name);
           if (wanted.has(suffix)) counts.set(suffix, (counts.get(suffix) || 0) + 1);
         }
+      const deleted = readTombstones(home);
       let skipped = 0;
       for (const name of names) {
         if (wanted) {
@@ -174,7 +175,7 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
             id = wanted.get(suffix);
           if (id === undefined) continue;
           // 重复文件仍逐份比、照旧清；不把没有读过的文件当成已见的版本。
-          if (known && counts.get(suffix) === 1 && Object.hasOwn(known, id) && matchesKnown(path.join(home, name), id, known[id])) {
+          if (known && !deleted[id] && counts.get(suffix) === 1 && Object.hasOwn(known, id) && matchesKnown(path.join(home, name), id, known[id])) {
             unchanged.add(id);
             continue;
           }
@@ -185,6 +186,10 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
             // 只在没有言起名的那份时才拿来用
             own = name.endsWith(`·${codeOf(item.id)}.json`),
             prior = seen.get(item.id);
+          if (deleted[item.id] && item.savedAt <= Number(deleted[item.id])) {
+            if (own) removeStale(home, name);
+            continue;
+          }
           if (prior) {
             const priorOwn = prior.file.endsWith(`·${codeOf(item.id)}.json`);
             if (own !== priorOwn) {
@@ -210,7 +215,7 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       // 短路的标准文件也参与按正文 id 去重，不能让别的目标短码下放错的副本取代它。
       for (const item of seen.values()) if (!unchanged.has(item.id)) items.push(item);
       if (!wanted) sweepTrails(home, items, skipped);
-      sendJson(res, 200, { dir: home, items, skipped, deleted: readTombstones(home) });
+      sendJson(res, 200, { dir: home, items, skipped, deleted });
     } catch (error) {
       sendJson(res, 500, { error: `对话目录不可用：${describe(error, home)}` });
     }
@@ -267,24 +272,20 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       // 与 handleSave 一样，只把晚于删除的保存认作新版本。
       const at = Math.min(Number(body.at) || Date.now(), Date.now());
       if (savedAtOf(home, id) > at) return { removed: 0, kept: true };
+      // 先提交删除记录，才破坏正文与行迹。记录写失败时原件必须原样留着。
+      const tombstones = readTombstones(home);
+      writeTombstones(home, { ...tombstones, [id]: Math.max(at, Number(tombstones[id]) || 0) });
       let removed = 0;
       for (const name of filesFor(home, id)) {
         fs.rmSync(path.join(home, name), { force: true });
         removed += 1;
       }
-      // 行迹删不掉（被占着、目录坏了）不该让整次删除落空：对话文件已经删了，墓碑不写，别的页面读到的就是
-      // 「对话没了、也没有删除记录」，手上还留着的那份还能把它写回来，检查点也一直清不掉。尽力而为，留着的那份
-      // 由读目录时的清扫补删（见 sweepTrails：没人引用、放了一天以上的行迹照删）
+      // 行迹删不掉不撤销已经提交的删除；留着的那份由读目录时的清扫补删。
       try {
         fs.rmSync(trailDir(home, id), { recursive: true, force: true });
       } catch (error) {
         console.warn(`⚠ 行迹没能删掉（${id}）：${error?.code || error?.message || error}`);
       }
-      // 墓碑记「什么时候删的」：补删要带当时那一刻，否则断的这段里别处写过、保存过的那份，
-      // 其 savedAt 早于此刻的墓碑，就会被当成迟到的旧保存丢掉。
-      // 已有的墓碑更晚（别处晚些时候也删了同一段）就留着更晚那个：补删一次旧的不该把新记号抹回去
-      const tombstones = readTombstones(home);
-      writeTombstones(home, { ...tombstones, [id]: Math.max(at, Number(tombstones[id]) || 0) });
       void Promise.resolve(onDelete(id)).catch(() => {});
       return { removed };
     },
@@ -391,7 +392,9 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
   // 目录里有没有这段对话（定时到点时认收的那一段还在不在）
   function exists(id) {
     try {
-      return filesFor(chatsHome(), id).length > 0;
+      const home = chatsHome(),
+        at = Number(readTombstones(home)[id]) || 0;
+      return at ? savedAtOf(home, id) > at : filesFor(home, id).length > 0;
     } catch {
       return false;
     }
