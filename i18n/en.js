@@ -1685,6 +1685,8 @@ var YAN_EN = {
   "有环境作业还在跑，等它结束再换": "An environment job is running. Wait for it to finish before moving storage",
   "环境正在清空，稍候再试": "The environment is being cleared. Try again in a moment",
   "环境正在准备，稍候再清": "The environment is being set up; clear it later",
+  "环境作业正在运行，结束后再执行": "An environment job is running; try again when it finishes",
+  "本机工具进程仍在运行，结束或断开后再更新环境": "Local tools are still running; stop or disconnect them before changing the environment",
   "没能删干净（可能有进程正用着环境里的程序）：{0}": "Could not delete everything (a process may be using it): {0}",
   "{0} 下载失败（HTTP {1}）": "{0} download failed (HTTP {1})",
   "已下 {0} / {1} MB": "Downloaded {0} / {1} MB",
