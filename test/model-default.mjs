@@ -8,6 +8,7 @@ const t = new Date().toISOString(),
     source: "custom",
     name,
     model: "fake",
+    modelList: ["fake", "another"],
     baseUrl: "http://127.0.0.1:8798/v1",
     apiKey: "k",
     temperature: 0.7,
@@ -89,6 +90,19 @@ check(
 await evalJs(`document.querySelector('[data-profile-card="p2"] .profile-head').click(); true`);
 await sleep(150);
 check("clicking a row opens its form", await evalJs(`document.querySelector('[data-profile-card="p2"]').open`));
+// label 会把题头/空白的点击转发给关联控件；直接点栏容器可稳定复现原生行为。
+check(
+  "clicking the interface field background preserves provider and Base URL",
+  await evalJs(
+    `(() => { const b = document.querySelector('[data-profile-card="p2"] [data-choice-field="api"]'); const before = JSON.stringify(__yanState().profiles.find(p => p.id === "p2")); b.parentElement.parentElement.click(); return before === JSON.stringify(__yanState().profiles.find(p => p.id === "p2")); })()`
+  )
+);
+check(
+  "model and quota field backgrounds do not forward clicks to controls",
+  await evalJs(
+    `(() => { const c = document.querySelector('[data-profile-card="p2"]'); return ["[data-model-select]", "[data-quota-amount]", "[data-quota-unit]"].every(q => { const el = c.querySelector(q); if (!el) return false; let clicks = 0; el.addEventListener("click", () => clicks++); el.parentElement.parentElement.click(); return clicks === 0; }); })()`
+  )
+);
 await evalJs(`document.querySelector('[data-profile-card="p2"] [data-profile-action="default"]').click(); true`);
 await sleep(200);
 check(
