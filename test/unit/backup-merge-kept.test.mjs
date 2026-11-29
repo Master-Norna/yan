@@ -139,7 +139,7 @@ test("配置只在缓存、附件只在 IndexedDB 时分别按浏览器暂存算
   const f = setup(t, { attachments: [file("a1")], remote: deny("/api/store/config/save", "/api/files/put") });
   await f.run();
   assert.match(f.notes.at(-1), /已写入存储目录：1 段对话；已在此浏览器暂存：1 件附件原件、配置/);
-  assert.ok(f.saved.has("attachments:a1"));
+  assert.deepEqual(f.saved.get('attachments:@["test","a1"]'), { ...file("a1"), id: '@["test","a1"]' });
 });
 
 test("配置缓存失败也照实说只留在本页", async t => {

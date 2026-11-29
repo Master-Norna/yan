@@ -64,7 +64,11 @@ for (const action of ["Prepare", "Clear"]) {
     await pending;
     assert.deepEqual(
       f.requests.map(request => request.route),
-      ["/api/store/config/load", "/api/store/config/load"]
+      ["/api/skills/list", "/api/store/config/load", "/api/skills/list", "/api/store/config/load"]
+    );
+    assert.deepEqual(
+      f.requests.map(request => request.payload.root),
+      ["B", "B", "A", "A"]
     );
   });
 }

@@ -15,6 +15,8 @@ async function storeBridge(path, payload, signal = undefined, rootKey = "root") 
 async function switchStoreRoot(data) {
   // 保存尚未落稳的旧根状态。拷贝不是移动：原处以后重新接用时，仍能读回归它的这份暂存。
   rememberLegacyChatDir();
+  legacyAttachmentOwner();
+  const previousRoot = bootstrap.store?.root;
   const oldSpills = keepChatSpills(collectChatSpills()).catch(() => toast(t("本机对话存储失败，请先导出备份"))),
     deletes = [...pendingChatDeletes].filter(([id]) => chatDeletePending(id));
   clearTimeout(saveTimer);
@@ -22,7 +24,8 @@ async function switchStoreRoot(data) {
   resetConfigSync();
   const { moved: _moved, adopted: _adopted, previous: _previous, busy: _busy, busyCount: _busyCount, ...where } = data;
   bootstrap.store = { ...where, fresh: false };
-  usageDays = null;
+  alignAttachmentCache();
+  attachmentHolds.clear();
   bootstrap.work = {
     ...bootstrap.work,
     home: data.work || bootstrap.work?.home,
@@ -30,6 +33,7 @@ async function switchStoreRoot(data) {
     archive: data.archive,
     files: data.files
   };
+  usageDays = null;
   chatsBroken = chatsLoaded = chatSaveWarned = false;
   chatsSkipped = 0;
   chatsSyncing = null;
@@ -53,6 +57,9 @@ async function switchStoreRoot(data) {
   rewinding.clear();
   checkpointing.clear();
   resetEnvStatus();
+  skillSet = skillEditing = skillViewing = null;
+  skillFolds.clear();
+  void refreshSkills();
   readChatDeleteMarkers([]);
   // 只有拷贝迁移才复制删除意图；原处也保留其删除记号，不能改写成目标根。
   if (!data.adopted)
@@ -78,6 +85,7 @@ async function switchStoreRoot(data) {
     adoptConfig(disk?.config || {}, Number(disk?.savedAt) || 0, "", { preserveEditor: false });
     spillsReady = await readChatSpills();
   } else saveConfigNow({ force: true });
+  if (!data.adopted) await copyAttachmentSpills(previousRoot, data.root);
   await syncChatsWithDisk({ spillsReady });
   if (data.adopted) {
     restorePlace();

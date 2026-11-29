@@ -2,6 +2,7 @@
 // 选了英文时由 theme-boot.js 载入；印章、给模型看的话（工具结果、提示词）不收，表里没有的照中文原文显示。
 // 用语直白：言 → Chat、行 → Agent、卷宗 → Files、帮手 → subagent、余墨 → tokens left、旁注 → side thread、游目 → Browser
 var YAN_EN = {
+  "有技能作业还在跑，等它结束再换": "A skill operation is still running. Wait for it to finish before moving storage",
   清空终端: "Clear terminal",
   展开终端: "Expand terminal",
   调整终端高度: "Resize terminal",
