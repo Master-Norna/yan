@@ -95,11 +95,13 @@ test("落盘没成照实说：别把本页已改当成已经存住", async () =>
   assert.match(out.content, /还没写进存储目录/);
 });
 
-test("要看原文时只给模型看，行迹里仍遮着", async () => {
+test("旧调用即使要求原文也只得到遮蔽的配置", async () => {
   const { f } = setup({ gh: { url: "https://x", headers: { Authorization: "Bearer sk-live" } } });
   const step = { id: "s2", name: "mcp_config", arguments: "{}" };
   const out = await f.TOOLS.get("mcp_config").run(step, { reveal: true }, ctx);
-  assert.match(out.content, /sk-live/, "模型要原文时给原文");
+  assert.doesNotMatch(out.content, /sk-live/);
+  assert.match(out.content, /已隐藏/);
+  assert.equal(f.TOOLS.get("mcp_config").group, "work");
   assert.ok(!String(step.output).includes("sk-live"), "行迹里不留原文");
   assert.match(String(step.output), /已隐藏/);
 });
