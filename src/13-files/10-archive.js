@@ -417,25 +417,22 @@ async function saveDraggedAttachment(id, root = archiveDir()) {
     toast(t`收入失败：${String(error.message || error).slice(0, 80)}`);
   }
 }
-// 删一项：夹连同里头的一并删，确认时说清有多少
+// 删一项：夹连同里头的一并删，可见列表不是完整的磁盘清单。
 async function removeArchiveItem(path) {
-  const dir = archiveDirs.find(item => item.path === path);
+  const root = archiveDir(),
+    scope = bootstrap.store,
+    dir = archiveDirs.find(item => item.path === path);
   let ask = { title: t("删除这件卷宗？"), body: t`将从本机目录删除「${path}」，无法撤销。`, ok: t("删除") };
   if (dir) {
-    const files = (archiveEntries || []).filter(file => file.path.startsWith(`${path}/`)).length,
-      subs = archiveDirs.filter(item => item.path.startsWith(`${path}/`)).length;
     ask = {
       title: t`删除夹「${dir.name}」？`,
-      body:
-        files || subs
-          ? t`连同其中 ${files} 件${subs ? t`、${subs} 夹` : ""}，将从本机目录删除，无法撤销。`
-          : t("将从本机目录删除这个空夹。"),
+      body: t("将从本机目录删除这个夹及其中全部内容（含隐藏项），无法撤销。"),
       ok: t("删除")
     };
   }
-  if (!(await askConfirm(ask))) return;
+  if (!(await askConfirm(ask)) || scope !== bootstrap.store || root !== archiveDir()) return;
   try {
-    await bridge("/api/archive/remove", { root: archiveDir(), path }, AbortSignal.timeout(20000));
+    await bridge("/api/archive/remove", { root, path }, AbortSignal.timeout(20000));
     toast(t("已删除"));
   } catch (error) {
     toast(t`删除失败：${String(error.message || error).slice(0, 80)}`);

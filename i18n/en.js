@@ -545,6 +545,8 @@ var YAN_EN = {
   "、{0} 夹": ", {0} {0|folder|folders}",
   "连同其中 {0} 件{1}，将从本机目录删除，无法撤销。": "It and its {0} {0|file|files}{1} will be deleted from disk. This can't be undone.",
   "将从本机目录删除这个空夹。": "This empty folder will be deleted from disk.",
+  "将从本机目录删除这个夹及其中全部内容（含隐藏项），无法撤销。":
+    "This folder and all its contents, including hidden items, will be deleted from disk. This cannot be undone.",
   已删除: "Deleted",
   "删除失败：{0}": "Delete failed: {0}",
   "单个附件不超过 {0}": "Each attachment must be at most {0}",
