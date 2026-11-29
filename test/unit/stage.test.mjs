@@ -230,3 +230,10 @@ test("显式 Playwright 配置读不到或格式错误时不降级启动", () =>
   assert.throws(() => prepareBrowser(config, where));
   assert.ok(!existsSync(path.join(root, "游目")));
 });
+
+test("外部 CDP 地址不退回本机同号端口", () => {
+  assert.equal(browserOf(["--cdp-endpoint", "http://example.com:9411"]).port, 0);
+  assert.equal(browserOf(["--cdp-endpoint", "ws://127.0.0.1:9411/devtools/browser/id"]).port, 9411);
+  assert.equal(browserOf(["--cdp-endpoint", "not-a-url"]).port, 0);
+  assert.equal(browserOf(["--cdp-endpoint", "http://localhost"]).port, 80);
+});
