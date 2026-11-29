@@ -408,11 +408,11 @@ function mcpResultText(result, names = []) {
 }
 // 设置里那份 MCP 配置也在模型手里：能看、能改——与设置页改的是同一份 store.settings.mcpServers，存在 配置.json，
 // 合并规矩照旧。这一栏写的是命令与参数，本机服务由桥接直接起进程、不经指令沙箱：问而后行照 run_command 的尺子先请示，
-// 审而后行交审查（见 03-review.js 的 reviewFlag）；径行不问。密钥只遮不拦——模型本就能经游目自己登录取得，
-// 遮着只为防网页里的一句话诱它带走（与宽档不拦读密钥同一条取舍）
+// 审而后行交审查（见 03-review.js 的 reviewFlag）；径行不问。模型只需沿用密钥占位符，不必读取原文。
 const MCP_CONFIG_WAIT = 20000;
 defineTool({
   name: "mcp_config",
+  group: "work",
   label: "MCP",
   mainOnly: true,
   sideEffect: true,
@@ -423,7 +423,6 @@ defineTool({
       names = list => [...new Set((Array.isArray(list) ? list : []).map(name => String(name).trim()).filter(Boolean))],
       remove = names(args.remove),
       reconnect = names(args.reconnect),
-      reveal = args.reveal === true,
       writes = !!patch || remove.length > 0,
       touched = [...new Set([...remove, ...Object.keys(patch || {})])];
     step.title = writes ? t`改 ${touched.join("、")}` : reconnect.length ? t`重连 ${reconnect.join("、")}` : t`MCP 服务`;
@@ -473,9 +472,8 @@ defineTool({
       clearTimeout(timer);
       if (!ready) notes.push(t`服务还在连接，连上后下一问才有它的工具`);
     }
-    const text = mcpConfigReport(reveal);
-    // 行迹里留的那份总把密钥遮上：要看原文是这一步的事，不必连对话记录里也多一份
-    step.output = trimOutput(reveal ? mcpConfigReport(false) : text);
+    const text = mcpConfigReport();
+    step.output = trimOutput(text);
     return {
       ok: true,
       content: [...notes, text].filter(Boolean).join("\n\n"),
@@ -483,9 +481,9 @@ defineTool({
     };
   }
 });
-// 交给模型的那份清单：一个服务一段，状态一行、配置一段。密钥遮着（reveal 才露）；遮着的那份原样送回来即沿用原值
+// 交给模型的那份清单：一个服务一段，状态一行、配置一段。密钥总遮着；遮着的那份原样送回来即沿用原值
 // （见 mcpUnmask），所以看完照着改，不会把密钥弄丢
-function mcpConfigReport(reveal = false) {
+function mcpConfigReport() {
   const configs = mcpUserConfigs(),
     list = Object.keys(configs);
   if (!list.length)
@@ -500,7 +498,7 @@ function mcpConfigReport(reveal = false) {
           : state.ok
             ? t`已连接 · ${state.tools.length} 件工具${mcp.lazy.includes(name) ? t("（按需给）") : ""}`
             : t`连接失败：${state.error}`;
-    return `【${name}】${config.command ? t("本机") : t("远端")} · ${status}\n${JSON.stringify(mcpMask(config, reveal), null, 2)}`;
+    return `【${name}】${config.command ? t("本机") : t("远端")} · ${status}\n${JSON.stringify(mcpMask(config, false), null, 2)}`;
   });
   // 游目是随设置开合的内置服务，不在这份配置里；开着就说一句，免得模型去找它
   if (mcp.servers[STAGE_SERVER]) parts.push(t`【游目】在设置 → 游目里开合，不在这份配置里`);
