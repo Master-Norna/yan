@@ -14,11 +14,11 @@ import { load } from "./harness.mjs";
 const require = createRequire(import.meta.url);
 const createFiles = require("../../server/files.js");
 
-async function serveAttachments(t, playable = (_req, file) => file) {
+async function serveAttachments(t, playable = (_req, file) => file, referenced = () => new Set()) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-attachment-raw-")),
     filesHome = path.join(base, "files");
   fs.mkdirSync(filesHome);
-  const { routes } = createFiles({ filesHome: () => filesHome, playable });
+  const { routes } = createFiles({ filesHome: () => filesHome, playable, referenced });
   const server = http.createServer((req, res) => routes[`${req.method} ${req.url.split("?")[0]}`](req, res)).listen(0, "127.0.0.1");
   t.after(async () => {
     server.closeAllConnections();
@@ -250,3 +250,18 @@ for (const at of ["回执", "打开 IndexedDB"]) {
     assert.deepEqual(removed, []);
   });
 }
+
+test("旧页面的清扫和删除不能移除其他页面已落盘引用的附件", async t => {
+  const keep = new Set(["kept"]),
+    { filesHome, bridge, bridgeUpload, raw } = await serveAttachments(t, undefined, () => keep);
+  for (const id of ["kept", "orphan"]) {
+    await bridgeUpload("/api/files/put", { record: { id, kind: "text", name: id + ".txt" } }, new Blob([id]));
+  }
+  const old = new Date(Date.now() - 2 * 86400000);
+  for (const name of fs.readdirSync(filesHome)) fs.utimesSync(path.join(filesHome, name), old, old);
+  assert.deepEqual(await bridge("/api/files/delete", { ids: ["kept"] }), { removed: 0 });
+  assert.deepEqual(await bridge("/api/files/clean", { keep: [] }), { removed: 1, bytes: 6 });
+  assert.equal(await (await raw("kept")).text(), "kept");
+  keep.clear();
+  assert.deepEqual(await bridge("/api/files/delete", { ids: ["kept"] }), { removed: 1 });
+});

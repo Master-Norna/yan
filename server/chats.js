@@ -396,8 +396,34 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       return false;
     }
   }
+  // 清理附件时用当前磁盘上的引用；任一对话读不出来就不做破坏性清理。
+  function attachmentRefs() {
+    const ids = new Set(),
+      home = ensureDir();
+    for (const name of fs.readdirSync(home)) {
+      if (!name.endsWith(".json") || name === META_FILE || name === TOMBSTONE_FILE) continue;
+      const { conversation } = readConversationFile(home, name);
+      const lists = [conversation.messages, ...(conversation.forks || []).map(item => item.messages), ...(conversation.threads || []).map(item => item.messages)];
+      const add = files => {
+        for (const file of files || []) if (file?.id) ids.add(String(file.id));
+      };
+      for (const list of lists)
+        for (const message of list || []) {
+          add(message.attachments);
+          add(message.cold?.files);
+          const steps = [...(message.steps || [])];
+          while (steps.length) {
+            const step = steps.pop();
+            add(step?.attachments);
+            steps.push(...(step?.sub?.steps || []));
+          }
+        }
+    }
+    return ids;
+  }
   return {
     working,
+    attachmentRefs,
     exists,
     // 检查点认同一份删除记录；恢复保存会清掉它，不另设过期窗口。
     deleted: id => Boolean(readTombstones(chatsHome())[id]),

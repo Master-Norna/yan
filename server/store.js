@@ -237,8 +237,18 @@ module.exports = function createStore({
     },
     error => `存储位置未能更换：${errorText(error, 200)}`
   );
+  function draftAttachmentRefs() {
+    const file = paths().config,
+      ids = new Set();
+    if (!fs.existsSync(file)) return ids;
+    const config = parseJsonText(fs.readFileSync(file, "utf8"));
+    for (const draft of Object.values(config?.drafts || {}))
+      for (const attachment of draft?.attachments || []) if (attachment?.id) ids.add(String(attachment.id));
+    return ids;
+  }
   return {
     paths,
+    draftAttachmentRefs,
     describe,
     ensureRoot,
     scopedRoute,
