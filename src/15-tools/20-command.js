@@ -324,9 +324,16 @@ function isReadOnlyCommand(command) {
   // 读着不放的（Get-Content -Wait、tail -f）会一直挂到超时：照样请示
   if (/\s-Wait\b|\btail\s+(?:-\w*f|--follow)/i.test(text)) return false;
   const parts = text.split("|").map(part => part.trim());
-  // diff/show 默认可能运行仓库配置中的 textconv；明确关掉才按只读算。log 取普通历史仍免问。
-  if (/^git\s+(?:diff|show)\b/i.test(parts[0]) && !/(?:^|\s)--no-textconv(?:\s|$)/i.test(parts[0])) return false;
-  if (/^git\s+log\b/i.test(parts[0]) && /(?:\s-(?:[A-Za-z]*[pcu]|[0-9]+[pcu])\b|\s--(?:patch|cc|combined-all-paths|stat|numstat|shortstat|dirstat|raw)\b)/i.test(parts[0]) && !/(?:^|\s)--no-textconv(?:\s|$)/i.test(parts[0])) return false;
+  // diff/show 与带补丁的 log 可能运行仓库配置的外部程序。只认可明确关闭两者的简单写法。
+  const gitPatch =
+    /^git\s+(?:diff|show)\b/i.test(parts[0]) ||
+    (/^git\s+log\b/i.test(parts[0]) &&
+      /(?:\s-[A-Za-z]*[pcu]\b|\s--(?:patch|cc|combined-all-paths|stat|numstat|shortstat|dirstat|raw)\b)/i.test(parts[0]));
+  if (gitPatch) {
+    const options = parts[0].split(/\s+--(?:\s|$)/, 1)[0];
+    if (/["'\\]/.test(options)) return false;
+    if (!/(?:^|\s)--no-textconv(?:\s|$)/i.test(options) || !/(?:^|\s)--no-ext-diff(?:\s|$)/i.test(options)) return false;
+  }
   return !!parts[0] && READ_ONLY_COMMAND.test(parts[0]) && parts.slice(1).every(part => READ_ONLY_PIPE.test(part));
 }
 // 沙箱会拦下的指令：请示时写明原因（去掉「沙箱拒绝：」的前缀），批了这一条就出沙箱跑
