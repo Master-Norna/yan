@@ -70,7 +70,7 @@ test("搬家复制前冲刷待写批次，回执与用量一同搬过去", async
     fs.rmSync(root, { recursive: true, force: true });
   });
   const store = createStore({ beforeMove: () => usage.flush() });
-  const usage = createUsage({ file: () => path.join(store.paths().root, "用量.json") });
+  const usage = createUsage({ file: () => path.join(store.paths().root, "用量.json"), route: store.scopedRoute });
   // 不靠网络时序：用量请求已读完并进入合批等待，立刻在同一拍搬家。
   const invoke = (handler, body) =>
     new Promise(resolve => {
@@ -94,6 +94,8 @@ test("搬家复制前冲刷待写批次，回执与用量一同搬过去", async
   assert.equal(moved.status, 200);
   assert.equal((await queued).data.ok, true);
   assert.equal((await invoke(add, batch)).data.duplicate, true);
+  const stale = await invoke(add, { ...batch, batchId: "stale", root: path.join(root, "old") });
+  assert.equal(stale.status, 400);
   const read = await invoke(usage.routes["POST /api/usage/read"], {});
   assert.equal(read.data.days["2026-11-22"].main, 23);
 });
