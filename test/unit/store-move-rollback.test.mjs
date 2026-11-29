@@ -129,3 +129,14 @@ test("换根成功：根换到新处，旧处那份拷过去，新处建起对�
     assert.match(fs.readFileSync(path.join(home, "配置.json"), "utf8"), /旧处那份/);
   });
 });
+
+test("配置正本损坏时拒绝普通与强制保存，原字节保留", async () => {
+  await withStore(async ({ home, post }) => {
+    const file = path.join(home, "配置.json");
+    fs.writeFileSync(file, '{"savedAt":');
+    for (const body of [{ config: { name: "新" }, base: 1 }, { config: { name: "强制" } }]) {
+      assert.equal((await post("/api/store/config/save", body)).status, 400);
+      assert.equal(fs.readFileSync(file, "utf8"), '{"savedAt":');
+    }
+  });
+});

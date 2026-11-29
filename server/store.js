@@ -151,13 +151,17 @@ module.exports = function createStore({
       let previous = "";
       try {
         previous = fs.readFileSync(paths().config, "utf8");
-        const existing = parseJsonText(previous) || {};
+        const existing = parseJsonText(previous);
+        if (!existing || typeof existing !== "object" || Array.isArray(existing)) throw Error("配置读不出来");
         current = Number(existing.savedAt) || 0;
         if (body.base !== undefined && current > (Number(body.base) || 0)) {
           const { 言: _mark, savedAt: _savedAt, ...config } = existing;
           return sendJson(res, 409, { error: "配置已在别处更新", config, savedAt: current });
         }
-      } catch {}
+      } catch (error) {
+        // 只有正本尚不存在才可立新根；损坏或暂时不可读不等于空配置。
+        if (error.code !== "ENOENT") throw error;
+      }
       const savedAt = Math.max(Number(body.savedAt) || Date.now(), current + 1);
       const next = JSON.stringify({ 言: "配置", ...body.config, savedAt }, null, 1);
       if (previous && previous !== next) backupConfig(previous);
