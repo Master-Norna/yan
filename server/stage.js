@@ -66,9 +66,11 @@ function prepareBrowser(config, where) {
     userFile = at < 0 ? "" : args[at] === "--config" ? args[at + 1] || "" : args[at].slice("--config=".length);
   /** @type {any} */
   let file = {};
-  try {
-    if (userFile) file = JSON.parse(fs.readFileSync(path.resolve(cwd || ".", userFile), "utf8")) || {};
-  } catch {}
+  if (at >= 0) {
+    if (!userFile || userFile.startsWith("--")) throw Error("Playwright --config requires a file");
+    file = JSON.parse(fs.readFileSync(path.resolve(cwd || ".", userFile), "utf8"));
+    if (!file || typeof file !== "object" || Array.isArray(file)) throw Error("Invalid Playwright config");
+  }
   const browser = (file.browser ||= {}),
     launch = (browser.launchOptions ||= {}),
     extra = (launch.args = (launch.args || []).map(String));

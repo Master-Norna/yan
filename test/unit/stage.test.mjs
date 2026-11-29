@@ -218,3 +218,15 @@ test("下载存成的名字照 Playwright 的规矩：ASCII 符号与空格换�
   assert.equal(savedName("my report (1).tar.gz"), "my-report-1-tar.gz");
   assert.equal(savedName("README"), "README");
 });
+
+test("显式 Playwright 配置读不到或格式错误时不降级启动", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "yan-stage-invalid-")),
+    where = { root, bridgePort: 8787 },
+    config = { command: "npx", args: ["@playwright/mcp", "--config", "broken.json"], cwd: root };
+  assert.throws(() => prepareBrowser(config, where));
+  writeFileSync(path.join(root, "broken.json"), "{");
+  assert.throws(() => prepareBrowser(config, where));
+  writeFileSync(path.join(root, "broken.json"), "null");
+  assert.throws(() => prepareBrowser(config, where));
+  assert.ok(!existsSync(path.join(root, "游目")));
+});
