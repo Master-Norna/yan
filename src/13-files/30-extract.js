@@ -363,7 +363,12 @@ function docxSourceModel(doc) {
     model = new Map();
   let fieldDepth = 0;
   for (const [i, paragraph] of xmlDeep(doc, "p").entries()) {
-    const runs = xmlDeep(paragraph, "r").map((node, j) => ({ node, source: `${i}:${j}`, editable: /** @type {Element|null} */ (null), ordinal: 0 }));
+    const runs = xmlDeep(paragraph, "r").map((node, j) => ({
+      node,
+      source: `${i}:${j}`,
+      editable: /** @type {Element|null} */ (null),
+      ordinal: 0
+    }));
     model.set(paragraph, runs);
     let blocked = paragraph.namespaceURI !== ns;
     for (let parent = paragraph.parentElement; parent; parent = parent.parentElement)
