@@ -337,8 +337,37 @@ module.exports = function createShell({ toolEnv }) {
       killTree(job.child);
       return { job, report: null };
     }
-    if (why !== "ended") enlist(job);
-    return { job, report: { ...(await backgroundReport(job, 0)), ...(why === "ended" ? {} : { handedOff: why }) } };
+    // 在等待内结束的不编号，也就没有下一回可取：交最后的一截，与不带 ticket 的老路一致（报错与结论多在末尾）。
+    // 转入后台的仍按游标一批批交，下一回从实际交到的位置接着取。
+    if (why === "ended") return { job, report: finalReport(job) };
+    enlist(job);
+    return { job, report: { ...(await backgroundReport(job, 0)), handedOff: why } };
+  }
+  // 前台指令结束时的这份回报：没有编号，不说「可再取」；缓冲里被裁掉的前面那截照实报省略。
+  // 切在行首，读起来是整行；一行就超了才硬切。
+  function finalReport(job) {
+    const piece = (key, stderr = false) => {
+      let text = (stderr && process.platform === "win32" ? decodeClixml(job.text[key]) : job.text[key]).replace(ANSI, ""),
+        skipped = job.base[key];
+      if (text.length > WORK_OUTPUT_LIMIT) {
+        const cut = text.length - WORK_OUTPUT_LIMIT,
+          line = text.indexOf("\n", cut),
+          at = line >= 0 && line - cut <= WORK_OUTPUT_LIMIT / 2 ? line + 1 : cut;
+        skipped += at;
+        text = text.slice(at);
+      }
+      return (skipped ? `…（前面 ${skipped} 字已省略）\n` : "") + text;
+    };
+    return {
+      id: job.id,
+      key: job.key,
+      running: job.exitCode === null,
+      exitCode: job.exitCode,
+      stdout: piece("out"),
+      stderr: piece("err", true),
+      durationMs: Date.now() - job.started,
+      ...(job.timedOut ? { timedOut: true } : {})
+    };
   }
   function releaseForeground(ticket) {
     const release = releases.get(String(ticket || ""));
