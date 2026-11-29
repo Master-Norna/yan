@@ -238,7 +238,13 @@ async function stageSettle() {
     ))
   )
     return;
-  if (seq !== stageFrameSeq || Math.abs(probe.naturalWidth / probe.naturalHeight - width / height) > 0.01) return;
+  if (
+    session !== stage.session ||
+    !stageVisible() ||
+    seq !== stageFrameSeq ||
+    Math.abs(probe.naturalWidth / probe.naturalHeight - width / height) > 0.01
+  )
+    return;
   void stageShowFrame(shot.data, width, height, "png");
 }
 function stageDropHeldFrame() {
@@ -301,7 +307,9 @@ function stageSnap() {
 
 // 网页改了标题，浏览器不发通知（开页、关页、跳转才发）：看台开着时隔一会儿问一次，变了才重画
 async function stageRefreshTabs() {
-  const result = await stageSend("Target.getTargets").catch(() => null);
+  const ws = stage.ws,
+    result = await stageSend("Target.getTargets").catch(() => null);
+  if (stage.ws !== ws) return;
   let changed = false;
   for (const info of result?.targetInfos || []) {
     const tab = stage.tabs.get(info.targetId);
@@ -311,7 +319,7 @@ async function stageRefreshTabs() {
       continue;
     }
     if (tab.title === info.title && tab.url === info.url) continue;
-    Object.assign(tab, { title: info.title, url: info.url });
+    stage.tabs.set(info.targetId, stageTabInfo(tab, info));
     changed = true;
   }
   if (changed) stageRender();
