@@ -141,6 +141,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       system: systemTools(),
       state: readState(),
       needsRepair: needsRepair(),
+      hasFiles: fs.existsSync(envHome()),
       packs: PACKS.map(({ id, name, tag, note, hint = "", base = false, pip = [], npm = [] }) => ({
         id,
         name,
@@ -369,9 +370,10 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
     if (job?.running) throw Error("环境正在准备，稍候再清");
     if (clearing) throw Error("环境正在清空，稍候再试");
     clearing = true;
+    let before;
     try {
       // 清空也可能删到一半才失败：先撤掉已备状态，保留重试所需的清单。
-      const before = readJsonFile(repairFile()) || readManifest();
+      before = readJsonFile(repairFile()) || readManifest();
       if (before) {
         writeAtomic(repairFile(), JSON.stringify(before));
         fs.rmSync(path.join(envHome(), STATE_FILE), { force: true });
@@ -379,6 +381,11 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       await fs.promises.rm(envHome(), { recursive: true, force: true });
       job = null;
     } catch (error) {
+      // rm 可能已删掉待修记录才撞上占用文件；尽量恢复记录，不遮盖原始清空错误。
+      if (before && fs.existsSync(envHome()))
+        try {
+          writeAtomic(repairFile(), JSON.stringify(before));
+        } catch {}
       throw Error(`没能删干净（可能有进程正用着环境里的程序）：${errorText(error, 200)}`);
     } finally {
       clearing = false;
