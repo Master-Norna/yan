@@ -459,6 +459,16 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
         failed = [];
       let restored = 0,
         removed = 0;
+      // 先验要恢复的对象，再动工作目录；坏对象不能让本来还在的新增文件先消失。
+      for (const change of changes) {
+        if (!change.hash) continue;
+        try {
+          if ((await fileHash(objectPath(store, change.hash))) !== change.hash) throw Error("检查点文件对象内容与编号不符");
+        } catch (error) {
+          failed.push(`${change.path}：${errorText(error, 80)}`);
+        }
+      }
+      if (failed.length) return { restored, removed, failed };
       // 先删后补：文件被换成同名的夹（或反过来）时，占着那条路的先让开
       for (const change of [...changes.filter(c => c.kind === "added"), ...changes.filter(c => c.kind !== "added")]) {
         const rel = change.path.replace(/\/$/, ""),
