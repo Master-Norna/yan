@@ -130,10 +130,10 @@ function stageRenderLetter() {
   if (size)
     letter.innerHTML = `${t(`执事把视口定在`)} <b>${size.width}×${size.height}</b>${stageFitOn() && stage.executorPinned ? t("，它歇手后铺满") : `<button type="button" data-stage-release>${t(`放开`)}</button>`}`;
 }
-// 执事调了 browser_resize 或 setViewportSize（见 60-mcp.js 的 stageResultNote）
+// 执事明确调了 browser_resize（见 60-mcp.js 的 stageResultNote）
 function stageMarkExecutorPinned() {
   // 只在唯一且已接上的页上认领：多页或切换中不能凭全局标记关页。
-  if (stage.tabs.size !== 1 || stage.attached !== stage.current || !stage.session) return;
+  if (stage.tabs.size !== 1 || stage.attached !== stage.current || !stage.session || stage.front !== stage.current) return;
   stage.executorPinned = true;
   stageRenderLetter();
 }
@@ -152,7 +152,7 @@ async function stageRelease(now = false) {
     nav = tab?.nav,
     activity = stage.lastAct,
     touched = Math.max(stage.userAt, stage.keyAt, stage.goAt);
-  if (stageReleasing || !server || !ws || !stage.pinned || !/^https?:\/\//i.test(url) || !stageIdle()) return;
+  if (stageReleasing || !server || !ws || !stage.pinned || !/^(https?|file):\/\//i.test(url) || !stageIdle()) return;
   if (!now && stage.released.url === url && Date.now() - stage.released.at < 60000) return;
   stage.released = { url, at: Date.now() };
   stageReleasing = true;
@@ -171,7 +171,8 @@ async function stageRelease(now = false) {
     const before = await stageSend("Target.getTargets");
     if (!current()) return;
     const { result } = await bridge("/api/mcp/call", { server, config, tool: "browser_tabs", arguments: { action: "new" }, timeout: 30 });
-    if (!result || result.isError || !current()) return;
+    if (!result || result.isError) throw Error(mcpResultText(result || {}));
+    if (!current()) return;
     const after = await stageSend("Target.getTargets");
     if (!current()) return;
     const known = new Set(before.targetInfos.map(info => info.targetId)),

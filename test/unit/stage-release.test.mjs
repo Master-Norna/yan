@@ -16,6 +16,7 @@ test("游目新标签 MCP 返回错误时不关旧页", async () => {
           calls.push(method);
           return {targetInfos:[{targetId:'old', type:'page', url:'https://example.com/'}]};
         };
+        toast = () => {};
         bridge = async () => ({result:{isError:true}});
       }`
     ]);
