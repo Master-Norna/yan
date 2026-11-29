@@ -6,9 +6,9 @@ let store = loadStore();
 window.__yanState = () => store;
 window.__yanSave = () => saveStore();
 // 归当前存储根的接口：发起时定下根，回话仍归这一回。换根原地进行，旧请求不能跟着去新处读写或递信。
-async function storeBridge(path, payload, signal = undefined) {
+async function storeBridge(path, payload, signal = undefined, rootKey = "root") {
   const scope = bootstrap.store;
-  const data = await bridge(path, { ...payload, root: scope?.root }, signal);
+  const data = await bridge(path, { ...payload, [rootKey]: scope?.root }, signal);
   if (bootstrap.store !== scope) throw new DOMException("存储位置已变化", "AbortError");
   return data;
 }
