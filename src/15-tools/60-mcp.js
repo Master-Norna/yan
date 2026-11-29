@@ -300,7 +300,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
               ? { kind: "browser-code", label: "在网页里跑代码" }
               : null,
       flag =
-        server === STAGE_SERVER
+        server === STAGE_SERVER && config.stage
           ? stage
             ? { why: stage, ...(stageKind || { kind: "", label: "" }) }
             : null
