@@ -86,8 +86,8 @@ function attachmentBlob(record) {
 async function attachmentBody(id) {
   const scope = bootstrap.store,
     response = await fetch(`/api/files/raw?id=${encodeURIComponent(id)}&download=1`, {
-    signal: AbortSignal.timeout(120000)
-  }).catch(() => null);
+      signal: AbortSignal.timeout(120000)
+    }).catch(() => null);
   if (scope !== bootstrap.store) return null;
   if (response?.ok) {
     const blob = await response.blob();
