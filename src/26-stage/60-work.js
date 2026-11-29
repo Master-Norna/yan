@@ -91,7 +91,17 @@ function workRenderEditor(tab, trigger = null) {
       el.textContent = display();
       // 单元格日期、百分比等在未聚焦时仍照格式显示，聚焦才露出原值。
       el.addEventListener("focus", () => {
-        if (el.textContent !== raw()) el.textContent = raw();
+        const text = raw();
+        if (el.textContent === text) return;
+        el.textContent = text;
+        // 换掉原文本节点会把选区留在编辑格外；把插入点放回原值末尾。
+        document.getSelection()?.collapse(el.firstChild || el, text.length);
+      });
+      el.addEventListener("mousedown", event => {
+        // 首次点格式值时由 focus 安放光标，不让浏览器再按旧文字的落点改写选区。
+        if (event.button !== 0 || document.activeElement === el || el.textContent === raw()) return;
+        event.preventDefault();
+        el.focus({ preventScroll: true });
       });
       el.addEventListener("blur", () => {
         if (el.textContent !== display()) el.textContent = display();
@@ -138,6 +148,13 @@ function workOfficePosition() {
     sheet = stage.querySelector("[data-viewer-tab].active"),
     panel = stage.querySelector(".viewer-sheet:not(.hidden)");
   return { top: stage.scrollTop, left: stage.scrollLeft, sheet: sheet?.getAttribute("data-viewer-tab"), sheetLeft: panel?.scrollLeft || 0 };
+}
+function workRememberOfficePosition() {
+  const tab = work.tabs[work.active],
+    draft = tab && !tab.diff && workDrafts.get(tab.path);
+  if (draft?.office && viewerHost === "stage" && viewerSource?.file === tab.path && $("#fileViewerStage [data-office-field]")) {
+    draft.office.position = workOfficePosition();
+  }
 }
 function workRestoreOfficePosition(position) {
   if (!position) return;
@@ -287,6 +304,7 @@ function workLeave() {
 function workCloseViewer() {
   const viewer = $("#fileViewer");
   if (!viewer?.classList?.contains("in-stage") || !isShown("#fileViewer")) return;
+  workRememberOfficePosition();
   closeFileViewer();
 }
 /** 选一处目录：系统的选夹子窗（与卷宗「收入文件」同一个口，见 server/work/picker.js） */
@@ -771,11 +789,7 @@ function workPaint() {
 function workActivate(index, trigger = null) {
   const tab = work.tabs[index];
   if (!tab || !work.open) return;
-  const previous = work.tabs[work.active],
-    draft = previous && !previous.diff && workDrafts.get(previous.path);
-  if (draft?.office && viewerHost === "stage" && viewerSource?.file === previous.path && $("#fileViewerStage [data-office-field]")) {
-    draft.office.position = workOfficePosition();
-  }
+  workRememberOfficePosition();
   work.active = index;
   workPaint();
   if (tab.diff) {

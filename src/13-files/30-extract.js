@@ -647,9 +647,10 @@ function xlsxNumber(raw, numFmtId, code, date1904) {
   if (date || clock) return xlsxTimeText(number, bare, date1904, elapsed, date);
   return bare ? raw : xlsxGeneral(raw);
 }
+const xlsxSheetPart = name => /^xl\/worksheets\/[^/]+\.xml$/.test(name);
 function xlsxMarkdown(entries, mark = null) {
   const oversized = new Set(entries.tooLarge || []),
-    skippedSheets = new Set([...oversized].filter(name => /^xl\/worksheets\/sheet\d+\.xml$/.test(name))),
+    skippedSheets = new Set([...oversized].filter(xlsxSheetPart)),
     omit = name => t`（文档内部一份太大，未能列出：${name}）`;
   // 缺共享字符串或工作簿索引，内容可能整体读错。缺单张表，则留住其它表并标明缺页。
   const missing = [...oversized].find(name => /^xl\/(sharedStrings|workbook)\.xml$|^xl\/_rels\/workbook\.xml\.rels$/.test(name));
@@ -680,7 +681,7 @@ function xlsxMarkdown(entries, mark = null) {
     : [];
   if (!sheets.length)
     sheets = [...entries.keys(), ...skippedSheets]
-      .filter(name => /^xl\/worksheets\/sheet\d+\.xml$/.test(name))
+      .filter(xlsxSheetPart)
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
       .map((file, i) => ({ name: t`工作表 ${i + 1}`, file }));
   return sheets
@@ -931,10 +932,13 @@ async function extractZipDocumentText(extension, bytes, mark = null) {
   if (extension === "pptx") return (await extractPptxSlides(bytes)).pages.join("\n\n");
   if (extension === "xlsx")
     return xlsxMarkdown(
-      await unzipSelected(bytes, name =>
-        /^xl\/(sharedStrings|styles|workbook)\.xml$|^xl\/_rels\/workbook\.xml\.rels$|^xl\/(worksheets|drawings)\/(_rels\/)?(sheet|drawing)\d+\.xml(\.rels)?$/.test(
-          name
-        )
+      await unzipSelected(
+        bytes,
+        name =>
+          xlsxSheetPart(name) ||
+          /^xl\/(sharedStrings|styles|workbook)\.xml$|^xl\/_rels\/workbook\.xml\.rels$|^xl\/(worksheets\/_rels\/[^/]+\.xml\.rels|drawings\/(_rels\/)?drawing\d+\.xml(\.rels)?)$/.test(
+            name
+          )
       ),
       mark
     );

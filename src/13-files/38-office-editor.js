@@ -66,18 +66,18 @@ function officeEditorModel(parts, extension) {
     let i = 0;
     for (const runs of docxSourceModel(doc).values()) {
       i++;
+      let previous = null,
+        previousStyle = "",
+        group = "";
       for (const run of runs) {
         const node = run.editable;
         if (!node) continue;
-        add(
-          part,
-          t("段落") + " " + i + " · " + run.ordinal,
-          node.textContent,
-          value => replaceText(node, value),
-          [],
-          run.source,
-          i + ":" + (xmlKids(run.node, "rPr")[0]?.outerHTML || "")
-        );
+        const style = xmlKids(run.node, "rPr")[0]?.outerHTML || "";
+        // 预览会略去书签、批注等范围边界；只合并 XML 中真正相邻的可编辑 run。
+        if (!previous || run.node.previousElementSibling !== previous || style !== previousStyle) group = run.source;
+        previous = run.node;
+        previousStyle = style;
+        add(part, t("段落") + " " + i + " · " + run.ordinal, node.textContent, value => replaceText(node, value), [], run.source, group);
       }
     }
   } else if (extension === "xlsx") {
@@ -122,7 +122,7 @@ function officeEditorModel(parts, extension) {
       calc.setAttribute("fullCalcOnLoad", "1");
     };
     for (const [part, doc] of docs) {
-      if (!/^xl\/worksheets\/[^/]+\.xml$/.test(part)) continue;
+      if (!xlsxSheetPart(part)) continue;
       const ns = doc.documentElement.namespaceURI;
       // 数组/数据表公式的覆盖范围可能含无 f 的缓存格；整张表留给原程序，避免把缓存格当数据格。
       if (xmlDeep(doc, "f").some(f => ["array", "dataTable"].includes(f.getAttribute("t")))) continue;
@@ -371,7 +371,9 @@ async function officeInlinePreview(reader, name, parts, extension, fields) {
     fragment.append(document.createTextNode(value.slice(at)));
     node.parentNode.replaceChild(fragment, node);
   }
-  if (!groups.length || template.innerHTML.includes(prefix)) throw Error(t("此文档没有可安全编辑的内容"));
+  // 预览可能裁掉宽表的列或长表的行。不能把缺了一部分字段的预览当成完整编辑面。
+  if (used.size !== fields.length) throw Error(t("可编辑内容超出预览范围，请使用本机程序"));
+  if (template.innerHTML.includes(prefix)) throw Error(t("此文档没有可安全编辑的内容"));
   return { html: template.innerHTML, groups };
 }
 function officeInlineValues(indices, original, value) {
