@@ -107,10 +107,11 @@ function renderUsageBody() {
 }
 // 每回画模型栏都问一次：先把本页攒着没报的报上去，读回来的才是全的
 async function refreshUsage() {
+  const scope = bootstrap.store;
   await flushUsage();
-  const root = bootstrap.store?.root,
-    data = await bridge("/api/usage/read", {}).catch(() => null);
-  if (!data || root !== bootstrap.store?.root) return;
+  if (scope !== bootstrap.store) return;
+  const data = await storeBridge("/api/usage/read", {}).catch(() => null);
+  if (!data || scope !== bootstrap.store) return;
   usageDays = data.days || {};
   renderUsageBody();
 }
