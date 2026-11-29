@@ -132,8 +132,13 @@ function mcpUnmask(name, config, previous) {
 // 连接状态变了：卡片换新，正在改的那张不动
 function renderMcpStatus() {
   if (settingsTab !== "mcp" || $("#settingsModal").classList.contains("hidden")) return;
-  for (const card of $("#mcpList").querySelectorAll("[data-mcp]")) card.outerHTML = mcpCardHtml(card.dataset.mcp);
-  if (!$("#mcpList").children.length) $("#mcpList").innerHTML = mcpCardsHtml();
+  const list = $("#mcpList"),
+    configs = mcpUserConfigs();
+  for (const card of list.querySelectorAll("[data-mcp]")) {
+    if (Object.hasOwn(configs, card.dataset.mcp)) card.outerHTML = mcpCardHtml(card.dataset.mcp);
+    else card.remove();
+  }
+  if (!list.querySelector("[data-mcp], [data-mcp-edit]")) list.innerHTML = mcpCardsHtml();
 }
 function renderMcpSettings() {
   $("#mcpList").innerHTML = mcpCardsHtml();
