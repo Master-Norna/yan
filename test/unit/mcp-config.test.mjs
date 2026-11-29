@@ -119,3 +119,20 @@ test("审而后行：改 MCP 配置交审查，交给审查的参数里密钥遮
   assert.match(seen, /已隐藏/);
   assert.ok(!seen.includes("sk-live"), "密钥不送去审查模型那里");
 });
+
+test("权限名单必须是数组；内置游目身份不能由外部配置占用", async () => {
+  const { f } = setup({ a: { url: "https://a" } });
+  for (const servers of [
+    { a: { autoApprove: "write_note" } },
+    { a: { readOnlyTools: "read" } },
+    { a: { args: "server.js" } },
+    { a: { timeout: -1 } },
+    { a: { url: "file:///tmp/mcp" } },
+    { a: { command: "node" } },
+    { 游目: { url: "https://a" } },
+    { fake: { url: "https://a", stage: {} } }
+  ]) {
+    assert.equal((await run(f, { servers })).ok, false);
+    assert.deepEqual(f.store.settings.mcpServers, { a: { url: "https://a" } });
+  }
+});
