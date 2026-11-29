@@ -391,7 +391,7 @@
     parameters: {
       type: "object",
       properties: {
-        name: { type: "string", description: "文件名或卷宗里的路径，可部分匹配；留空即列出可读的文档" },
+        name: { type: "string", description: "文件名、卷宗路径或列表中的附件编号 att:ID；可部分匹配，留空列出可读文档" },
         page: { type: "integer", description: "只读取该页（PDF / PPTX）" },
         query: { type: "string", description: "只返回包含该关键词的段落" }
       }
