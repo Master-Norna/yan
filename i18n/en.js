@@ -1761,6 +1761,7 @@ var YAN_EN = {
   "ChatGPT 的登录或存储位置已变化，请重试": "The ChatGPT sign-in or storage location changed. Please try again",
   "存储位置已变化，请刷新页面后重试": "The storage location changed. Refresh the page and try again",
   "配置尚未写入存储目录，稍后再换位置": "Settings have not been saved to storage yet. Try moving the storage later",
+  "用量尚未记下，请稍后再换存储位置": "Usage has not been saved yet. Try moving the storage later",
   授权未完成: "Authorization not completed",
   "列模型失败（{0}）": "Failed to list models ({0})",
   "上游接口返回 {0}": "The API returned {0}",
