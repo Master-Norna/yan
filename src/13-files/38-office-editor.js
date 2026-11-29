@@ -301,15 +301,14 @@ function officeEditorChanges(parts, extension, values) {
   return output;
 }
 
-
 // 抽取时暂记可编辑节点的标识，走原有预览渲染，再在文字节点中换回原字。
 // 标识来自同一份 XML 快照，不根据显示文字或表头猜测写回位置。
 async function officeInlinePreview(reader, name, parts, extension, fields) {
   const bytes = new Uint8Array(await (await reader.blob()).arrayBuffer()),
     snapshot = await unzipDocument(bytes, path => Object.hasOwn(parts, path));
-  for (const [path, xml] of Object.entries(parts))
-    if (snapshot.get(path) !== String(xml).replace(/^\uFEFF/, ""))
-      throw Error(t("原文件已被修改，未覆盖；请保留编辑稿，确认原件后再改"));
+  for (const [path, xml] of Object.entries(parts)) {
+    if (snapshot.get(path) !== String(xml).replace(/^\uFEFF/, "")) throw Error(t("原文件已被修改，未覆盖；请保留编辑稿，确认原件后再改"));
+  }
   const prefix = "YANFIELD" + crypto.randomUUID().replace(/-/g, "") + "X",
     bySource = new Map(fields.map((field, index) => [field.part + "#" + field.source, index])),
     /** @type {Map<number, {shown:string,format:((value:string)=>string)|null}>} */
@@ -341,8 +340,9 @@ async function officeInlinePreview(reader, name, parts, extension, fields) {
     const value = node.textContent,
       matches = [...value.matchAll(pattern)];
     if (!matches.length) continue;
-    if (node.parentElement?.closest("a, .katex, .math-block, script, style, button, textarea, select"))
+    if (node.parentElement?.closest("a, .katex, .math-block, script, style, button, textarea, select")) {
       throw Error(t("此文档没有可安全编辑的内容"));
+    }
     const fragment = document.createDocumentFragment();
     let at = 0;
     for (let i = 0; i < matches.length; i++) {
