@@ -7,6 +7,7 @@
 // 每轮读完即记进 tally、扣进余墨；停了、断了也照记。整答收尾把汇总的耗墨写到消息上
 function newTally() {
   return {
+    storeScope: bootstrap.store,
     usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cached_tokens: 0 },
     usageKnown: false,
     spent: 0,
@@ -69,7 +70,7 @@ async function runRounds(target, history, run) {
   const spend = amount => {
     if (!(amount > 0)) return;
     tally.spent += amount;
-    spendTokens(profile, amount, run.scope ? "helper" : run.kind || "main");
+    spendTokens(profile, amount, run.scope ? "helper" : run.kind || "main", tally.storeScope);
     renderQuota();
   };
   let resumed = 0,
@@ -421,9 +422,9 @@ async function readReply(profile, history, signal, overrides, target, retried = 
 }
 // 一问一答的小请求（拟题、撮要）：答复读进一条不进对话的消息，流式、整份都认；花的墨记在模型上，接口没报用量的按字估
 /** @param {Profile} profile @param {string} ask 发出去的那一问 @returns {Promise<Message>} */
-async function readAside(response, profile, ask) {
+async function readAside(response, profile, ask, scope = bootstrap.store) {
   const { reply, tokens } = await readWhole(response, ask);
-  spendTokens(profile, tokens);
+  spendTokens(profile, tokens, "main", scope);
   renderQuota();
   return reply;
 }
@@ -517,7 +518,8 @@ function accountUsage(profile, assistant, requestMessages, tally, kind = "main")
       : tally.usage.total_tokens;
   if (!(consumed > 0)) return;
   const remaining = consumed - tally.spent;
-  const live = remaining > 0 ? spendTokens(profile, remaining, kind) : profiles().find(p => p.id === profile.id) || profile;
+  const live =
+    remaining > 0 ? spendTokens(profile, remaining, kind, tally.storeScope) : profiles().find(p => p.id === profile.id) || profile;
   assistant.tokenCount = consumed;
   assistant.tokenEstimated = tally.estimated || fellBack;
   if (quotaExhausted(live)) toast(t("此答写毕，余墨已尽；换个模型可续"));

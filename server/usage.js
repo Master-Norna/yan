@@ -9,8 +9,8 @@ const { jsonRoute, writeAtomic, parseJsonText, errorText } = require("./http.js"
 
 const KINDS = ["main", "helper", "side", "review", "image"];
 
-/** @param {{ file: () => string }} options */
-module.exports = function createUsage({ file }) {
+/** @param {{ file: () => string, route?: typeof jsonRoute }} options */
+module.exports = function createUsage({ file, route = jsonRoute }) {
   // 把批次回执和日用量写进同一次原子替换：桥接已记账、页面没收到 ACK 时，
   // 页面重试同一个 batchId 不再重复入账。旧的只有 days 的文件仍能读。
   function read(target) {
@@ -70,7 +70,7 @@ module.exports = function createUsage({ file }) {
     if (changed && batchId) state.batches = [...state.batches.slice(-9999), batchId];
     return { changed, duplicate: false };
   }
-  const handleAdd = jsonRoute(
+  const handleAdd = route(
     body =>
       new Promise((resolve, reject) => {
         if (!body || typeof body !== "object" || Array.isArray(body)) throw Error("缺少用量批次");
@@ -85,7 +85,7 @@ module.exports = function createUsage({ file }) {
       }),
     error => `用量未能记下：${errorText(error, 200)}`
   );
-  const handleRead = jsonRoute(async () => {
+  const handleRead = route(async () => {
     const target = file();
     flush(target);
     return { days: read(target).days };

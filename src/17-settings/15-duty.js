@@ -37,12 +37,14 @@ function dutyOf(id) {
  * @param {"review"} id @param {string} text @param {{ systemPrompt: string, maxTokens: number, signal: AbortSignal }} options
  */
 async function askDuty(id, text, { systemPrompt, maxTokens, signal }) {
+  const scope = bootstrap.store;
   /** @type {Profile} */
   const duty = { id: `duty-${id}`, name: "", quota: "", usedTokens: 0, ...dutyOf(id) },
     response = await requestChat(duty, [{ role: "user", content: text }], signal, { systemPrompt, maxTokens });
   if (!response.ok) throw Error(await describeResponseError(response));
   const { reply, tokens } = await readWhole(response, text);
-  noteUsage(id, tokens);
+  noteUsage(id, tokens, scope?.root);
+  if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
   return String(reply.content || "");
 }
 // 专司没成（审查出错退回照规则）：同删对话、桥接更新一样弹一句，说清没成之后怎么办。

@@ -34,6 +34,7 @@ async function switchStoreRoot(data) {
     archive: data.archive,
     files: data.files
   };
+  usageDays = null;
   chatsBroken = chatsLoaded = chatSaveWarned = false;
   chatsSkipped = 0;
   chatsSyncing = null;

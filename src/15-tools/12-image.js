@@ -16,12 +16,14 @@ defineTool({
     const text = String(args.prompt || "").trim();
     step.title = text.replace(/\s+/g, " ").slice(0, 60);
     step.note = text;
+    const scope = bootstrap.store;
     const { images } = await bridge(
       "/api/image",
       { profile: profileForRequest(store.settings.dutyImage), prompt: text, size: args.size },
       signal
     );
-    noteUsage("image", images.length);
+    noteUsage("image", images.length, scope?.root);
+    if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
     const { data, revised } = images[0],
       mime = data.slice(5, data.indexOf(";")),
       base =

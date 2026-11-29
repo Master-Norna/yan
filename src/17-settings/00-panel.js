@@ -202,6 +202,8 @@ function bindGeneralSettings() {
       let data;
       try {
         await settleConfig();
+        await flushUsage();
+        if (usageUnsent()) throw Error(t("用量尚未记下，请稍后再换存储位置"));
         // 还没拿到磁盘回执的旧根对话先保全；接用已有根后活对象就不再属于本页。
         await keepChatSpills(collectChatSpills()).catch(() => {
           throw Error(t("本机对话存储失败，请先导出备份"));

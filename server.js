@@ -248,7 +248,7 @@ const BUS = require("./server/bus.js")({
 // 模型转发：测试连接、列模型、对话；各家接口的差异都在 server/model/ 的登记表里（ChatGPT 订阅的登录凭证随存储根）
 const MODEL = require("./server/model/index.js")({ home: () => STORE.paths().root, route: STORE.scopedRoute });
 // 用量簿：按日记各类花了多少，给设置里的用量卡看（见 server/usage.js）
-const USAGE = require("./server/usage.js")({ file: () => path.join(STORE.paths().root, "用量.json") });
+const USAGE = require("./server/usage.js")({ file: () => path.join(STORE.paths().root, "用量.json"), route: STORE.scopedRoute });
 
 // 接口表：「方法 路径」→ 处理函数。受信的那一半能碰本机磁盘与本机服务（执事、卷宗、对话目录、存储、附件、模型转发，
 // 以及能打本机与内网的翻网页、http_request），只受理本站页面与本机脚本；另一半只有引导、总线与只取公网内容的检索。
