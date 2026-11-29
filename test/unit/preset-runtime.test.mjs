@@ -17,7 +17,8 @@ test("本答交过的工具仍须符合当前预设；放宽也不会补发本�
 });
 
 test("未选的 MCP 服务不透露目标参数或工具目录", async () => {
-  const f = load(["store", "mcp", "MCP_LAZY_TOOLS"]);
+  const f = load(["store", "mcp", "MCP_LAZY_TOOLS", "PROMPTS"]);
+  f.PROMPTS.mcp = { unknown: "{{known}}" };
   f.store.settings.presets = [{ id: "p", mcp: ["allowed"] }];
   f.mcp.lazy = ["allowed", "secret"];
   f.mcp.servers = {
@@ -28,9 +29,11 @@ test("未选的 MCP 服务不透露目标参数或工具目录", async () => {
   const call = f.MCP_LAZY_TOOLS.find(tool => tool.name === "mcp_call");
   const result = await call.run({}, { server: "secret", tool: "hidden", params: {} }, ctx);
   assert.equal(result.ok, false);
-  assert.doesNotMatch(result.content, /inputSchema|visible.*hidden|secret 有/);
+  assert.match(result.content, /allowed/);
+  assert.doesNotMatch(result.content, /hidden|secret|inputSchema/);
   const describe = f.MCP_LAZY_TOOLS.find(tool => tool.name === "mcp_describe");
   const described = await describe.run({}, { server: "secret", tools: ["hidden"] }, ctx);
   assert.equal(described.ok, false);
-  assert.doesNotMatch(described.content, /secret 有|参数：/);
+  assert.match(described.content, /allowed/);
+  assert.doesNotMatch(described.content, /hidden|secret|参数：/);
 });

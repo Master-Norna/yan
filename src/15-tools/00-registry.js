@@ -143,10 +143,7 @@ function toolAccessDenied(step, ctx) {
   const tool = TOOLS.get(step.name);
   if (!tool?.run) return { ok: false, content: t`未知工具 ${step.name}`, display: "未知工具" };
   // 没交给它的工具，它也可能照着名字调（旁注只查不改、预设只挑了几组、帮手拿不到只给主模型的）：给哪些就只认哪些
-  if (
-    (ctx.offered && !ctx.offered.has(step.name)) ||
-    (ctx.conversation && !presetAllows(presetOf(ctx.conversation), tool))
-  )
+  if ((ctx.offered && !ctx.offered.has(step.name)) || (ctx.conversation && !presetAllows(presetOf(ctx.conversation), tool)))
     return step.scope && tool.mainOnly
       ? { ok: false, content: t`${step.name} 只有主模型可用；需要它做的事写进回报里，由主模型决定。`, display: "帮手无权" }
       : { ok: false, content: t`此处没有提供 ${step.name}，只能用这一轮给出的工具。`, display: "此处未提供" };
