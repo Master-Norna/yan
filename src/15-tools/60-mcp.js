@@ -43,7 +43,21 @@ function mcpReady(restart = []) {
   mcp.waitWarned = false;
   // 空清单也报给桥接：停用最后一个服务后，旧会话要靠这一回报才会关掉（见 server/mcp/index.js 的 drop）。
   // 不会因此多报——清单没变的调用在上面就返回了
-  const loading = bridge("/api/mcp/list", { servers, restart }, AbortSignal.timeout(90000))
+  // 修改设置后先确认正本写入，再让共享服务池按新清单连接；未改设置的查询不额外写盘。
+  const list = () => bridge("/api/mcp/list", { servers, restart }, AbortSignal.timeout(90000));
+  const base = configBase ? JSON.parse(configBase).settings : null;
+  const needsSave =
+    bootstrap.store?.root &&
+    (!base ||
+      JSON.stringify(base.mcpServers || {}) !== JSON.stringify(store.settings.mcpServers || {}) ||
+      JSON.stringify(base.stage || {}) !== JSON.stringify(store.settings.stage || {}));
+  const pending = needsSave
+    ? flushConfig().then(saved => {
+        if (!saved || key !== JSON.stringify(mcpActiveConfigs())) throw Error(t("MCP 工具定义或配置已变，请刷新后重试。"));
+        return list();
+      })
+    : list();
+  const loading = pending
     .then(
       data => {
         if (mcp.loading !== loading) return;
@@ -55,6 +69,8 @@ function mcpReady(restart = []) {
         // 桥接本身不认或没回话：记下原因，下一问到期再试
         mcp.retryAt = Date.now() + 30000;
         mcp.servers = Object.fromEntries(Object.keys(servers).map(name => [name, { ok: false, error: String(error.message || error) }]));
+        // 另页更新配置时尽快对齐，下一问按新清单取工具。
+        if (bootstrap.store?.root) void refreshConfigFromDisk();
       }
     )
     .then(() => {

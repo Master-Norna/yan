@@ -223,6 +223,17 @@ require("./server/headless.js").configure({ home: () => path.join(os.tmpdir(), `
 const MCP = require("./server/mcp/index.js")({
   version: APP_VERSION,
   toolEnv: ENV.apply,
+  // 已落盘的设置是共享服务池的正本。旧页提交的工具清单不得替换它。
+  configured: () => {
+    const file = STORE.paths().config;
+    if (!fs.existsSync(file)) return {};
+    const settings = require("./server/http.js").parseJsonText(fs.readFileSync(file, "utf8")).settings || {};
+    const servers = Object.fromEntries(
+      Object.entries(settings.mcpServers || {}).filter(([, config]) => config && !config.disabled)
+    );
+    if (settings.stage?.enabled) servers["游目"] = { stage: { browser: settings.stage.browser || "msedge" } };
+    return servers;
+  },
   // 游目自己的浏览器拼成整条；起 Playwright 的 MCP 时补齐游目要的接法（调试口、放行来源、窗口挪到屏幕外，并不占任务栏），见 server/stage.js
   prepare: config => STAGE_LIB.prepareMcp(config, { root: STORE.paths().root, bridgePort: PORT, offscreen: hideFromTaskbar })
 });
