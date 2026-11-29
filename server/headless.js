@@ -271,6 +271,7 @@ function release() {
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 // 共享的浏览器启动与 CDP 回复不能被单页的超时掐掉；只收掉该页的等待，迟到的结果仍有人接。
+/** @template T @param {Promise<T>} promise @param {AbortSignal} signal @returns {Promise<T>} */
 function within(promise, signal) {
   return new Promise((resolve, reject) => {
     const done = (settle, value) => {
