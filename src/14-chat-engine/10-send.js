@@ -86,7 +86,7 @@ async function sendOrStop() {
         workdir: pending,
         presetId: presetOf(null)?.id || "",
         groupId: pendingGroup()?.id || "",
-        commandPolicy: normalizeCommandPolicy(presetOf(null)?.policy || store.settings.commandPolicyDefault),
+        commandPolicy: pendingCommandPolicy(),
         reasoning: normalizeReasoning(profile.reasoning)
       };
     }

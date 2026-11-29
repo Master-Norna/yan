@@ -5,13 +5,17 @@
 let presetEditing = null;
 /** @type {string|null} 待发对话亲手选的预设；null 才沿用组或上回，空串即本色 */
 let pendingPresetId = null;
+/** @type {Preset['policy']} 已选用的待发权限；空即随初始预设或设置 */
+let pendingPresetPolicy = "";
 
 /** @param {Conversation|null} conversation @returns {Preset|null} */
 function presetOf(conversation) {
   // 还没发出的新对话：从组首「＋」来且组带了预设的，用组的
-  const inherited = pendingGroup()?.presetId || store.settings.presetId;
-  const id = conversation ? conversation.presetId || "" : pendingPresetId ?? inherited;
+  const id = conversation ? conversation.presetId || "" : pendingPresetId ?? (pendingGroup()?.presetId || store.settings.presetId);
   return (id && store.settings.presets.find(preset => preset.id === id)) || null;
+}
+function pendingCommandPolicy() {
+  return normalizeCommandPolicy(pendingPresetPolicy || presetOf(null)?.policy || store.settings.commandPolicyDefault);
 }
 // 选一个预设：记在这段对话上，新对话也照它；带了模型的换过去，带了权限的换上
 function selectPreset(id) {
@@ -19,6 +23,7 @@ function selectPreset(id) {
     c = currentConversation(),
     previous = activeProfile(c);
   if (!c) {
+    pendingPresetPolicy = preset?.policy || pendingCommandPolicy();
     pendingPresetId = preset?.id || "";
     // 未指定模型就沿用选择前的模型，不因组预设退居其次而换档。
     if (previous) pendingProfileId = previous.id;
