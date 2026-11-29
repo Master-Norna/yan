@@ -191,7 +191,7 @@ async function openViewerWithSystem() {
   const source = viewerSource;
   try {
     if (source?.file) await bridge("/api/archive/open", { file: source.file }, AbortSignal.timeout(8000));
-    else if (source?.attachmentId) await bridge("/api/files/open", { id: source.attachmentId }, AbortSignal.timeout(8000));
+    else if (source?.attachmentId) await storeBridge("/api/files/open", { id: source.attachmentId }, AbortSignal.timeout(8000));
     else if (source?.skillDir)
       await bridge("/api/skills/open-item", { dir: source.skillDir, path: source.skillPath }, AbortSignal.timeout(8000));
     else return;
