@@ -155,6 +155,7 @@ function handleBootstrap(req, res) {
 // 存储根（默认 ~/.yan）：对话正作答、后台指令在跑、环境正准备或清空时不换
 // （这些模块要用 STORE 的路径才能建，等换位置那一下再问它们）
 const STORE = require("./server/store.js")({
+  acquire: require("./server/root-lock.js"),
   working: () => CHATS.working(),
   background: () => WORK.backgroundRunning(),
   environment: () => ENV.busy(),
@@ -212,7 +213,8 @@ const CHECKPOINTS = require("./server/checkpoints.js")({
 const TIMERS = require("./server/timers.js")({
   home: () => path.join(STORE.paths().root, "候"),
   known: CHATS.exists,
-  route: STORE.scopedRoute
+  route: STORE.scopedRoute,
+  start: false
 });
 const FILES = require("./server/files.js")({ filesHome: () => STORE.paths().files, playable: VIDEO.playable, route: STORE.scopedRoute });
 const STAGE_LIB = require("./server/stage.js");
@@ -409,10 +411,14 @@ server.on("error", async (/** @type {NodeJS.ErrnoException} */ error) => {
     );
     if (running?.work) {
       const version = typeof running.version === "string" ? running.version : "";
-      if (version && version === APP_VERSION) {
+      if (version && version === APP_VERSION && STORE.sameRoot(running.store?.root)) {
         console.log(`言已在运行：${address}`);
         if (OPEN_PAGE) openUrl(address);
         process.exit(0);
+      }
+      if (version && version === APP_VERSION) {
+        console.error("端口上已有同版言，但存储位置不同或未知。请先退出旧桥接，或选择另一端口。\nSame version, but a different or unknown storage location. Quit the old bridge or choose another port.");
+        process.exit(1);
       }
       console.error(
         `端口 ${PORT} 上已有言的桥接（${version || "版本未知"}），与本次启动的版本（${APP_VERSION || "未知"}）不符。请先退出正在运行的桥接，再重试。\n` +
@@ -437,6 +443,14 @@ process.on("unhandledRejection", error => console.error(`${stamp()} 桥接内部
 // 接住这几个信号走一遍正常退出，exit 里的收尾（见 server/work/shell.js）才会执行
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) process.on(signal, () => process.exit(signal === "SIGINT" ? 130 : 0));
 server.listen(PORT, HOST, () => {
+  try {
+    STORE.claimRoot();
+    process.on("exit", STORE.releaseRoot);
+    TIMERS.sync();
+  } catch (error) {
+    console.error(String(error.message || error));
+    process.exit(1);
+  }
   const address = `http://${HOST}:${PORT}`;
   console.log(
     `\n  言 · 本机桥接${APP_VERSION ? `  v${APP_VERSION}` : ""}\n  页面    ${address}\n  存储    ${STORE.paths().root}\n${PROXY ? `  代理    ${PROXY.replace(/\/\/[^@/]*@/, "//")}\n` : ""}`

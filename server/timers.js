@@ -45,8 +45,8 @@ const firedId = ({ id, to, created, due }) =>
     .digest("base64url")
     .slice(0, 36)}`;
 
-/** @param {{ home: () => string, known: (id: string) => boolean, route?: typeof jsonRoute }} options */
-module.exports = function createTimers({ home, known, route = jsonRoute }) {
+/** @param {{ home: () => string, known: (id: string) => boolean, route?: typeof jsonRoute, start?: boolean }} options */
+module.exports = function createTimers({ home, known, route = jsonRoute, start = true }) {
   const firedDir = () => path.join(home(), "到点"),
     bookFile = () => path.join(home(), "约.json");
   /** @type {Set<() => void>} 正等着的页面 */
@@ -369,7 +369,7 @@ module.exports = function createTimers({ home, known, route = jsonRoute }) {
     requireBook();
     return { timers: book.timers.map(liveTimer).filter(Boolean) };
   });
-  sync();
+  if (start) sync();
 
   return {
     sync,

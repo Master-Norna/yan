@@ -34,7 +34,7 @@ test("启动冲突只接用同版桥接，不终止占用端口的进程", async
       exec(process.execPath, ["--require", probe, "server.js", "--open", ...args], { cwd: root, env, timeout: 15000 });
     const older = "0.0.0-startup-test";
     await t.test("同版重复启动仍会打开页面；无浏览器模式不会打开", async () => {
-      body = { version, work: {} };
+      body = { version, work: {}, store: { root: env.YAN_HOME } };
       const normal = await launch();
       assert.match(normal.stdout, /言已在运行/);
       assert.ok(normal.stdout.includes(`OPEN ${address}`));
@@ -63,7 +63,12 @@ test("启动冲突只接用同版桥接，不终止占用端口的进程", async
       body = { version, work: {} };
       await assert.rejects(launch(), { code: 1, stderr: /端口 \d+ 已被占用/, stdout: "" });
     });
-    assert.equal(checked, 6);
+    await t.test("同版不同存储根不接用", async () => {
+      status = 200;
+      body = { version, work: {}, store: { root: path.join(temp, "other") } };
+      await assert.rejects(launch(), { code: 1, stderr: /存储位置不同或未知/, stdout: "" });
+    });
+    assert.equal(checked, 7);
   } finally {
     running.closeAllConnections();
     await new Promise(resolve => running.close(resolve));
