@@ -67,7 +67,11 @@ test("卷宗列表仅在 scratch 为 false 时不遍历草稿，其他字段不�
   for (const value of [true, null, 0, "false"]) assert.deepEqual(await list({ scratch: value }), { ...visible, scratch });
 
   const shallow = await list({ depth: 1, scratch: false });
-  assert.deepEqual(scanned.sort(), [root, path.join(root, "empty"), path.join(root, "node_modules"), path.join(root, "report")].sort(), "只数直属项，不继续下钻");
+  assert.deepEqual(
+    scanned.sort(),
+    [root, path.join(root, "empty"), path.join(root, "node_modules"), path.join(root, "report")].sort(),
+    "只数直属项，不继续下钻"
+  );
   assert.deepEqual(
     shallow.dirs.map(dir => dir.path),
     ["empty", "node_modules", "report"]
