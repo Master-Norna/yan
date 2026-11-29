@@ -159,6 +159,7 @@ const STORE = require("./server/store.js")({
   background: () => WORK.backgroundRunning(),
   environment: () => ENV.busy(),
   beforeMove: () => {
+    if (SKILLS.busy()) throw Error("有技能作业还在跑，等它结束再换");
     if (CHECKPOINTS.busy()) throw Error("有检查点作业还在跑，等它结束再换");
     USAGE.flush();
     // 游目这类 MCP 服务的 cwd、浏览器配置目录、下载目录都在准备那一刻按旧根拼死，连接复用也不看根。
@@ -190,7 +191,8 @@ const WORK = require("./server/work/index.js")({
 // （YAN_BUILTIN_SKILLS 给空串即不带，测试桥接用）
 const SKILLS = require("./server/skills.js")({
   skillsHome: () => STORE.paths().skills,
-  bundled: process.env.YAN_BUILTIN_SKILLS ?? path.join(ROOT, "skills")
+  bundled: process.env.YAN_BUILTIN_SKILLS ?? path.join(ROOT, "skills"),
+  route: STORE.scopedRoute
 });
 const CHATS = require("./server/chats.js")({
   chatsHome: () => STORE.paths().chats,

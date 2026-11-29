@@ -124,10 +124,19 @@ async function fixture(t, { attachments = false, intercept = (route, options, se
         settingsInputFocused = () => true;
         reconcileTimers = async () => {}; rewatchBackground = () => {};
         let files;
+        fileStoreRequest = async (_mode, action) =>
+          action({
+            getAllKeys: () => [...shelf.keys()],
+            get: id => shelf.get(id),
+            add: record => {
+              if (shelf.has(record.id)) throw Error("附件暂存键已存在");
+              shelf.set(record.id, structuredClone(record));
+            },
+            delete: id => shelf.delete(id)
+          });
         if (attachments) {
           const settle = settleAttachmentStore;
           settleAttachmentStore = ready => (files = settle(ready));
-          fileStoreRequest = async (_mode, action) => action({ getAllKeys: () => [...shelf.keys()], get: id => shelf.get(id), delete: id => shelf.delete(id) });
         } else settleAttachmentStore = async () => {};
         const clearSaved = clearSavedChatSpills;
         let clearingSaved;
