@@ -11,7 +11,7 @@ defineTool({
   digest: true,
   async run(step, args, { conversation, signal }) {
     // 没读过的：已有的文件桥接那头拦下（新建的照写），与 edit_file 同一条「改之前先读过」
-    const unseen = !seenBefore(conversation, step, args.path),
+    const unseen = !seenBefore(conversation, step, args.path, true),
       seen = seenSig(conversation, step, args.path),
       data = await bridge(
         "/api/work/write",
@@ -62,7 +62,8 @@ defineTool({
     step.title = args.path;
     if (!seenBefore(conversation, step, args.path))
       return { ok: false, content: prompt("work.unread", { path: args.path }), display: "需先读取" };
-    const seen = seenSig(conversation, step, args.path),
+    const complete = seenBefore(conversation, step, args.path, true),
+      seen = seenSig(conversation, step, args.path),
       data = await bridge(
         "/api/work/edit",
         {
@@ -81,6 +82,7 @@ defineTool({
     step.sig = data.sig;
     // 读后被别人改过：这一处照改了，可文件别处的现状它没看过——这一步不算「看清了」，整份覆盖前还得重读
     if (data.drift) step.drifted = changedBy(conversation, step, data.drift);
+    else if (complete) step.completeFile = true;
     const counts = diffCounts(args.old, args.new);
     step.change = { path: data.path, added: counts.added * data.replaced, removed: counts.removed * data.replaced, lines: data.lines };
     return {
@@ -110,6 +112,8 @@ defineTool({
     step.title = data.path;
     step.root = workRoot(conversation);
     step.sig = data.sig;
+    if (data.truncated === false)
+      step.readRange = { start: data.offset, end: data.offset + data.shown - 1, total: data.totalLines };
     const encoding =
       data.encoding === "utf-8"
         ? ""
@@ -246,7 +250,8 @@ const SEEING_TOOLS = new Set(["read_file", "write_file", "edit_file"]);
  * @param {Conversation} conversation
  * @param {Step} step 正要改的这一步
  */
-function seenBefore(conversation, step, file) {
+function seenBefore(conversation, step, file, complete = false) {
+  if (complete) return seenWholeFile(conversation, step, file);
   // 目录记忆每一问都附着（见 ledgerNote）：附的是全文，主模型不必再读一遍才能改；截过的不算，没看到的后半截不能被一笔覆盖掉
   if (
     !step.scope &&
@@ -260,21 +265,52 @@ function seenBefore(conversation, step, file) {
 // 同一人（主模型，或某名帮手）最后一回读、写、改这个文件的那一步：各人的步骤在对话里本就按先后排
 /** @param {Conversation} conversation @param {Step} step */
 function lastSeen(conversation, step, file) {
+  return seenSteps(conversation, step, file).at(-1) || null;
+}
+/** @param {Conversation} conversation @param {Step} step */
+function seenSteps(conversation, step, file) {
   const root = workRoot(conversation),
     wanted = seenPath(conversation, file);
-  return (
-    conversation.messages
-      .flatMap(message => allSteps(message))
-      .findLast(
-        seen =>
-          seen !== step &&
-          SEEING_TOOLS.has(seen.name) &&
-          seen.status === "done" &&
-          (seen.scope || "") === (step.scope || "") &&
-          (!seen.root || seen.root === root) &&
-          seenPath(conversation, seen.title) === wanted
-      ) || null
-  );
+  return conversation.messages
+    .flatMap(message => allSteps(message))
+    .filter(
+      seen =>
+        seen !== step &&
+        SEEING_TOOLS.has(seen.name) &&
+        seen.status === "done" &&
+        (seen.scope || "") === (step.scope || "") &&
+        (!seen.root || seen.root === root) &&
+        seenPath(conversation, seen.title) === wanted
+    );
+}
+// 整份覆盖只凭看过全文的版本：分段阅读按相同指纹拼接范围，旧记录没有范围不猜测。
+/** @param {Conversation} conversation @param {Step} step */
+function seenWholeFile(conversation, step, file) {
+  const sig = seenSig(conversation, step, file);
+  if (!sig || sig === "stale") return false;
+  const ledger = ledgers.get(conversation.id);
+  if (
+    !step.scope &&
+    ledger?.sig === sig &&
+    !ledgersCut.has(conversation.id) &&
+    seenPath(conversation, file) === seenPath(conversation, LEDGER_PATH)
+  )
+    return true;
+  const ranges = [];
+  for (const seen of seenSteps(conversation, step, file).reverse()) {
+    if (seen.sig !== sig || seen.drifted) break;
+    if (seen.name === "write_file" || seen.completeFile) return true;
+    if (seen.readRange) ranges.push(seen.readRange);
+  }
+  if (!ranges.length) return false;
+  const total = ranges[0].total;
+  if (total === 0) return true;
+  let end = 0;
+  for (const range of ranges.sort((a, b) => a.start - b.start)) {
+    if (range.total !== total || range.start > end + 1) return false;
+    end = Math.max(end, range.end);
+  }
+  return end >= total;
 }
 // 主模型写、改目录记忆时带的指纹：这一答里亲手读写过的以那一步为准，没有的以开工时附上的那份为准——
 // 附上的就算它读过（见 seenBefore），读后别的对话又改了目录记忆，整份写回前得认得出来。不是目录记忆的回 null
