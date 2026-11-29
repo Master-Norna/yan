@@ -225,12 +225,15 @@ function sendSupplement() {
 }
 // 补言那一步上的折箭头：不等落点，当场停下这一轮递上，已写的正文与思绪都留着——留给特殊情况，平时仍等自然落点。
 // 工具正跑着时本就没有这一轮可停，结果一交回就递
+/** @type {WeakSet<AbortController>} */
+const forcedSteerRounds = new WeakSet();
 function sendSupplementNow() {
   const job = requestJob();
   if (!job?.queue?.some(item => item.user)) return;
   if (!job.reading || !job.round) return toast(t("工具执行完毕即递上"));
   clearInterval(job.steerTimer);
   job.steerTimer = 0;
+  forcedSteerRounds.add(job.round);
   job.round.abort();
 }
 // 补言到了不是立刻停——像人插话也等对方一句说完，且不设时限：正在思考就等思考写完（正文起笔），想多久都等；
@@ -270,32 +273,35 @@ async function deliverSupplements(job, history, budget, host, options = {}) {
   // 递送途中按了「止」：已递上的算数，没递上的原样还回收件口——收尾时放回案上或另起一答，不能在这里打勾
   const stopped = () => !!job.controller?.signal.aborted;
   let sent = 0;
-  for (; sent < queue.length && !stopped(); sent += 1) {
-    const { user, step, report, note } = queue[sent];
-    const mark = report !== undefined ? note : step;
-    // 没落进行迹的回报（找不到挂它的那一答）：照原话递上，往后无处重装
-    if (!mark) {
-      if (report) history.push({ role: "user", content: report });
-      continue;
+  try {
+    for (; sent < queue.length && !stopped(); sent += 1) {
+      const { user, step, report, note } = queue[sent];
+      const mark = report !== undefined ? note : step;
+      // 没落进行迹的回报（找不到挂它的那一答）：照原话递上，往后无处重装
+      if (!mark) {
+        if (report) history.push({ role: "user", content: report });
+        continue;
+      }
+      // 递上的话由那一步登记的 replay 写成，往后重装这一答也经它（见 answerParts）：模型往后读到的与此刻一字不差。
+      // 几份回报并作一问的：原文都在头一份上，其余几份只落行迹里那一步
+      if (report) mark.report = report;
+      if (steer && user) mark.steer = true;
+      const entry = await TOOLS.get(mark.name)?.replay?.(mark, { latest: true, budget });
+      // replay 可能等上几十秒（附件、翻页）：回来时已按了「止」，这一条不算递上
+      if (stopped()) break;
+      if (entry) history.push(entry);
+      // 那一步挪到递上的地方：到达之后、递上之前写下的话（想着想着起笔的一句、拟调用前的一段）是模型读到它之前写的，
+      // 往后重装按 at 拆开这一答，留在到达处，模型下一问看到的先后就与当时不同
+      mark.at = target.content.length;
+      mark.rat = String(target.reasoning || "").length;
+      mark.status = "done";
+      mark.result = steer ? "引路" : "";
     }
-    // 递上的话由那一步登记的 replay 写成，往后重装这一答也经它（见 answerParts）：模型往后读到的与此刻一字不差。
-    // 几份回报并作一问的：原文都在头一份上，其余几份只落行迹里那一步
-    if (report) mark.report = report;
-    if (steer && user) mark.steer = true;
-    const entry = await TOOLS.get(mark.name)?.replay?.(mark, { latest: true, budget });
-    // replay 可能等上几十秒（附件、翻页）：回来时已按了「止」，这一条不算递上
-    if (stopped()) break;
-    if (entry) history.push(entry);
-    // 那一步挪到递上的地方：到达之后、递上之前写下的话（想着想着起笔的一句、拟调用前的一段）是模型读到它之前写的，
-    // 往后重装按 at 拆开这一答，留在到达处，模型下一问看到的先后就与当时不同
-    mark.at = target.content.length;
-    mark.rat = String(target.reasoning || "").length;
-    mark.status = "done";
-    mark.result = steer ? "引路" : "";
+  } finally {
+    // 没递上的留在收件口最前面，按到达的先后等下一次
+    const rest = queue.slice(sent);
+    if (rest.length) job.queue = [...rest, ...(job.queue || [])];
   }
-  // 没递上的留在收件口最前面，按到达的先后等下一次
-  const rest = queue.slice(sent);
-  if (rest.length) job.queue = [...rest, ...(job.queue || [])];
   // 递出去就立刻打勾。不补这一下，纯文字作答里没有下一个工具轮来顺带重画，
   // 那枚「待寄」会一直转到整答写完——模型早读到了，页面上还像没送出去
   if (sent) {
@@ -330,14 +336,16 @@ function settleSupplements(conversation, assistant, job, profile) {
   assistant.steps = (assistant.steps || []).filter(step => !ids.has(step.id));
   if (!assistant.steps.length) delete assistant.steps;
   const users = queue.map(item => item.user),
-    quote = users.find(u => u.quote)?.quote || null;
+    quoted = users.filter(u => u.quote),
+    quote = quoted.length === 1 ? quoted[0].quote : null,
+    contents = users.map(u => (quoted.length > 1 && u.quote ? quotedText(u) : u.content));
   // 没另起成的那条路：补言放回案上（这一答没写完，或目录正退回、此刻写下的会被盖掉）
   const putBack = () => {
     const key = draftKey(conversation.id),
       draft = draftRecord(conversation.id);
     store.drafts ||= {};
     store.drafts[key] = {
-      text: [draft.text, ...users.map(u => u.content)].filter(Boolean).join("\n\n"),
+      text: [draft.text, ...(draft.quote && quote ? users.map(u => (u.quote ? quotedText(u) : u.content)) : contents)].filter(Boolean).join("\n\n"),
       attachments: [...draft.attachments, ...users.flatMap(u => u.attachments || [])],
       quote: draft.quote || quote,
       updatedAt: now()
@@ -355,10 +363,7 @@ function settleSupplements(conversation, assistant, job, profile) {
     const user = {
       id: uid(),
       role: "user",
-      content: users
-        .map(u => u.content)
-        .filter(Boolean)
-        .join("\n\n"),
+      content: contents.filter(Boolean).join("\n\n"),
       timestamp: now(),
       attachments: users.flatMap(u => u.attachments || []),
       ...(quote ? { quote } : {})
