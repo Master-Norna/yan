@@ -320,6 +320,7 @@ module.exports = function createModel({ home, route = jsonRoute }) {
   }
   // 全归受信的一半：地址由调用方给，开放给别的本机页面就等于替它往内网发请求、把回话读回去；ChatGPT 的登录与退出还碰本机凭证
   return {
+    resetAccountScope: chatgpt.resetAccountScope,
     routes: {
       "POST /api/test": handleTest,
       "POST /api/models": handleModels,

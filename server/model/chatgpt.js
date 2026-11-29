@@ -61,6 +61,7 @@ function landing(title, line) {
 
 /** @param {{ home: () => string, route?: typeof jsonRoute }} options 存储根 */
 module.exports = function createChatgpt({ home, route = jsonRoute }) {
+  let accountScope = 0;
   const file = () => path.join(home(), "ChatGPT 登录.json");
   /** @returns {{ hostId?: string, clientId?: string, email?: string, tokens?: { access_token: string, refresh_token: string, id_token?: string, expires_at: number } }} */
   function load() {
@@ -74,8 +75,17 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
     ...(fresh.id_token || kept.id_token ? { id_token: fresh.id_token || kept.id_token } : {}),
     expires_at: Date.now() + (Number(fresh.expires_in) || 3600) * 1000
   });
+  async function readOAuthJson(response) {
+    const { buffer, truncated } = await readLimitedBytes(response, response.ok ? MODELS_LIMIT : ERROR_BODY_LIMIT);
+    if (truncated) throw Object.assign(Error(`OpenAI 授权回话过大（${response.status}）`), { status: 502 });
+    try {
+      return JSON.parse(buffer.toString("utf8"));
+    } catch {
+      return {};
+    }
+  }
   async function tokenRequest(form) {
-    const response = await fetch(`${AUTH}/api/accounts/oauth/token`, {
+    const response = await fetchUpstream(`${AUTH}/api/accounts/oauth/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ ...form, resource: RESOURCE }),
@@ -88,7 +98,7 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
         { status: 502 }
       );
     });
-    const data = /** @type {any} */ (await response.json().catch(() => ({})));
+    const data = await readOAuthJson(response);
     if (!response.ok) {
       // 两种样子：OAuth 的 { error: "invalid_grant", error_description }，与接口那种 { error: { code, message } }（地区被拒就是这种）；另有 { detail }
       const nested = data.error && typeof data.error === "object" ? data.error : null,
@@ -102,16 +112,17 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
   // 换新一次只走一回：几段对话同时开工时不能各拿旧刷新令牌去换（刷新令牌换一次就作废旧的，第二个会被当成重放）
   const refreshing = new Map();
   async function accessToken() {
-    const target = file(),
+    const scope = accountScope,
+      target = file(),
       auth = load();
     if (!auth.tokens?.access_token) throw Error("还没登录 ChatGPT：到「设置 → 模型」里点「登录」");
     if (auth.tokens.expires_at - Date.now() > 5 * 60 * 1000) return auth.tokens.access_token;
     const before = JSON.stringify(auth),
-      key = `${target}\u0000${before}`;
+      key = `${scope}\u0000${target}\u0000${before}`;
     if (refreshing.has(key)) return refreshing.get(key);
     // 换根、退出、重新登录后，旧请求的成功与失效回话都不能动新凭证；同一份凭证仍只换一回。
     const check = () => {
-      if (file() !== target || JSON.stringify(load()) !== before)
+      if (scope !== accountScope || file() !== target || JSON.stringify(load()) !== before)
         throw Object.assign(Error("ChatGPT 的登录或存储位置已变化，请重试"), { status: 400 });
     };
     const refresh = (async () => {
@@ -165,10 +176,17 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
     pending.server.close();
     pending = null;
   }
-  async function startLogin() {
+  function resetAccountScope() {
+    accountScope += 1;
     stopPending();
     lastError = null;
-    const target = file(),
+    levelsByModel.clear();
+  }
+  async function startLogin() {
+    resetAccountScope();
+    lastError = null;
+    const scope = accountScope,
+      target = file(),
       auth = load();
     // 本机标识：这一份登录记录首次发起授权前生成，之后沿用保存下的值
     // 须写成 urn:uuid:…，裸的 UUID 授权端不认（invalid ext_agent_host_id）；先前存下的裸 UUID 补上前缀，仍是同一台机器
@@ -180,6 +198,10 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
       state = base64url(randomBytes(16)),
       server = http.createServer();
     await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", () => resolve()));
+    if (scope !== accountScope || file() !== target) {
+      server.close();
+      throw Error("ChatGPT 的登录或存储位置已变化，请重试");
+    }
     const redirect = `http://127.0.0.1:${/** @type {any} */ (server.address()).port}/callback`;
     const login = (pending = { server, file: target, error: "", timer: setTimeout(stopPending, 10 * 60 * 1000) });
     server.on("request", async (req, res) => {
@@ -250,24 +272,25 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
   }
   // 退出：先清本机令牌，再尝试向授权端吊销刷新令牌；登记的 client_id 与本机标识留着
   async function logout() {
-    stopPending();
-    lastError = null;
+    resetAccountScope();
     const auth = load();
     if (!auth.tokens) return status();
     // 先在本机退出，立即使在途换新失效；等远端吊销期间若又登录或换根，不再回写旧状态。
     const { tokens, ...rest } = auth;
     save(rest);
     try {
-      const config = /** @type {any} */ (
-        await (await fetch(`${AUTH}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(10000) })).json()
+      const config = await readOAuthJson(
+        await fetchUpstream(`${AUTH}/.well-known/openid-configuration`, { signal: AbortSignal.timeout(10000) })
       );
-      if (config.revocation_endpoint)
-        await fetch(config.revocation_endpoint, {
+      if (config.revocation_endpoint) {
+        const response = await fetchUpstream(config.revocation_endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ token: auth.tokens.refresh_token, token_type_hint: "refresh_token", client_id: auth.clientId || "" }),
           signal: AbortSignal.timeout(10000)
         });
+        await response.body?.cancel().catch(() => {});
+      }
     } catch {}
     return status();
   }
@@ -320,7 +343,7 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
     models: () => models(),
     levels: config => levels(config.model)
   };
-  return { provider, routes };
+  return { provider, routes, resetAccountScope };
 };
 
 function inputParts(content) {

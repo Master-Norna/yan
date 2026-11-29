@@ -159,6 +159,7 @@ const STORE = require("./server/store.js")({
   background: () => WORK.backgroundRunning(),
   environment: () => ENV.busy(),
   beforeMove: () => {
+    if (CHECKPOINTS.busy()) throw Error("有检查点作业还在跑，等它结束再换");
     USAGE.flush();
     // 游目这类 MCP 服务的 cwd、浏览器配置目录、下载目录都在准备那一刻按旧根拼死，连接复用也不看根。
     // 拷贝前先收掉：进程放开 profile，下一次取工具清单按新根重新 prepare；否则浏览器照旧写旧根，
@@ -166,6 +167,7 @@ const STORE = require("./server/store.js")({
     MCP.closeAll();
   },
   onMove: () => {
+    MODEL.resetAccountScope();
     ENV.resetJob();
     TIMERS.sync();
   }
@@ -201,7 +203,8 @@ const CHATS = require("./server/chats.js")({
 const CHECKPOINTS = require("./server/checkpoints.js")({
   home: () => path.join(STORE.paths().root, "检查点"),
   deleted: id => CHATS.deleted(id),
-  skip: () => [STORE.paths().root]
+  skip: () => [STORE.paths().root],
+  route: (handle, describe) => STORE.scopedRoute(handle, describe, "storeRoot")
 });
 // 候 · 等时刻：模型约好的时刻由桥接记着，到点落进 存储根/候/ 再交给页面（见 server/timers.js）
 const TIMERS = require("./server/timers.js")({

@@ -142,6 +142,8 @@ await fetch(PAGE + "api/chats/save", {
   })
 });
 const { send, evalJs, waitFor, shot, close } = await connect();
+// 几何断言必须在明确允许动画的环境运行，不依赖 CI 主机的系统偏好。
+await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
 await send("Page.navigate", { url: PAGE });
 await waitFor(`!!document.querySelector('[data-conversation="trail-fold"]')`, 10000);
 await evalJs(`document.querySelector('[data-conversation="trail-fold"] .history-open').click(); true`);
@@ -258,6 +260,20 @@ check(
 );
 await waitFor(`!document.querySelector(".message.assistant .tool-stack")._motionAnimation`, 5000);
 
+// 系统要求减少动效时，收起和展开应立即完成，不创建动画。
+await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+await waitFor(`matchMedia("(prefers-reduced-motion: reduce)").matches`, 5000);
+const reducedGeometry = await evalJs(`(() => {
+  const stack = document.querySelector(".message.assistant .tool-stack");
+  const head = stack.querySelector(":scope > summary");
+  head.click();
+  const closed = !stack.open && !stack._motionAnimation;
+  head.click();
+  return { closed, opened: stack.open && !stack._motionAnimation };
+})()`);
+check("reduced motion folds and unfolds immediately", reducedGeometry.closed && reducedGeometry.opened, JSON.stringify(reducedGeometry));
+await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+
 // 帮手面板：时间线上方的题头可收；思绪限高
 await evalJs(`document.querySelector('.tool-step-delegate[data-step-id="d1"] .tool-step-head').click(); true`);
 await waitFor(`!!document.querySelector("#helperPanelBody .sub-fold")`, 5000);
@@ -317,4 +333,5 @@ check(
 );
 await evalJs(`document.querySelector("#helperPanelBody .sub-fold").click(); true`);
 check("its head unfolds it again", !(await evalJs(`document.querySelector("#helperPanelBody .sub-trail").classList.contains("folded")`)));
+await send("Emulation.setEmulatedMedia", { features: [] });
 close();

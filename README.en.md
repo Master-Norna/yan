@@ -31,7 +31,7 @@ Yan brings conversation, research, development and task execution into one local
   <img src="assets/yan-home.png" alt="Yan interface" width="100%">
 </p>
 
-## <img src="assets/readme/seal-core.svg" width="56" height="56" alt=""> Distinctive capabilities
+## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-core.svg"><img src="assets/readme/seal-core.gif" width="56" height="56" align="middle" alt=""></picture> Distinctive capabilities
 
 <table>
 <tr>
@@ -52,7 +52,7 @@ Yan brings conversation, research, development and task execution into one local
 </tr>
 </table>
 
-## <img src="assets/readme/seal-capabilities.svg" width="56" height="56" alt=""> Product capabilities
+## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-capabilities.svg"><img src="assets/readme/seal-capabilities.gif" width="56" height="56" align="middle" alt=""></picture> Product capabilities
 
 | Conversation & creation | Search & research |
 | --- | --- |
@@ -62,7 +62,7 @@ Yan brings conversation, research, development and task execution into one local
 | **Memory & personalization** | **Models & tools** |
 | Cross-chat and folder memory, presets and conversation groups. | Choose your models; connect MCP, Skills and local tools. |
 
-## <img src="assets/readme/seal-safety.svg" width="56" height="56" alt=""> Safety & control
+## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-safety.svg"><img src="assets/readme/seal-safety.gif" width="56" height="56" align="middle" alt=""></picture> Safety & control
 
 Choose ask-first, review-first or direct execution to suit the situation. Permissions, sandbox rules, independent review and task guards provide separate control layers.
 
@@ -73,7 +73,7 @@ Choose ask-first, review-first or direct execution to suit the situation. Permis
 
 Actual protections depend on the selected permission level and configuration. [Permissions and sandbox](docs/en/sandbox.md).
 
-## <img src="assets/readme/seal-design.svg" width="56" height="56" alt=""> Paper and ink
+## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-design.svg"><img src="assets/readme/seal-design.gif" width="56" height="56" align="middle" alt=""></picture> Paper and ink
 
 <div align="center">
 <img src="assets/readme/ink-appearance.svg" alt="" width="52" height="52">　<img src="assets/readme/ink-presets.svg" alt="" width="52" height="52">　<img src="assets/readme/ink-scroll.svg" alt="" width="52" height="52">　<img src="assets/readme/ink-theme.svg" alt="" width="52" height="52">
@@ -81,7 +81,7 @@ Actual protections depend on the selected permission level and configuration. [P
 
 Paper-and-ink design connects brush icons, seal-like feedback, the ink calendar and daylight transitions into one visual language. Usage is ink running down; a year of usage is a page of ink dots, darker where usage is higher.
 
-## <img src="assets/readme/seal-ecosystem.svg" width="56" height="56" alt=""> Model choice & open ecosystem
+## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-ecosystem.svg"><img src="assets/readme/seal-ecosystem.gif" width="56" height="56" align="middle" alt=""></picture> Model choice & open ecosystem
 
 Choose your own model APIs and specialized models for tasks such as review. Extend capabilities through MCP and Skills. Conversations and configuration are stored locally; content sent to a model or external tool is processed by that service. Supported interfaces include SiliconFlow, OpenAI-compatible APIs, Anthropic and ChatGPT subscription.
 
@@ -91,7 +91,7 @@ Choose your own model APIs and specialized models for tasks such as review. Exte
 
 Yan partners with [SiliconFlow](https://siliconflow.cn). In **Settings → Model**, choose **SiliconFlow** as the API and paste your own API key. SiliconFlow's official guide [Using SiliconFlow in Yan](https://docs.siliconflow.cn/docs/usercases/use-siliconcloud-in-yan) (in Chinese) has step-by-step screenshots.
 
-## <img src="assets/readme/seal-start.svg" width="56" height="56" alt=""> Get started
+## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-start.svg"><img src="assets/readme/seal-start.gif" width="56" height="56" align="middle" alt=""></picture> Get started
 
 **Windows**: download `yan-<version>-win-x64.zip` from [Releases](https://github.com/Master-Norna/yan/releases/latest), unzip it and double-click `言.exe`. `言.exe` is unsigned, so the first time Windows may say "Windows protected your PC"; click **More info → Run anyway**.
 
@@ -117,7 +117,7 @@ Issues and PRs are welcome. Before you start, please read [Contributing to Yan](
 
 Released under Apache-2.0; see `LICENSE`. Open-source libraries shipped with the project: marked (MIT), DOMPurify (Apache-2.0), highlight.js (BSD-3-Clause), KaTeX (MIT), Mermaid (MIT), Apache ECharts (Apache-2.0), PDF.js (Apache-2.0). Full license texts are in `vendor/`.
 
-## <img src="assets/readme/seal-contributions.svg" width="56" height="56" alt=""> Open-source contributions
+## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-contributions.svg"><img src="assets/readme/seal-contributions.gif" width="56" height="56" align="middle" alt=""></picture> Open-source contributions
 
 Yan grows through real open-source collaboration. The following are upstream contributions Yan has participated in.
 
