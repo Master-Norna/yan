@@ -224,6 +224,14 @@ function normalizeDrafts(drafts) {
     for (const [key, value] of Object.entries(drafts)) out[key] = normalizeDraft(value);
   return out;
 }
+function cleanMemoryCategory(value) {
+  return (
+    String(value || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 24) || "未分类"
+  );
+}
 // 记忆一类一项（见 11-memory.js）：旧版一条一事的同类几条、两处各起的同名一类，读入时并成一项——全文依次接起（旧的在前），
 // 已有的行不重接，日子取最近的
 function normalizeMemory(memory) {
@@ -233,7 +241,7 @@ function normalizeMemory(memory) {
     .filter(item => item?.id && typeof item.text === "string" && item.text.trim())
     .sort((a, b) => String(a.updatedAt || a.createdAt || "").localeCompare(String(b.updatedAt || b.createdAt || "")));
   for (const item of items) {
-    const category = String(item.category || "").trim() || "未分类",
+    const category = cleanMemoryCategory(item.category),
       updatedAt = String(item.updatedAt || item.createdAt || now()),
       text = item.text.trim(),
       same = byName.get(category);

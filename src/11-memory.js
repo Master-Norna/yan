@@ -5,7 +5,6 @@
 // 不去改旧的，越记越碎、越重复；一类一份，要记就得把那一类整份写过，旧的自然并进去。存的仍是 items（一类一项：id、类名、全文），
 // 同名的两项读入时并成一项（见 normalizeMemory）。
 // 整份放进系统提示：每一问现取，同一答内固定；只有内容变了才影响提示缓存。记多少不设上限，不按时间遗忘、不记出处。
-const MEMORY_UNSORTED = "未分类";
 /** 设置页「记忆」里选着的那一类；null 或已没了即最近动过的那一类 */
 let memoryCategoryOpen = null;
 /** 设置页右栏正改着这一类的全文 */
@@ -27,14 +26,6 @@ function memoryId() {
     id = "m" + Math.random().toString(36).slice(2, 7);
   } while (store.memory.items.some(item => item.id === id));
   return id;
-}
-function cleanMemoryCategory(value) {
-  return (
-    String(value || "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 24) || MEMORY_UNSORTED
-  );
 }
 // 行内空白收拢，换行留着（一类的全文本就分行写）
 function cleanMemoryText(value) {
@@ -105,7 +96,9 @@ function memoryStamp(item) {
  */
 function memoryText(seen = null) {
   seen?.clear();
-  return memoryCategories()
+  // 系统提示按类名稳定排列；设置页仍按最近修改排列。
+  return [...store.memory.items]
+    .sort((a, b) => (a.category < b.category ? -1 : a.category > b.category ? 1 : 0))
     .map(item => {
       seen?.set(item.category, memoryStamp(item));
       return `「${item.category}」\n${item.text}`;
