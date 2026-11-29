@@ -22,4 +22,10 @@ test("只凭点名的技能不参加文档匹配，点名后才能翻参考", as
   assert.equal((await f.TOOLS.get("read_document").run({}, { name: "manual/references/help.md" }, { conversation })).ok, true);
   conversation.messages.push({ role: "user", content: "另一问" });
   assert.equal(f.availableDocuments(conversation).filter(doc => doc.kind === "skill").length, 0);
+  const note = { name: "user_note", status: "running", attachments: [{ id: "b", name: "manual.md", kind: "text", skill: "manual" }] };
+  conversation.messages.push({ role: "assistant", steps: [note] });
+  assert.equal(f.availableDocuments(conversation).filter(doc => doc.kind === "skill").length, 0);
+  note.status = "done";
+  assert.equal(f.availableDocuments(conversation).filter(doc => doc.kind === "skill").length, 2);
+  assert.ok(f.availableDocuments(conversation).some(doc => doc.id === "b"));
 });
