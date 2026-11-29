@@ -1912,8 +1912,8 @@ var YAN_EN = {
     "Click “＋”, drag in or paste: images, text, code, PDF and Office documents. Documents have their text extracted on this machine first; up to 256 MB each, at most 10 at a time.",
   "侧栏的「卷宗」即存储位置里的 `卷宗/` 目录。拖入文件，或把附件拖到侧栏「卷宗」收存；需随消息送出时，从「＋」中选「卷宗」，亦可把卷宗文件拖到侧栏对话。页上可新建夹、就地改名（亦可按 F2），条子拖到夹上即移入；删夹则连同其中一并删去。":
     "Files in the sidebar is the `卷宗/` folder in your storage location. Drop files into it, or drag an attachment onto Files in the sidebar; to attach a file, choose Files under “＋” or drag a Files row onto a chat. On the page you can make folders and rename in place (or press F2); drag an item onto a folder to move it in. Deleting a folder deletes what's inside too.",
-  "卷宗里的文档对每段对话皆可读，模型用到时方才取回；设置 → 工具中可关闭。":
-    "Documents in Files can be read from any conversation; the model fetches them only when needed. Turn this off in Settings → Tools.",
+  "卷宗里的文档对每段对话皆可读，模型用到时方才取回。":
+    "Documents in Files can be read from any conversation; the model fetches them only when needed.",
   成品: "Outputs",
   "模型所作的文件列于答末的「成品」条：就地预览，Word、Excel、PPT 亦可抽出正文查看；日后在卷宗中删去的，此处标为「已移出卷宗」。":
     "Files the model makes are listed in the outputs bar at the end of its reply: preview them in place; Word, Excel and PowerPoint files show their extracted text. If you later delete one from Files, it's marked “removed from Files” here.",
