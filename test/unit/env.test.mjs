@@ -51,14 +51,15 @@ test("装了的工具链：PATH 接上它的几处，另设它的环境变量；
 });
 
 test("环境变更中断：旧清单不得继续注入，重启后仍识别待修", WIN_ONLY, () => {
-  const marker = path.join(home, "待修.json");
-  writeFileSync(marker, JSON.stringify({ packs: ["python", "go"], pip: [], npm: [] }));
+  const root = mkdtempSync(path.join(tmpdir(), "yan-env-repair-"));
   try {
+    writeFileSync(path.join(root, "已备.json"), JSON.stringify({ packs: ["python"], pip: [], npm: [], mirror: "china" }));
+    writeFileSync(path.join(root, "待修.json"), JSON.stringify({ packs: ["python", "go"], pip: [], npm: [] }));
     const base = { Path: "C:\\Windows" };
-    const reopened = createEnv({ envHome: () => home });
+    const reopened = createEnv({ envHome: () => root });
     assert.equal(reopened.apply(base), base);
     assert.equal(reopened.toolPath("ffmpeg"), "");
   } finally {
-    rmSync(marker, { force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 });
