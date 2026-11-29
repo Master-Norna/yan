@@ -91,8 +91,11 @@ function localDay(date = new Date()) {
 /** @param {UsageKind} kind */
 function noteUsage(kind, amount) {
   if (!(amount > 0)) return;
-  const key = `${localDay()}|${kind}`;
-  usagePending.set(key, (usagePending.get(key) || 0) + amount);
+  const root = bootstrap.store?.root,
+    pending = usagePending.get(root) || new Map(),
+    key = `${localDay()}|${kind}`;
+  pending.set(key, (pending.get(key) || 0) + amount);
+  usagePending.set(root, pending);
   usageTimer ||= setTimeout(flushUsage, 3000);
 }
 async function flushUsage(leaving = false) {
@@ -100,14 +103,17 @@ async function flushUsage(leaving = false) {
   usageTimer = 0;
   // 一个批次一旦形成就固定内容和编号。响应丢失时重发原批次，而不是把数值
   // 混回 usagePending 生成新编号（那会把已落盘的用量重复记账）。
-  if (usagePending.size) {
-    const items = [...usagePending].map(([key, amount]) => ({ day: key.split("|")[0], kind: key.split("|")[1], amount }));
-    usageBatches.push({ batchId: uid(), items });
-    usagePending = new Map();
+  const scope = bootstrap.store,
+    root = scope?.root,
+    pending = usagePending.get(root);
+  if (pending?.size) {
+    const items = [...pending].map(([key, amount]) => ({ day: key.split("|")[0], kind: key.split("|")[1], amount }));
+    usageBatches.push({ root, batchId: uid(), items });
+    usagePending.delete(root);
   }
-  if (!usageBatches.length) return;
+  if (!usageBatches.some(batch => batch.root === root)) return;
   if (leaving) {
-    for (const batch of usageBatches)
+    for (const batch of usageBatches.filter(batch => batch.root === root))
       fetch("/api/usage/add", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -119,17 +125,26 @@ async function flushUsage(leaving = false) {
   // 刷新用量卡与三秒定时器可能同时触发；只让一条发送循环操作队首。
   if (usageFlushing) return usageFlushing;
   usageFlushing = (async () => {
-    while (usageBatches.length) {
+    while (scope === bootstrap.store) {
+      const batch = usageBatches.find(batch => batch.root === root);
+      if (!batch) break;
       try {
-        await bridge("/api/usage/add", usageBatches[0]);
-        usageBatches.shift();
+        await bridge("/api/usage/add", batch);
+        usageBatches.splice(usageBatches.indexOf(batch), 1);
       } catch {
         usageTimer ||= setTimeout(flushUsage, 30000);
         break;
       }
     }
-  })().finally(() => (usageFlushing = null));
+  })().finally(() => {
+    usageFlushing = null;
+    if (usageUnsent()) usageTimer ||= setTimeout(flushUsage, 30000);
+  });
   return usageFlushing;
+}
+function usageUnsent() {
+  const root = bootstrap.store?.root;
+  return usagePending.has(root) || usageBatches.some(batch => batch.root === root);
 }
 /** @param {Profile} profile */
 function quotaExhausted(profile) {
