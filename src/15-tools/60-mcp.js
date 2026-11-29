@@ -6,7 +6,7 @@
  * @typedef {{ name: string, title?: string, description?: string, inputSchema: Record<string, any>, annotations?: Record<string, any> }} McpToolSpec
  * @typedef {{ ok: boolean, error?: string, tools?: McpToolSpec[], instructions?: string, server?: Record<string, any> }} McpServerState
  */
-// 一个服务的工具定义超过这么多字就按需给（配置里写 load: "inline" 或 "lazy" 可以指定）
+// 自动模式共用逐件工具定义预算；用户显式选择 inline / lazy 的照旧。
 const MCP_INLINE_LIMIT = 12000;
 /** @type {{ key: string, loading: Promise<void>|null, servers: Record<string, McpServerState>, lazy: string[], retryAt: number, waitWarned: boolean }} */
 const mcp = { key: "", loading: null, servers: {}, lazy: [], retryAt: 0, waitWarned: false };
@@ -81,17 +81,21 @@ async function mcpForTurn() {
 function registerMcpTools() {
   for (const [name, tool] of TOOLS) if (tool.mcp) TOOLS.delete(name);
   mcp.lazy = [];
+  let autoSize = 0;
   for (const [server, state] of Object.entries(mcp.servers)) {
     if (!state.ok) continue;
-    const load = mcpConfigs()[server]?.load;
-    if (load === "lazy" || (load !== "inline" && JSON.stringify(state.tools).length > MCP_INLINE_LIMIT)) mcp.lazy.push(server);
-    else
+    const load = mcpConfigs()[server]?.load,
+      size = JSON.stringify(state.tools).length;
+    if (load === "lazy" || (load !== "inline" && autoSize + size > MCP_INLINE_LIMIT)) mcp.lazy.push(server);
+    else {
+      if (load !== "inline") autoSize += size;
       for (const spec of uniqueBy(state.tools, spec => spec.name)) {
         const tool = mcpInlineTool(server, spec);
         // 极少见的剩余哈希撞名也不覆盖已登记的工具；执行时另核对本答拿到的身份。
         if (TOOLS.has(tool.name)) continue;
         defineTool(tool);
       }
+    }
   }
   if (mcp.lazy.length) MCP_LAZY_TOOLS.forEach(defineTool);
   // 整张表重建后再同步，免得仍可用的工具闪成「跳过」。
