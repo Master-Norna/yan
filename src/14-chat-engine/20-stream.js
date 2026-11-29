@@ -103,7 +103,7 @@ async function runStreamReply(conversation, assistant, profile, { resume = false
     const tools = profile.tools !== false ? toolDefinitions(conversation, { profile }) : null;
     const memory = new Map();
     const overrides = {
-      systemPrompt: systemPrompt(conversation, tools, { memory }),
+      systemPrompt: systemPrompt(conversation, tools, { memory, profile }),
       tools,
       reasoning: conversation.reasoning || "",
       head: headLength,

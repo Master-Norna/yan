@@ -12,7 +12,7 @@ function contextEstimate(c, draft = "", pending = null, profile = activeProfile(
   let n = 0;
   if (profile) {
     const tools = profile.tools !== false ? toolDefinitions(c, { profile }) : null;
-    n += estimateText(systemPrompt(c, tools));
+    n += estimateText(systemPrompt(c, tools, { profile }));
     if (tools) n += estimateText(JSON.stringify(tools));
   }
   const contextIndex = lastContextIndex(c.messages),

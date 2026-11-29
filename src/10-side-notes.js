@@ -573,7 +573,7 @@ async function streamSideReply(conversation, thread, assistant, profile) {
     if (profile.tools !== false) await mcpForTurn();
     const tools = profile.tools !== false ? toolDefinitions(conversation, { lookup: true }) : null;
     const overrides = {
-      systemPrompt: systemPrompt(conversation, tools, { role: "side", anchor: !!thread.anchor.text }),
+      systemPrompt: systemPrompt(conversation, tools, { role: "side", anchor: !!thread.anchor.text, profile }),
       tools,
       reasoning: conversation.reasoning || "",
       head: history.length

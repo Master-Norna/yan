@@ -100,16 +100,35 @@ function hitsAll(title, messages, terms) {
 function memoryStamp(item) {
   return item ? JSON.stringify([item.id, item.text, item.updatedAt]) : "";
 }
-/** 整份记忆，一类一段；主答同时记下各类版本，写入时核对，旁注与计数不改主答的这份记录。
+// 只限带进请求的量，不限存下的量。窗口未知沿用文本附件的估算尺子。
+/** @param {Profile|null} [profile] */
+function memoryBudget(profile = null) {
+  const window = Number(profile?.contextWindow) || 0;
+  return window > 0 ? Math.floor(window / 4) : inlineTextBudget(profile);
+}
+/** 一类一段；只把真正读到全文的类记作已读，旁注与计数不改主答的这份记录。
  * @param {Map<string, string>|null} [seen]
+ * @param {number} [budget]
  */
-function memoryText(seen = null) {
+function memoryText(seen = null, budget = Infinity) {
   seen?.clear();
+  const notice = "［另有记忆因模型窗口未带入；可在设置里查看、整理或拆分。］";
+  let left = budget - estimateText(notice) - 2,
+    omitted = false;
   return memoryCategories()
     .map(item => {
+      const section = `「${item.category}」\n${item.text}`,
+        cost = estimateText(section) + 2;
+      if (cost > left) {
+        omitted = true;
+        return "";
+      }
+      left -= cost;
       seen?.set(item.category, memoryStamp(item));
-      return `「${item.category}」\n${item.text}`;
+      return section;
     })
+    .filter(Boolean)
+    .concat(omitted ? [notice] : [])
     .join("\n\n");
 }
 // 设置页开着「记忆」时，记忆变动要立刻反映出来；正在打字的不打断（重画会把输入框连同已打的字一起冲掉）

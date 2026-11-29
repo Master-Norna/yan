@@ -16,6 +16,14 @@ defineTool({
     if (!memory) return { ok: false, content: "本答未带入记忆，没有写入。", display: "未写入" };
     const item = memoryOf(category),
       stamp = memoryStamp(item);
+    const budget = memoryBudget(requestJob(conversation.id)?.profile || activeProfile(conversation));
+    const tooLong = text => estimateText(text || "") > budget;
+    const oversized = () => ({
+      ok: false,
+      content: `「${category}」正文超过本答的记忆预算，未覆盖。请在设置中查看、整理或拆分这一类。`,
+      display: "记忆已变化"
+    });
+    if (tooLong(item?.text)) return oversized();
     if ((memory.get(category) || "") !== stamp) {
       memoryUpdates?.set(category, stamp);
       return {
@@ -36,6 +44,11 @@ defineTool({
       flushed = await flushConfig();
       const clash = takeMemoryClash(category);
       if (clash !== null) {
+        if (tooLong(clash)) {
+          memoryUpdates?.delete(category);
+          refreshMemorySettings();
+          return oversized();
+        }
         memoryUpdates?.set(category, memoryStamp(memoryOf(category)));
         refreshMemorySettings();
         return {
