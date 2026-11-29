@@ -12,7 +12,8 @@
  * @property {number} [modifiedAt]
  * @property {boolean} [extracted] 文档已在本机抽出正文
  * @property {number} [tokens] 入库时估的字数（文本或抽出的正文）
- * @property {string} [data] 原件：文本本身，或 data: URL
+ * @property {string} [data] 模型可读正文，或原件的 data: URL
+ * @property {string} [rawData] 非 UTF-8 文本的原字节（data: URL，整份读取、暂存及备份时带）
  * @property {string} [extractedText]
  * @property {string} [extractionError]
  * @property {string} [savedAt] 收入浏览器内卷宗的时间
