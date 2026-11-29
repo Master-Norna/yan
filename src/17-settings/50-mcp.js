@@ -121,7 +121,7 @@ function mcpReportArgs(args) {
       nextSecret = false;
       if (!arg.startsWith("-")) return SECRET_MASK;
     }
-    const flag = arg.match(/^--?([\\w-]+)(?:=(.*))?$/);
+    const flag = arg.match(/^--?([\w-]+)(?:=(.*))?$/);
     if (flag && SECRET_KEY.test(flag[1])) {
       if (flag[2] !== undefined) return arg.slice(0, arg.indexOf("=") + 1) + SECRET_MASK;
       nextSecret = true;
