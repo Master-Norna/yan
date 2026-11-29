@@ -13,4 +13,6 @@ test("点名长技能没有翻阅工具时保留草稿，普通文本附件不�
   assert.equal(f.skillAttachmentsReadable([{ ...skill, tokens: 100 }], disabled, conversation), true);
   assert.equal(f.skillAttachmentsReadable([{ ...skill, skill: undefined }], disabled, conversation), true);
   assert.equal(f.skillAttachmentsReadable([skill], enabled, conversation), true);
+  assert.equal(f.skillAttachmentsReadable([skill], enabled, conversation, false), false);
+  assert.equal(f.skillAttachmentsReadable([skill], enabled, conversation, true), true);
 });
