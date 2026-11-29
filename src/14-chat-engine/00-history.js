@@ -53,7 +53,7 @@ function stepsDigest(message, label = t("行迹")) {
       const digest = TOOLS.get(step.name)?.digest;
       if (!digest) return "";
       return digest === true
-        ? `${step.name} ${String(step.title || "").slice(0, 80)} → ${step.status === "skipped" ? t("用户跳过") : step.result || step.status}`
+        ? `${step.name} ${String(step.title || "").slice(0, 80)} → ${step.result || (step.status === "skipped" ? t("用户跳过") : step.status)}`
         : digest(step);
     })
     .filter(Boolean);

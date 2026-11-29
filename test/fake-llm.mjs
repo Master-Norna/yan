@@ -33,6 +33,7 @@ let calls = 0,
   reviewAsks = [],
   // 生图接口收到的每一问（GET /image-asks 取走并清空）
   imageAsks = [],
+  workRefreshWaiters = [],
   flaky503 = 0,
   titleFailed = false,
   slowTitleFailed = false;
@@ -196,6 +197,11 @@ http
     if (req.url.endsWith("/calls") && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "text/plain" });
       return res.end(String(calls));
+    }
+    if (req.url.endsWith("/work-refresh-release") && req.method === "GET") {
+      for (const release of workRefreshWaiters.splice(0)) release();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: true }));
     }
     let body = "";
     req.on("data", c => (body += c));
@@ -2102,6 +2108,31 @@ http
         if (n === 1) return sse(res, call("write_file", { path: "src/c.js", content: "草稿\n草稿\n" }));
         if (n === 2) return sse(res, call("write_file", { path: "src/c.js", content: "定稿一\n定稿二\n定稿三\n" }));
         return sse(res, [delta({ content: "写好了。" }), delta({}, { usage: { total_tokens: 5 } })]);
+      }
+      if (typeof lastUser === "string" && lastUser.includes("WORK_DIFF_REFRESH")) {
+        const n = toolResults.length,
+          call = (name, args) => [
+            delta({
+              tool_calls: [{ index: 0, id: `call_wr_${n}`, type: "function", function: { name, arguments: JSON.stringify(args) } }]
+            }),
+            delta({}, { usage: { total_tokens: 5 } })
+          ];
+        if (n === 0) return sse(res, call("read_file", { path: "b.md" }));
+        if (n === 1) return sse(res, call("write_file", { path: "b.md", content: "# B1\n" }));
+        if (n === 2) {
+          let settled = false;
+          const sendNext = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            sse(res, call("edit_file", { path: "b.md", old: "# B1", new: "# B2" }));
+          };
+          const timer = setTimeout(sendNext, 15000);
+          res.on("close", () => clearTimeout(timer));
+          workRefreshWaiters.push(sendNext);
+          return;
+        }
+        return sse(res, [delta({ content: "WORK_DIFF_REFRESH done" }), delta({}, { usage: { total_tokens: 5 } })]);
       }
       if (typeof lastUser === "string" && lastUser.includes("EDIT")) {
         const n = toolResults.length,
