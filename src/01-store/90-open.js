@@ -56,6 +56,9 @@ async function switchStoreRoot(data) {
   rewinding.clear();
   checkpointing.clear();
   resetEnvStatus();
+  skillSet = skillEditing = skillViewing = null;
+  skillFolds.clear();
+  void refreshSkills();
   readChatDeleteMarkers([]);
   // 只有拷贝迁移才复制删除意图；原处也保留其删除记号，不能改写成目标根。
   if (!data.adopted)
