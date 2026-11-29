@@ -193,17 +193,22 @@ async function getAttachmentMeta(id) {
   if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
   return record;
 }
-function deleteAttachment(id) {
+async function deleteAttachment(id) {
   thumbCache.delete(id);
   uncacheAttachment(id);
-  if (!id) return Promise.resolve();
-  const root = bootstrap.store?.root || legacyAttachmentOwner(),
+  if (!id) return;
+  const scope = bootstrap.store,
+    root = scope?.root || legacyAttachmentOwner(),
     key = attachmentSpillKey(root, id);
-  return Promise.all([
-    storeBridge("/api/files/delete", { ids: [id] }, AbortSignal.timeout(20000)).catch(() => {}),
-    fileStoreRequest("readwrite", db => db.delete(key)).catch(() => {}),
-    ...(key !== id && root === legacyAttachmentOwner() ? [fileStoreRequest("readwrite", db => db.delete(id)).catch(() => {})] : [])
-  ]);
+  // 磁盘仍有引用、桥接没回执或期间换根，暂存可能仍是唯一的原件，不能当场删去。
+  const result = await storeBridge("/api/files/delete", { ids: [id] }, AbortSignal.timeout(20000)).catch(() => null);
+  if (!result || result.kept?.includes(id) || bootstrap.store !== scope || attachmentKeepIds().has(id)) return;
+  const remove = key =>
+    fileStoreRequest("readwrite", db => {
+      if (bootstrap.store !== scope || attachmentKeepIds().has(id)) throw new DOMException("附件仍在使用", "AbortError");
+      return db.delete(key);
+    }).catch(() => {});
+  await Promise.all([remove(key), ...(key !== id && root === legacyAttachmentOwner() ? [remove(id)] : [])]);
 }
 // 消息上的、行迹步骤上的（补言带的附件、工具交回的画面），以及已另存行迹所记的原件。
 /** @param {Message[]} messages */

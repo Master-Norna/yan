@@ -272,8 +272,37 @@ test("页面清单落后时磁盘对话、冷行迹和草稿仍保护原件，�
   fs.writeFileSync(chat, "{");
   await assert.rejects(bridge("/api/files/clean", { keep: [] }));
   assert.ok(fs.existsSync(path.join(filesHome, "unused.txt")));
-  fs.writeFileSync(chat, JSON.stringify({ conversation: { id: "c", messages: [{ attachments: [{ id: "used" }], cold: { files: [{ id: "cold" }] } }] } }));
+  fs.writeFileSync(
+    chat,
+    JSON.stringify({ conversation: { id: "c", messages: [{ attachments: [{ id: "used" }], cold: { files: [{ id: "cold" }] } }] } })
+  );
   await bridge("/api/files/clean", { keep: [] });
   assert.equal(fs.existsSync(path.join(filesHome, "unused.txt")), false);
   for (const id of ["used", "cold", "draft"]) assert.ok(fs.existsSync(path.join(filesHome, `${id}.txt`)));
 });
+
+for (const receipt of ["kept", "failed", "removed"]) {
+  test(`附件删除回执为 ${receipt} 时按实际结果保留暂存`, async () => {
+    const removed = [],
+      f = load([
+        "deleteAttachment",
+        `setup: (reply, browser) => {
+          bootstrap.store = { root: "A" };
+          store.conversations = [];
+          store.drafts = {};
+          pendingAttachments = [];
+          bridge = reply;
+          fileStoreRequest = browser;
+        }`
+      ]);
+    f.setup(
+      async () => {
+        if (receipt === "failed") throw Error("offline");
+        return receipt === "kept" ? { removed: 0, kept: ["a"] } : { removed: 1 };
+      },
+      async (_mode, action) => action({ delete: id => removed.push(id) })
+    );
+    await f.deleteAttachment("a");
+    assert.equal(removed.length > 0, receipt === "removed");
+  });
+}
