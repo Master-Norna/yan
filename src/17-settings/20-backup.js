@@ -69,7 +69,9 @@ function attachmentReader(bytes, from) {
       escaped = false,
       start = -1,
       closed = false,
-      after = bytes.length;
+      after = bytes.length,
+      next = "first";
+    const malformed = () => Error(t("备份文件格式不正确"));
     for (let i = from; i < bytes.length; i++) {
       const b = bytes[i];
       if (inString) {
@@ -78,15 +80,27 @@ function attachmentReader(bytes, from) {
         else if (b === 34) inString = false;
         continue;
       }
+      if (depth === 0) {
+        if (blank(b)) continue;
+        if (b === 93 && next !== "object") {
+          closed = true;
+          after = i + 1;
+          break;
+        }
+        if (b === 44 && next === "comma") {
+          next = "object";
+          continue;
+        }
+        if (b !== 123 || next === "comma") throw malformed();
+        start = i;
+        depth = 1;
+        continue;
+      }
       if (b === 34) inString = true;
-      else if (b === 123) {
-        if (depth++ === 0) start = i;
-      } else if (b === 125) {
-        if (--depth === 0) yield JSON.parse(decoder.decode(bytes.subarray(start, i + 1)));
-      } else if (b === 93 && depth === 0) {
-        closed = true;
-        after = i + 1;
-        break;
+      else if (b === 123) depth += 1;
+      else if (b === 125 && --depth === 0) {
+        yield JSON.parse(decoder.decode(bytes.subarray(start, i + 1)));
+        next = "comma";
       }
     }
     let i = after;
