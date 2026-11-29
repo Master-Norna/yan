@@ -166,7 +166,6 @@ module.exports = function createFind(work) {
       // 没进去的大目录：结果里说一声，零命中时模型才不至于断言「没有」
       skipped = new Set();
     let scanned = 0,
-      filesHit = new Set(),
       truncated = false,
       limited = false,
       // 跳过的也记个数：超大、看着是二进制的、读不出来的。零命中时一并说，
@@ -174,6 +173,7 @@ module.exports = function createFind(work) {
       large = 0,
       binary = 0,
       unread = 0;
+    const filesHit = new Set();
     // 搜一件：rel 是它相对于搜索起点的路径（glob 与沙箱筛查按它认）；explicit＝模型点名只搜这一件
     const scanFile = async (full, rel, explicit = false) => {
       signal.throwIfAborted();

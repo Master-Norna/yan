@@ -2128,8 +2128,7 @@ const TOOL_OUTPUT_ARGS = {
   cmake: ["-B", "--build"],
   ninja: ["-C", "--directory"]
 };
-const PYTHON_TOOL = /^(?:python[0-9.]*|py)$/i,
-  TOOL_WRITE_HINT = /\b(?:npm|pnpm|yarn|pip[0-9.]*|uv|cargo|cmake|ninja|python[0-9.]*|py)\b/i;
+const PYTHON_TOOL = /^(?:python[0-9.]*|py)$/i;
 // `python -m pip install --target …` 也算 pip 那条：别的 -m 模块没有这份表
 /** @param {{ name: string, args: { value: string }[] }} call @returns {string[] | null} */
 function outputArgsOf(call) {

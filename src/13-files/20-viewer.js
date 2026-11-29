@@ -245,7 +245,6 @@ function pptxChartHtml(shape, ratio) {
     label = (x, y, value, anchor = "middle", baseline = "middle", size = fs) =>
       `<text x="${n(x)}" y="${n(y)}" text-anchor="${anchor}" dominant-baseline="${baseline}" font-size="${n(size)}" fill="${text}">${esc(value)}</text>`,
     tickText = value => String(Math.round(value * 1000) / 1000),
-    draw = [],
     // 图例：饼、环按段列（每段一色），其余按系列列
     items =
       spec.kind === "pie" || spec.kind === "doughnut"
