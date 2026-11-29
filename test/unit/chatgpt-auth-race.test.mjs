@@ -166,3 +166,40 @@ for (const change of ["logout", "root"])
       if (change === "logout") assert.equal(read("A").tokens, undefined);
       assert.equal(read("B").tokens.access_token, "access-B");
     }));
+
+test("模型表请求使用调用方的取消信号", async () =>
+  fixture(async ({ provider, write }) => {
+    const value = auth("A");
+    value.tokens.expires_at = Date.now() + 3600000;
+    write("A", value);
+    const controller = new AbortController(),
+      seen = deferred();
+    globalThis.fetch = (_url, options) =>
+      new Promise((_, reject) => {
+        seen.resolve();
+        options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+      });
+    const result = assert.rejects(provider.models({}, controller.signal), { name: "AbortError" });
+    await seen.promise;
+    controller.abort();
+    await result;
+  }));
+
+test("旧账号迟到的模型表不填回思考档位", async () =>
+  fixture(async ({ provider, resetAccountScope, write }) => {
+    const value = auth("A");
+    value.tokens.expires_at = Date.now() + 3600000;
+    write("A", value);
+    const reply = deferred(),
+      seen = deferred();
+    globalThis.fetch = () => {
+      seen.resolve();
+      return reply.promise;
+    };
+    const result = assert.rejects(provider.models({}, new AbortController().signal), /登录或存储位置已变化/);
+    await seen.promise;
+    resetAccountScope();
+    reply.resolve(new Response(JSON.stringify({ data: [{ id: "old", supported_reasoning_levels: ["high"] }] })));
+    await result;
+    assert.deepEqual(provider.levels({ model: "old" }), []);
+  }));

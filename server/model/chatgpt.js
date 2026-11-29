@@ -298,6 +298,9 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
   // 模型表：用户这个账号可用的那几个（visibility 为 list 的），记下各自认的思考档位，探档位时照表回、不必真发一趟
   const levelsByModel = new Map();
   async function models(signal = null) {
+    const scope = accountScope,
+      target = file();
+    signal?.throwIfAborted();
     // 模型表按 client_version 筛：各模型标着 Codex 客户端的最低版本（它自己的 apply_patch 之类工具要新版才有），不带就按旧版给，最新的几个看不到。
     // 言不靠 Codex 客户端的那些功能，这些模型直接调用也放行，所以带一个足够大的版本号，即「不按客户端版本筛」
     const response = await fetchUpstream(`${API}/models?client_version=999.0.0`, {
@@ -321,6 +324,9 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
     const list = (Array.isArray(data.data) ? data.data : Array.isArray(data.models) ? data.models : []).filter(
       m => m && (m.visibility === undefined || m.visibility === "list")
     );
+    signal?.throwIfAborted();
+    if (scope !== accountScope || file() !== target) throw Error("ChatGPT 的登录或存储位置已变化，请重试");
+    levelsByModel.clear();
     for (const m of list) {
       const levels = (m.supported_reasoning_levels || []).map(level => level?.effort || level).filter(Boolean);
       if (levels.length) levelsByModel.set(m.slug || m.id, levels);
@@ -340,7 +346,7 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
     headers: (config, body) => headers(config, body),
     request: payload => responsesRequest(payload),
     stream: model => responsesToOpenAiStream(model),
-    models: () => models(),
+    models: (_config, signal) => models(signal),
     levels: config => levels(config.model)
   };
   return { provider, routes, resetAccountScope };
