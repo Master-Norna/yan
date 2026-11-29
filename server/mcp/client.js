@@ -21,6 +21,9 @@ class McpClient {
     this.tools = [];
     this.instructions = "";
     this.toolsChanged = false;
+    this.toolsRevision = 0;
+    /** @type {Promise<number>|null} */
+    this.refreshing = null;
     this.closed = false;
     this.error = "";
   }
@@ -33,9 +36,9 @@ class McpClient {
       this.transport.close();
       await this.open(new SseTransport(this.config));
     }
-    this.tools = await this.listTools();
-    // 连上时拉的这一份就是基线：页面这一问会自己来取（/api/mcp/list），此刻不算「变过」
-    this.toolsChanged = false;
+    const revision = await this.refreshTools();
+    // 拉表期间的新通知不能被旧清单覆盖。
+    this.toolsChanged = this.toolsRevision !== revision;
     return this;
   }
   async open(transport) {
@@ -78,13 +81,35 @@ class McpClient {
     // 这里不清 toolsChanged：清单变了要等页面真拿到新的一份才算交接完（见 index.js 的 handleList 与 handleCall）
     return tools;
   }
+  // 清单刷新共用一趟请求；期间若收到通知，不能把旧的分页结果当成新表。
+  refreshTools() {
+    if (!this.refreshing) {
+      this.refreshing = (async () => {
+        for (let round = 0; round < 2; round++) {
+          const revision = this.toolsRevision;
+          const tools = await this.listTools();
+          if (revision !== this.toolsRevision) continue;
+          this.tools = tools;
+          return revision;
+        }
+        throw Object.assign(Error("MCP 工具清单仍在变化"), { toolsChanged: true });
+      })().finally(() => {
+        this.refreshing = null;
+      });
+    }
+    return this.refreshing;
+  }
   /** 调一件工具；signal 断了就告诉服务端取消。等连接、重拉工具时已经停了的，不再发出（abort 事件只响一次，事后挂上的听不到） */
-  /** @param {string} tool @param {Record<string, any>} args @param {{ timeout?: number, signal?: AbortSignal }} [options] */
-  async call(tool, args, { timeout = CALL_MS, signal } = {}) {
+  /** @param {string} tool @param {Record<string, any>} args @param {{ timeout?: number, signal?: AbortSignal, expected?: string }} [options] */
+  async call(tool, args, { timeout = CALL_MS, signal, expected } = {}) {
     if (signal?.aborted) throw Error("已停止");
-    if (this.toolsChanged) this.tools = await this.listTools();
+    const revision = this.toolsChanged ? await this.refreshTools() : this.toolsRevision;
     if (signal?.aborted) throw Error("已停止");
-    if (!this.tools.some(item => item.name === tool)) throw Object.assign(Error("MCP 工具未在当前服务清单中"), { toolsChanged: true });
+    const spec = this.tools.find(item => item.name === tool);
+    if (!spec || revision !== this.toolsRevision)
+      throw Object.assign(Error("MCP 工具未在当前服务清单中"), { toolsChanged: true });
+    if (expected !== undefined && JSON.stringify([spec.name, spec.title, spec.description, spec.inputSchema, spec.annotations]) !== expected)
+      throw Object.assign(Error("MCP 工具定义已变，请重新加载工具清单"), { toolsChanged: true });
     const id = nextId++;
     const onAbort = () => this.cancelRequest(id, "已停止", "用户停止");
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -154,8 +179,10 @@ class McpClient {
       return;
     }
     // 通知：工具变了下次调用前重拉；报进度的给那次调用续命
-    if (message.method === "notifications/tools/list_changed") this.toolsChanged = true;
-    else if (message.method === "notifications/progress") {
+    if (message.method === "notifications/tools/list_changed") {
+      this.toolsChanged = true;
+      this.toolsRevision++;
+    } else if (message.method === "notifications/progress") {
       const entry = this.pending.get(message.params?.progressToken);
       if (entry) {
         entry.lastProgressAt = Date.now();
