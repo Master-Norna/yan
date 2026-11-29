@@ -175,11 +175,12 @@ module.exports = function createModel({ home }) {
     return { config, provider };
   }
   // 列模型；接口没给出列表（不是 { data } 或 { models } 的样子）回 null。kind 为 image 时列画图的（专司里的生图）
-  async function listModels(provider, config, kind = "") {
-    if (provider.models) return provider.models(config);
+  async function listModels(provider, config, kind = "", signal = null) {
+    if (provider.models) return provider.models(config, signal);
     const response = await fetchUpstream(provider.modelsUrl(config, kind), {
       headers: await provider.headers(config),
-      signal: AbortSignal.timeout(20000)
+      // 页面关了或点了别处，这一趟不该再占到超时；与生图、对话同一口径
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000)
     });
     if (!response.ok) throw Error(await upstreamError(response));
     // 模型列表按上限读：接口回一份超大（或源源不断）的 JSON，整份进内存一样能撑死桥接
@@ -190,15 +191,15 @@ module.exports = function createModel({ home }) {
     return list && list.map(item => (typeof item === "string" ? item : item?.id || item?.name)).filter(Boolean);
   }
 
-  const handleTest = jsonRoute(async body => {
+  const handleTest = jsonRoute(async (body, req, res) => {
     const started = Date.now(),
       { config, provider } = resolveProfile(body.profile, true),
-      list = await listModels(provider, config);
+      list = await listModels(provider, config, "", requestSignal(res));
     return { ok: true, latencyMs: Date.now() - started, modelFound: !list || list.includes(config.model) };
   });
-  const handleModels = jsonRoute(async body => {
+  const handleModels = jsonRoute(async (body, req, res) => {
     const { config, provider } = resolveProfile(body.profile, false);
-    return { models: (await listModels(provider, config, String(body.kind || ""))) || [] };
+    return { models: (await listModels(provider, config, String(body.kind || ""), requestSignal(res))) || [] };
   });
   async function handleChat(req, res) {
     const meter = { model: "", opened: 0, last: 0, bytes: 0, finish: "" };
