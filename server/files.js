@@ -178,7 +178,7 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute }
     }
   }
   // 以本机程序打开附件原件（原件落盘时带着原扩展名，系统认得该用什么开）
-  const handleOpen = jsonRoute(
+  const handleOpen = route(
     async body => {
       const id = checkId(body.id);
       openWithSystem(rawPathOf(id));

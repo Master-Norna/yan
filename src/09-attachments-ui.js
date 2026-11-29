@@ -271,19 +271,25 @@ function openImageFrom(el) {
 // 图片缩略图：落了盘的原件照同源地址画（浏览器自己取、自己缓存，不必把整份图编成 data: URL 攥在页面里），
 // 只暂存在浏览器里的才从库里取；缓存最近 40 张
 async function attachmentSrc(id) {
-  const url = `/api/files/raw?id=${encodeURIComponent(id)}`,
+  const scope = bootstrap.store,
+    url = `/api/files/raw?id=${encodeURIComponent(id)}`,
     head = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(8000) }).catch(() => null);
+  if (scope !== bootstrap.store) return "";
   if (head?.ok) return url;
   const file = await getAttachment(id);
-  return file && file.kind === "image" && typeof file.data === "string" ? file.data : "";
+  return scope === bootstrap.store && file && file.kind === "image" && typeof file.data === "string" ? file.data : "";
 }
 async function loadThumbnails(root) {
+  const scope = bootstrap.store;
+  alignAttachmentCache();
   for (const img of root.querySelectorAll("img[data-thumb]:not([src])")) {
+    if (scope !== bootstrap.store) return;
     const id = img.dataset.thumb;
     try {
       let url = thumbCache.get(id);
       if (!url) {
         url = await attachmentSrc(id);
+        if (scope !== bootstrap.store) return;
         // 原件没取到、或记录里没有数据：留空，不拿一个空地址去设 src（那会落成破图）
         if (!url) continue;
         thumbCache.set(id, url);
