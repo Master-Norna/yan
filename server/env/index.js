@@ -17,10 +17,17 @@ const { pipeline } = require("node:stream/promises");
 const { spawn, execFileSync } = require("node:child_process");
 const PACKS = require("./packs.js");
 const { pickSource } = require("../mirror.js");
+const { OWN_GROUP, killTree, killTreeSync } = require("../platform.js");
 
 const PYTHON = "3.12",
   STATE_FILE = "已备.json",
-  LOG_KEEP = 400;
+  LOG_KEEP = 400,
+  INSTALL_IDLE_MS = 30 * 60 * 1000,
+  LOG_LINE_KEEP = 4000;
+const installers = new Set();
+process.once("exit", () => {
+  for (const child of installers) killTreeSync(child);
+});
 // 下载源：国内走清华（PyPI）、中科大（Python 本体）、npmmirror、南大（Go、Rust、JDK，实测最快）、goproxy.cn、rsproxy（crates）；官方各走各家。
 // 走哪一路不让人选，准备时两边比一比挑快的（见 ../mirror.js）
 const MIRRORS = {
@@ -454,39 +461,76 @@ async function download(url, file, say) {
 // PATH 里的 tar 可能是 Git 带的 GNU tar，认不得盘符：用系统自带的那个，它也解 zip；解完删掉压缩包
 async function unpack(file, to) {
   fs.mkdirSync(to, { recursive: true });
-  await new Promise((resolve, reject) => {
-    const child = spawn(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-xf", file, "-C", to], {
-      windowsHide: true,
-      stdio: ["ignore", "ignore", "pipe"]
-    });
-    let error = "";
-    child.stderr.setEncoding("utf8").on("data", chunk => (error += chunk));
-    child.on("error", reject);
-    child.on("close", code =>
-      code === 0 ? resolve(undefined) : reject(Error(`解压 ${path.basename(file)} 失败：${error.trim().slice(-200)}`))
-    );
-  });
+  await run(
+    path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"),
+    ["-xf", file, "-C", to],
+    process.env,
+    () => {}
+  );
   fs.rmSync(file, { force: true });
 }
-// 把收到的输出块去掉颜色控制符再按换行分段；不跨块拼行。退出码不为 0 时带最近几段报错
+// 安装器和解包共用生命周期。没有输出长达半小时才判为停滞，有进度就续时。
 function run(command, args, env, say) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, { env, windowsHide: true, ...OWN_GROUP, stdio: ["ignore", "pipe", "pipe"] });
+    installers.add(child);
     const tail = [];
-    const take = chunk => {
-      for (const line of chunk.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").split(/\r?\n|\r/)) {
-        if (!line.trim()) continue;
-        say(line);
-        tail.push(line);
-        if (tail.length > 6) tail.shift();
-      }
+    let timedOut = false,
+      timer,
+      drain;
+    const arm = () => {
+      clearTimeout(timer);
+      if (!timedOut)
+        timer = setTimeout(() => {
+          timedOut = true;
+          killTree(child);
+        }, INSTALL_IDLE_MS);
     };
-    child.stdout.setEncoding("utf8").on("data", take);
-    child.stderr.setEncoding("utf8").on("data", take);
-    child.on("error", reject);
-    child.on("close", code =>
-      code === 0 ? resolve(undefined) : reject(Error(`${path.basename(command)} 退出码 ${code}：${tail.join(" / ")}`))
-    );
+    const line = raw => {
+      const text = raw.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").slice(-LOG_LINE_KEEP);
+      if (!text.trim()) return;
+      say(text);
+      tail.push(text);
+      if (tail.length > 6) tail.shift();
+    };
+    const listen = stream => {
+      let pending = "";
+      stream.setEncoding("utf8").on("data", chunk => {
+        arm();
+        const parts = (pending + chunk).split(/\r\n|\n|\r/);
+        pending = parts.pop().slice(-LOG_LINE_KEEP);
+        for (const part of parts) line(part);
+      });
+      return () => line(pending);
+    };
+    const flushOut = listen(child.stdout),
+      flushErr = listen(child.stderr);
+    const cleanup = () => {
+      clearTimeout(timer);
+      clearTimeout(drain);
+      installers.delete(child);
+    };
+    arm();
+    child.once("exit", () => {
+      // 有孙进程握着管道时，不能因已退出的外壳让作业永久占住忙态。
+      clearTimeout(timer);
+      drain = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, 1500);
+    });
+    child.once("error", error => {
+      cleanup();
+      reject(error);
+    });
+    child.once("close", code => {
+      cleanup();
+      flushOut();
+      flushErr();
+      if (timedOut) reject(Error(`${path.basename(command)} 长时间无输出，已结束安装进程`));
+      else if (code === 0) resolve(undefined);
+      else reject(Error(`${path.basename(command)} 退出码 ${code}：${tail.join(" / ")}`));
+    });
   });
 }
 function npmCli() {
