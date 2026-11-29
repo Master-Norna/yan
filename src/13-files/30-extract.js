@@ -791,7 +791,8 @@ function odfMarkdown(contentXml, mark = null, sheet = false) {
       const name = child.localName;
       if (name === "h") out.push(`${"#".repeat(Math.min(6, Number(child.getAttribute("text:outline-level")) || 1))} ${text(child)}`);
       else if (name === "p") {
-        text(child) && out.push(mdLine(text(child)));
+        const line = text(child);
+        if (line) out.push(mdLine(line));
         out.push(...xmlDeep(child, "frame").map(picture));
       } else if (name === "frame" && xmlKids(child, "image").length) out.push(picture(child));
       else if (name === "list") {
