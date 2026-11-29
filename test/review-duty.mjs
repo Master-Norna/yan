@@ -1,5 +1,5 @@
 // 审查（设置 → 专司）：审而后行里规则标疑的那一步交另配的审查模型判——准了照做（宽沙箱会拦的指令也跑），驳了理由回给主模型、不请示；
-// 没开审查照旧按规则回绝；审查连不上退回规则
+// 没开审查照旧按规则回绝；审查连不上不执行标疑步骤
 import { existsSync, rmSync } from "node:fs";
 import { connect, check, usageOf, sleep, PAGE, TMP } from "./lib.mjs";
 
@@ -103,13 +103,16 @@ check(
 );
 check("没开审查：审查员一问也没收到", (await asks()).length === 0);
 
-// 三、审查连不上：退回规则
+// 三、审查连不上：不执行标疑步骤
 await evalJs(`Object.assign(__yanState().settings.dutyReview, { on: true, baseUrl: "http://127.0.0.1:9/v1" }); true`);
 await fresh();
 state = await ask();
 check(
   "审查连不上：退回规则，指令照旧回绝、外发照旧放行（不标审）",
-  state.steps[0]?.status === "error" && /沙箱拒绝/.test(state.reply) && !state.steps[0].reviewed && !state.steps[1]?.reviewed,
+  state.steps[0]?.status === "error" &&
+    state.steps[1]?.status === "error" &&
+    !state.steps[0].reviewed &&
+    !state.steps[1].reviewed,
   JSON.stringify({ steps: state.steps, reply: state.reply.slice(0, 200) })
 );
 const used = await usageOf("review");
