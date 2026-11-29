@@ -125,6 +125,24 @@ test("附件探测跨过换根时不下载旧原件或读取浏览器暂存", as
   run.noRecycle();
 });
 
+test("浏览器暂存读取期间换根不触发下载", async () => {
+  const gate = Promise.withResolvers(),
+    entered = Promise.withResolvers(),
+    run = setup({
+      getAttachment: () => {
+        entered.resolve();
+        return gate.promise;
+      }
+    });
+  const pending = run.context.downloadAttachment("old");
+  await entered.promise;
+  run.context.bootstrap.store = { root: "B" };
+  gate.resolve({ name: "old.txt", data: "old" });
+  await pending;
+  assert.deepEqual(run.clicks, []);
+  run.noRecycle();
+});
+
 test("浏览器暂存附件保留原名或兜底名，Blob URL 一秒后回收", async () => {
   for (const [name, expected] of [
     ["报告.bin", "报告.bin"],

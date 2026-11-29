@@ -156,6 +156,7 @@ async function downloadAttachment(id) {
   }
   try {
     const file = await getAttachment(id);
+    if (scope !== bootstrap.store) return;
     if (!file) return toast(t("附件原件已找不到"));
     downloadHref(URL.createObjectURL(attachmentBlob(file)), file.name || t("附件"), true);
   } catch {

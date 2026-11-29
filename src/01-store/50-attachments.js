@@ -21,9 +21,17 @@ async function fileStoreRequest(mode, action) {
 // 落盘不成时暂存进这台浏览器的 IndexedDB；确认目录已有原件或补传成功后才清表（见 settleAttachmentStore）。
 // 读的时候先问目录，目录里没有再翻表——迁过去之前的旧件也读得到
 const attachmentCache = new Map();
-let attachmentCacheSize = 0;
+let attachmentCacheSize = 0,
+  attachmentCacheScope = null;
+function alignAttachmentCache() {
+  if (attachmentCacheScope === bootstrap.store) return;
+  attachmentCache.clear();
+  attachmentCacheSize = 0;
+  attachmentCacheScope = bootstrap.store;
+}
 // 最近读过的几件留在内存里：每发一问都要把历史里的附件翻一遍，不必回回经桥接取整份原件
 function cacheAttachment(record) {
+  alignAttachmentCache();
   if (!record?.id) return;
   uncacheAttachment(record.id);
   const size = String(record.data || "").length + String(record.extractedText || "").length;
@@ -36,6 +44,7 @@ function cacheAttachment(record) {
   }
 }
 function uncacheAttachment(id) {
+  alignAttachmentCache();
   const record = attachmentCache.get(id);
   if (!record) return;
   attachmentCache.delete(id);
@@ -75,32 +84,46 @@ function attachmentBlob(record) {
 // 带上 download：取的是落盘的原件，不是换了壳的预览副本（视频只留第一条视频与音轨，见 server/files.js 的 handleRaw 与 video.js）
 /** @param {string} id @returns {Promise<Blob|null>} */
 async function attachmentBody(id) {
-  const response = await fetch(`/api/files/raw?id=${encodeURIComponent(id)}&download=1`, {
+  const scope = bootstrap.store,
+    response = await fetch(`/api/files/raw?id=${encodeURIComponent(id)}&download=1`, {
     signal: AbortSignal.timeout(120000)
   }).catch(() => null);
-  if (response?.ok) return response.blob();
+  if (scope !== bootstrap.store) return null;
+  if (response?.ok) {
+    const blob = await response.blob();
+    return scope === bootstrap.store ? blob : null;
+  }
   const record = await getAttachment(id);
-  return record ? attachmentBlob(record) : null;
+  return scope === bootstrap.store && record ? attachmentBlob(record) : null;
 }
 function attachmentStoreMoved(error) {
   return /存储位置已变化/.test(String(error?.message || error));
 }
 async function getAttachment(id, { scoped = false } = {}) {
   if (!id) return null;
+  const scope = bootstrap.store;
+  alignAttachmentCache();
   if (attachmentCache.has(id)) return attachmentCache.get(id);
   let record = null;
   try {
-    record = (await (scoped ? storeBridge : bridge)("/api/files/get", { id }, AbortSignal.timeout(60000))).record || null;
+    record = (await storeBridge("/api/files/get", { id }, AbortSignal.timeout(60000))).record || null;
   } catch (error) {
-    if (scoped && attachmentStoreMoved(error)) throw error;
+    if (attachmentStoreMoved(error)) {
+      if (scoped) throw error;
+      return null;
+    }
   }
+  if (scope !== bootstrap.store) return null;
   if (!record) record = (await fileStoreRequest("readonly", db => db.get(id)).catch(() => null)) || null;
+  if (scope !== bootstrap.store) return null;
   cacheAttachment(record);
   return record;
 }
 // 只取元数据与抽出的正文（文本附件连同正文）：发问时翻历史、read_document 只用得着这些，不必把整份原件编成 base64 取回
 async function getAttachmentMeta(id) {
   if (!id) return null;
+  const scope = bootstrap.store;
+  alignAttachmentCache();
   if (attachmentCache.has(id)) return attachmentCache.get(id);
   try {
     const record = (await storeBridge("/api/files/get", { id, meta: true }, AbortSignal.timeout(60000))).record;
@@ -108,7 +131,10 @@ async function getAttachmentMeta(id) {
   } catch (error) {
     if (attachmentStoreMoved(error)) throw error;
   }
-  return (await fileStoreRequest("readonly", db => db.get(id)).catch(() => null)) || null;
+  if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
+  const record = (await fileStoreRequest("readonly", db => db.get(id)).catch(() => null)) || null;
+  if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
+  return record;
 }
 function deleteAttachment(id) {
   thumbCache.delete(id);
