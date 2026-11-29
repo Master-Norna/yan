@@ -59,8 +59,9 @@ function landing(title, line) {
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title} · 言</title><style>html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#fbfaf6;color:#292724;font-family:"Noto Serif SC","Songti SC","STSong",serif}@media(prefers-color-scheme:dark){body{background:#1e1c19;color:#e6e1d6}}main{text-align:center;letter-spacing:.06em}.seal{display:inline-grid;place-items:center;width:34px;height:34px;border:1px solid #9b5540;color:#9b5540;font-size:18px;transform:rotate(-3deg)}h1{margin:18px 0 8px;font-weight:500;font-size:24px}p{margin:0;opacity:.6;font-size:13px}</style></head><body><main><span class="seal">言</span><h1>${title}</h1><p>${line}</p></main></body></html>`;
 }
 
-/** @param {{ home: () => string }} options 存储根 */
-module.exports = function createChatgpt({ home }) {
+/** @param {{ home: () => string, route?: typeof jsonRoute }} options 存储根 */
+module.exports = function createChatgpt({ home, route = jsonRoute }) {
+  let accountScope = 0;
   const file = () => path.join(home(), "ChatGPT 登录.json");
   /** @returns {{ hostId?: string, clientId?: string, email?: string, tokens?: { access_token: string, refresh_token: string, id_token?: string, expires_at: number } }} */
   function load() {
@@ -111,16 +112,17 @@ module.exports = function createChatgpt({ home }) {
   // 换新一次只走一回：几段对话同时开工时不能各拿旧刷新令牌去换（刷新令牌换一次就作废旧的，第二个会被当成重放）
   const refreshing = new Map();
   async function accessToken() {
-    const target = file(),
+    const scope = accountScope,
+      target = file(),
       auth = load();
     if (!auth.tokens?.access_token) throw Error("还没登录 ChatGPT：到「设置 → 模型」里点「登录」");
     if (auth.tokens.expires_at - Date.now() > 5 * 60 * 1000) return auth.tokens.access_token;
     const before = JSON.stringify(auth),
-      key = `${target}\u0000${before}`;
+      key = `${scope}\u0000${target}\u0000${before}`;
     if (refreshing.has(key)) return refreshing.get(key);
     // 换根、退出、重新登录后，旧请求的成功与失效回话都不能动新凭证；同一份凭证仍只换一回。
     const check = () => {
-      if (file() !== target || JSON.stringify(load()) !== before)
+      if (scope !== accountScope || file() !== target || JSON.stringify(load()) !== before)
         throw Object.assign(Error("ChatGPT 的登录或存储位置已变化，请重试"), { status: 400 });
     };
     const refresh = (async () => {
@@ -174,10 +176,17 @@ module.exports = function createChatgpt({ home }) {
     pending.server.close();
     pending = null;
   }
-  async function startLogin() {
+  function resetAccountScope() {
+    accountScope += 1;
     stopPending();
     lastError = null;
-    const target = file(),
+    levelsByModel.clear();
+  }
+  async function startLogin() {
+    resetAccountScope();
+    lastError = null;
+    const scope = accountScope,
+      target = file(),
       auth = load();
     // 本机标识：这一份登录记录首次发起授权前生成，之后沿用保存下的值
     // 须写成 urn:uuid:…，裸的 UUID 授权端不认（invalid ext_agent_host_id）；先前存下的裸 UUID 补上前缀，仍是同一台机器
@@ -189,6 +198,10 @@ module.exports = function createChatgpt({ home }) {
       state = base64url(randomBytes(16)),
       server = http.createServer();
     await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", () => resolve()));
+    if (scope !== accountScope || file() !== target) {
+      server.close();
+      throw Error("ChatGPT 的登录或存储位置已变化，请重试");
+    }
     const redirect = `http://127.0.0.1:${/** @type {any} */ (server.address()).port}/callback`;
     const login = (pending = { server, file: target, error: "", timer: setTimeout(stopPending, 10 * 60 * 1000) });
     server.on("request", async (req, res) => {
@@ -259,8 +272,7 @@ module.exports = function createChatgpt({ home }) {
   }
   // 退出：先清本机令牌，再尝试向授权端吊销刷新令牌；登记的 client_id 与本机标识留着
   async function logout() {
-    stopPending();
-    lastError = null;
+    resetAccountScope();
     const auth = load();
     if (!auth.tokens) return status();
     // 先在本机退出，立即使在途换新失效；等远端吊销期间若又登录或换根，不再回写旧状态。
@@ -318,9 +330,9 @@ module.exports = function createChatgpt({ home }) {
   const levels = model => levelsByModel.get(model) || [];
 
   const routes = {
-    "POST /api/chatgpt/login": jsonRoute(startLogin),
-    "POST /api/chatgpt/status": jsonRoute(status),
-    "POST /api/chatgpt/logout": jsonRoute(logout)
+    "POST /api/chatgpt/login": route(startLogin),
+    "POST /api/chatgpt/status": route(status),
+    "POST /api/chatgpt/logout": route(logout)
   };
   const provider = {
     needsBaseUrl: false,
@@ -331,7 +343,7 @@ module.exports = function createChatgpt({ home }) {
     models: () => models(),
     levels: config => levels(config.model)
   };
-  return { provider, routes };
+  return { provider, routes, resetAccountScope };
 };
 
 function inputParts(content) {

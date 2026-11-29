@@ -77,7 +77,10 @@ function chatgptAccountHtml() {
 // 问一回桥接，只改账号那一行，不重画整页（卡片里正填着的字不丢）
 async function refreshChatgptAccount() {
   bindChatgptButtons();
-  chatgptAccount = await bridge("/api/chatgpt/status", {}).catch(() => chatgptAccount);
+  const scope = bootstrap.store,
+    account = await storeBridge("/api/chatgpt/status", {}).catch(() => null);
+  if (scope !== bootstrap.store) return null;
+  if (account) chatgptAccount = account;
   document.querySelectorAll("[data-chatgpt-account]").forEach(el => {
     const row = /** @type {HTMLElement} */ (el.closest(".profile-cell"));
     row.outerHTML = chatgptAccountHtml();
@@ -94,8 +97,9 @@ function bindChatgptButtons() {
   });
 }
 async function chatgptLogout() {
-  await bridge("/api/chatgpt/logout", {}).catch(() => null);
-  await refreshChatgptAccount();
+  const scope = bootstrap.store;
+  await storeBridge("/api/chatgpt/logout", {}).catch(() => null);
+  if (scope === bootstrap.store) await refreshChatgptAccount();
 }
 // 登录：桥接用系统浏览器打开授权页；这边每隔一会儿问一回，登上了就顺手为原配置取列表。
 /** @param {HTMLElement} card */
@@ -106,13 +110,14 @@ async function chatgptLogin(card) {
     activeCard = () => (scope === bootstrap.store && unchanged() && (!("on" in endpoint) || endpoint.on) ? current() : null);
   if (profileApi(endpoint) !== "chatgpt" || activeCard() !== card) return;
   try {
-    const { url } = await bridge("/api/chatgpt/login", {}),
+    const { url } = await storeBridge("/api/chatgpt/login", {}),
       status = activeCard()?.querySelector(".profile-status");
     if (status)
       status.innerHTML = `${t(`授权页已在浏览器中打开 ·`)} <a href="${escapeHtml(url)}" target="_blank" rel="noopener">${t(`手动打开`)}</a>`;
     await refreshChatgptAccount();
     for (let i = 0; i < 400; i++) {
       await new Promise(resolve => setTimeout(resolve, 1500));
+      if (scope !== bootstrap.store) return;
       const a = await refreshChatgptAccount();
       if (a?.signedIn || !a?.pending) break;
     }

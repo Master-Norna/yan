@@ -24,6 +24,7 @@ async function switchStoreRoot(data) {
   resetConfigSync();
   const { moved: _moved, adopted: _adopted, previous: _previous, busy: _busy, busyCount: _busyCount, ...where } = data;
   bootstrap.store = { ...where, fresh: false };
+  chatgptAccount = null;
   alignAttachmentCache();
   attachmentHolds.clear();
   bootstrap.work = {
