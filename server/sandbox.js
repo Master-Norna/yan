@@ -1904,9 +1904,16 @@ const RULES = [
     "不动注册表——查看可以，改不行",
     EVERY
   ],
-  // 计划任务：严档连查看也拦，宽档只拦改动与触发
+  // 计划任务：严档连查看也拦，宽档只拦改动与触发；按真实指令位与参数判，不把 rg 搜字拦成改动
   [cmd("schtasks"), "不动计划任务", "严"],
-  [/\bschtasks(?:\.exe)?\b[^\n]*(?:\/create|\/delete|\/change|\/run|\/end)\b/i, "不动计划任务", WIDE],
+  [
+    scanned =>
+      commandInvocations(scanned).some(
+        call => /^schtasks$/i.test(call.name) && call.args.some(arg => /^\/(?:create|delete|change|run|end)$/i.test(arg.value))
+      ) || undefined,
+    "不动计划任务",
+    WIDE
+  ],
   [cmdlet("(?:Register|Unregister|Set|Enable|Disable|Start|Stop)-ScheduledTask"), "不动计划任务", EVERY],
   [cmd("sc", String.raw`(?:create|delete|config|start|stop|failure)\b`), "不动系统服务", EVERY],
   [cmd("net", String.raw`(?:stop\b|start\s+\S)`), "不动系统服务", EVERY],
@@ -2150,6 +2157,11 @@ const REVIEW_SYSTEM_PATH = new RegExp(
   String.raw`${envVars(SYSTEM_VARS)}|(?<![A-Za-z0-9_])[a-z]:[\\/](?:windows|program files(?: \(x86\))?|programdata)(?=[\\/\s"']|$)|(?:^|[\s"'=])\/(?:usr|etc|bin|sbin|boot|lib(?:32|64)?|opt|System|Library|Applications|private\/(?:etc|var)|var\/(?:db|lib|log|run))(?=[\/\s"']|$)`,
   "i"
 );
+function systemWriteWhy(writes, prefix) {
+  if (writes.writing && (REVIEW_SYSTEM_PATH.test(writes.text) || (writes.paths ?? []).some(p => REVIEW_SYSTEM_PATH.test(p))))
+    return `${prefix}：不往 Windows、Program Files、/usr、/System 这类系统目录里写`;
+  return null;
+}
 const BROAD_DELETE =
   /\b(?:Remove-Item|del|erase)\b(?=[^\n]*(?:-Recurse|-Force|\/s\b))(?=[^\n]*\s(?:\.(?:[\\/]\*)?|\*|\/|[a-z]:[\\/]?)(?:\s|$))[^\n]*|(^|[;&|(]\s*)rm\s+-[^\s]*r[^\s]*\s+(?:\.|\*|\/|[a-z]:[\\/]?)\s*$|\b(?:rmdir|rd)\b(?=[^\n]*\/s)(?=[^\n]*\s(?:\.|\*|[\\/]|[a-z]:[\\/]?)(?:\s|$))[^\n]*/i;
 // 带递归的删除：工作目录里的算寻常清理（Remove-Item .\build -Recurse 三档都照旧放行），
@@ -3551,6 +3563,8 @@ function screenCommand(command, workdir, { platform = process.platform } = {}) {
     if (GIT_INTERNAL_PATH.test(stripReadSources(scanned, false))) return "沙箱拒绝：不直接改 .git 内部；请使用相应的 git 指令";
     const why = screenWritePaths(writes.text, workdir, win, "沙箱拒绝", scanned) || innerPathWhy(writes.paths, workdir, win, "沙箱拒绝");
     if (why) return why;
+    const sysWhy = systemWriteWhy(writes, "沙箱拒绝");
+    if (sysWhy) return sysWhy;
   }
   // git 把仓库指到别处：`git -C .. checkout -- f`、`cd ..; git reset --hard` 里都没有一个「改动路径」，
   // 上面的写路径规则看不出它动的是上层的工作树，于是整个漏过。这里跟着 cd 与 -C / --git-dir / --work-tree 判一遍；
@@ -3622,8 +3636,8 @@ function screenAutoReview(command, { platform = process.platform, workdir = "" }
   const deleted = recursiveDeleteWhy(scanned, workdir, win);
   if (deleted) return deleted;
   const writes = scanWrites(scanned);
-  if (writes.writing && (REVIEW_SYSTEM_PATH.test(writes.text) || (writes.paths ?? []).some(p => REVIEW_SYSTEM_PATH.test(p))))
-    return "审查拒绝：不往 Windows、Program Files、/usr、/System 这类系统目录里写";
+  const sysWhy = systemWriteWhy(writes, "审查拒绝");
+  if (sysWhy) return sysWhy;
   return null;
 }
 /**
@@ -3641,8 +3655,8 @@ function screenLoose(command, { platform = process.platform } = {}) {
     forbidden = forbiddenWhy(scanned, "宽");
   if (forbidden) return `沙箱拒绝：${forbidden}`;
   const writes = scanWrites(scanned);
-  if (writes.writing && (REVIEW_SYSTEM_PATH.test(writes.text) || (writes.paths ?? []).some(p => REVIEW_SYSTEM_PATH.test(p))))
-    return "沙箱拒绝：不往 Windows、Program Files、/usr、/System 这类系统目录里写";
+  const sysWhy = systemWriteWhy(writes, "沙箱拒绝");
+  if (sysWhy) return sysWhy;
   return null;
 }
 /**
