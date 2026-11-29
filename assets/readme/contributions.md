@@ -8,6 +8,12 @@ Upstream contributions collected from public GitHub records and maintainer-selec
 - [umputun/ralphex #485](https://github.com/umputun/ralphex/pull/485) — fix(git): unquote non-ASCII paths from status --porcelain
 - [umputun/ralphex #484](https://github.com/umputun/ralphex/pull/484) — fix(plan): treat empty brackets in checkbox text as task wording
 - [duriantaco/skylos #1274](https://github.com/duriantaco/skylos/pull/1274) — fix(security): show which callers a symlink review does not cover
+- [Master-Norna/tianlai #5](https://github.com/Master-Norna/tianlai/pull/5) — 文档：更新安全策略的支持范围与边界描述
+- [Master-Norna/tianlai #4](https://github.com/Master-Norna/tianlai/pull/4) — 修：候选工具与输入边界的错误不再回传本机路径
+- [Master-Norna/tianlai #3](https://github.com/Master-Norna/tianlai/pull/3) — 修：修订范围的未改动判定统一按 JSON 值语义
+- [Master-Norna/tianlai #2](https://github.com/Master-Norna/tianlai/pull/2) — 修：复核问题预算不再与节点上限互相矛盾
+- [Master-Norna/tianlai #1](https://github.com/Master-Norna/tianlai/pull/1) — 修：合奏发布可在进程中断后恢复
+- [Master-Norna/tianlai #6](https://github.com/Master-Norna/tianlai/pull/6) — 测试：等待子进程真正释放槽位，不再靠固定睡眠
 - [duriantaco/skylos #1235](https://github.com/duriantaco/skylos/pull/1235) — fix(danger): keep the path-prefix separator proof consistent
 - [duriantaco/skylos #1228](https://github.com/duriantaco/skylos/pull/1228) — fix(danger): run the graph query check when the keyword has no space
 - [duriantaco/skylos #1229](https://github.com/duriantaco/skylos/pull/1229) — test(scaling): read finding paths with the platform separator
