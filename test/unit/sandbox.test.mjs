@@ -2267,9 +2267,9 @@ test("审档：POSIX 的 ${VAR:-默认} 不算程序目录，家目录递归删�
   assert.equal(review("echo ${HOME:-./x}; rm -rf ./build"), null);
 });
 
-test("三档单调性：schtasks 只按命令位判，且工作目录本身在系统目录内时不误伤", () => {
+test("三档单调性：schtasks 只按命令位判，且系统目录保护不因工作目录而失效", () => {
   const strict = (command, dir = atDir) => screenCommand(command, dir, { platform: atPlatform }),
-    loose = (command, dir = atDir) => screenLoose(command, { platform: atPlatform, workdir: dir }),
+    loose = command => screenLoose(command, { platform: atPlatform }),
     review = (command, dir = atDir) => screenAutoReview(command, { platform: atPlatform, workdir: dir });
   // schtasks：搜字放行，真执行时严档全拦、审与宽拦改动与触发（含先给 /s 再给 /create 的顺序）
   for (const command of ['rg "schtasks /create" src', 'echo "schtasks /delete"']) {
@@ -2286,14 +2286,14 @@ test("三档单调性：schtasks 只按命令位判，且工作目录本身在�
   assert.equal(loose("schtasks /query"), null);
   assert.equal(review("schtasks /query"), null);
 
-  // 工作目录自身落在系统前缀下：目录内写入三档都放行，目录外照拦
+  // 系统目录保护三档一致，不因绑定工作目录而放宽
   const sysWorkdir = atWin ? "C:\\ProgramData\\yan-proj" : "/opt/yan-proj",
     insideCmd = atWin ? 'Set-Content "C:\\ProgramData\\yan-proj\\out.txt" x' : "echo x > /opt/yan-proj/out.txt",
     outsideCmd = atWin ? 'Set-Content "C:\\ProgramData\\other\\out.txt" x' : "echo x > /opt/other/out.txt";
-  assert.equal(strict(insideCmd, sysWorkdir), null);
-  assert.equal(loose(insideCmd, sysWorkdir), null);
-  assert.equal(review(insideCmd, sysWorkdir), null);
+  assert.match(strict(insideCmd, sysWorkdir), /系统目录/);
+  assert.match(loose(insideCmd), /系统目录/);
+  assert.match(review(insideCmd, sysWorkdir), /系统目录/);
   assert.match(strict(outsideCmd, sysWorkdir), /越出了工作目录/);
-  assert.match(loose(outsideCmd, sysWorkdir), /系统目录/);
+  assert.match(loose(outsideCmd), /系统目录/);
   assert.match(review(outsideCmd, sysWorkdir), /系统目录/);
 });

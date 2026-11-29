@@ -2153,28 +2153,12 @@ const DIRECT_FILE_MUTATION = new RegExp(
 );
 
 // 审而后行只守系统目录；POSIX 的 /usr、/etc、macOS 的 /System 等也认。用户目录、临时目录、别的项目照常可写。
-const REVIEW_SYSTEM_ENV = new RegExp(envVars(SYSTEM_VARS), "i");
 const REVIEW_SYSTEM_PATH = new RegExp(
   String.raw`${envVars(SYSTEM_VARS)}|(?<![A-Za-z0-9_])[a-z]:[\\/](?:windows|program files(?: \(x86\))?|programdata)(?=[\\/\s"']|$)|(?:^|[\s"'=])\/(?:usr|etc|bin|sbin|boot|lib(?:32|64)?|opt|System|Library|Applications|private\/(?:etc|var)|var\/(?:db|lib|log|run))(?=[\/\s"']|$)`,
   "i"
 );
-function systemWriteWhy(writes, workdir, win, scanned, prefix) {
-  if (!writes.writing) return null;
-  if (REVIEW_SYSTEM_ENV.test(writes.text)) return `${prefix}：不往 Windows、Program Files、/usr、/System 这类系统目录里写`;
-  const P = win ? path.win32 : path.posix,
-    trim = value => P.normalize(value).replace(/(?<=.)[\\/]+$/, ""),
-    root = workdir ? (win ? trim(workdir).toLowerCase() : trim(workdir)) : "",
-    inWorkdir = raw => {
-      if (!root) return false;
-      const candidate = win ? trim(raw).toLowerCase() : trim(raw),
-        relative = P.relative(root, candidate);
-      return relative !== ".." && !relative.startsWith(`..${P.sep}`) && !P.isAbsolute(relative);
-    };
-  let masked = writes.text;
-  if (root) {
-    for (const raw of absolutePathsIn(writes.text, win, scanned)) if (inWorkdir(raw)) masked = masked.split(raw).join(" ");
-  }
-  if (REVIEW_SYSTEM_PATH.test(masked) || (writes.paths ?? []).some(p => REVIEW_SYSTEM_PATH.test(p) && !inWorkdir(p)))
+function systemWriteWhy(writes, prefix) {
+  if (writes.writing && (REVIEW_SYSTEM_PATH.test(writes.text) || (writes.paths ?? []).some(p => REVIEW_SYSTEM_PATH.test(p))))
     return `${prefix}：不往 Windows、Program Files、/usr、/System 这类系统目录里写`;
   return null;
 }
@@ -3579,6 +3563,8 @@ function screenCommand(command, workdir, { platform = process.platform } = {}) {
     if (GIT_INTERNAL_PATH.test(stripReadSources(scanned, false))) return "沙箱拒绝：不直接改 .git 内部；请使用相应的 git 指令";
     const why = screenWritePaths(writes.text, workdir, win, "沙箱拒绝", scanned) || innerPathWhy(writes.paths, workdir, win, "沙箱拒绝");
     if (why) return why;
+    const sysWhy = systemWriteWhy(writes, "沙箱拒绝");
+    if (sysWhy) return sysWhy;
   }
   // git 把仓库指到别处：`git -C .. checkout -- f`、`cd ..; git reset --hard` 里都没有一个「改动路径」，
   // 上面的写路径规则看不出它动的是上层的工作树，于是整个漏过。这里跟着 cd 与 -C / --git-dir / --work-tree 判一遍；
@@ -3650,7 +3636,7 @@ function screenAutoReview(command, { platform = process.platform, workdir = "" }
   const deleted = recursiveDeleteWhy(scanned, workdir, win);
   if (deleted) return deleted;
   const writes = scanWrites(scanned);
-  const sysWhy = systemWriteWhy(writes, workdir, win, scanned, "审查拒绝");
+  const sysWhy = systemWriteWhy(writes, "审查拒绝");
   if (sysWhy) return sysWhy;
   return null;
 }
@@ -3660,7 +3646,7 @@ function screenAutoReview(command, { platform = process.platform, workdir = "" }
  * 藏字与别名、往系统目录里写。联网、写目录之外、机密文件、.git 内部都放行。通过返回 null
  * @param {string} command
  */
-function screenLoose(command, { platform = process.platform, workdir = "" } = {}) {
+function screenLoose(command, { platform = process.platform } = {}) {
   const raw = String(command || "");
   if (callsBridge(raw)) return `沙箱拒绝：${BRIDGE_WHY}`;
   const win = platform === "win32",
@@ -3669,7 +3655,7 @@ function screenLoose(command, { platform = process.platform, workdir = "" } = {}
     forbidden = forbiddenWhy(scanned, "宽");
   if (forbidden) return `沙箱拒绝：${forbidden}`;
   const writes = scanWrites(scanned);
-  const sysWhy = systemWriteWhy(writes, workdir, win, scanned, "沙箱拒绝");
+  const sysWhy = systemWriteWhy(writes, "沙箱拒绝");
   if (sysWhy) return sysWhy;
   return null;
 }
