@@ -336,18 +336,18 @@ function settleSupplements(conversation, assistant, job, profile) {
   assistant.steps = (assistant.steps || []).filter(step => !ids.has(step.id));
   if (!assistant.steps.length) delete assistant.steps;
   const users = queue.map(item => item.user),
-    quoted = users.filter(u => u.quote),
-    quote = quoted.length === 1 ? quoted[0].quote : null,
-    contents = users.map(u => (quoted.length > 1 && u.quote ? quotedText(u) : u.content));
+    quote = users.length === 1 ? users[0].quote || null : null,
+    contents = users.map(u => (!quote && u.quote ? quotedText(u) : u.content));
   // 没另起成的那条路：补言放回案上（这一答没写完，或目录正退回、此刻写下的会被盖掉）
   const putBack = () => {
     const key = draftKey(conversation.id),
-      draft = draftRecord(conversation.id);
+      draft = draftRecord(conversation.id),
+      keepQuote = quote && !draft.quote && !draft.text && !draft.attachments.length;
     store.drafts ||= {};
     store.drafts[key] = {
-      text: [draft.text, ...(draft.quote && quote ? users.map(u => (u.quote ? quotedText(u) : u.content)) : contents)].filter(Boolean).join("\n\n"),
+      text: [draft.text, ...(quote && !keepQuote ? [quotedText(users[0])] : contents)].filter(Boolean).join("\n\n"),
       attachments: [...draft.attachments, ...users.flatMap(u => u.attachments || [])],
-      quote: draft.quote || quote,
+      quote: draft.quote || (keepQuote ? quote : null),
       updatedAt: now()
     };
     if (currentId === conversation.id && view === "chat") restoreDraft();
