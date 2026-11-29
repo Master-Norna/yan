@@ -32,8 +32,8 @@ async function maybeAutoTitle(conversation, profile) {
       ask = t`用户：${user.slice(0, 1200)}` + (reply ? t`\n\n助手：${String(reply.content).slice(0, 1200)}` : "");
     // 题目只有几个字，可它是与一答并行发出的：接口忙、模型慢起（会思考的先想再写）时三十秒常常不够，三次都超时就再也拟不上题。
     // 超时给到两分钟；输出上限不能只按题目本身算——会思考的模型把思考也计在 max_tokens 里；开了思考档位的降到最低一档，拟题用不着深想
-    const scope = bootstrap.store,
-      response = await requestChat(profile, [{ role: "user", content: ask }], AbortSignal.timeout(120000), {
+    const scope = bootstrap.store;
+    const response = await requestChat(profile, [{ role: "user", content: ask }], AbortSignal.timeout(120000), {
       maxTokens: 4000,
       systemPrompt: instruction,
       reasoning: conversation.reasoning ? "low" : ""
