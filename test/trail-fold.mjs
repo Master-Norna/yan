@@ -208,9 +208,57 @@ await evalJs(`document.querySelector("#chatScroll").dispatchEvent(new Event("scr
 await sleep(200);
 check("once folded the button goes away", !(await foldShown()));
 
-// 帮手面板：时间线上方的题头可收；思绪限高
+// 收起的最后一帧必须和 native details 的闭合高度一致，不能等动画完才突然拿掉内外边距。
 await evalJs(`document.querySelector(".message.assistant .tool-stack > summary").click(); true`);
-await sleep(500);
+await waitFor(`!document.querySelector(".message.assistant .tool-stack")._motionAnimation`, 5000);
+const foldGeometry = await evalJs(`(async () => {
+  const stack = document.querySelector(".message.assistant .tool-stack");
+  const head = stack.querySelector(":scope > summary");
+  head.click();
+  const animation = stack._motionAnimation;
+  if (!animation) return { animated: false };
+  animation.pause();
+  animation.currentTime = animation.effect.getComputedTiming().endTime - 0.01;
+  const lastHeight = stack.getBoundingClientRect().height;
+  animation.finish();
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return { animated: true, lastHeight, closedHeight: stack.getBoundingClientRect().height, closed: !stack.open };
+})()`);
+check(
+  "folding has no layout jump at the last animation frame",
+  foldGeometry.animated && foldGeometry.closed && Math.abs(foldGeometry.lastHeight - foldGeometry.closedHeight) <= 1,
+  JSON.stringify(foldGeometry)
+);
+
+// 半途反向打开，不能从当下的高度跳回完整高度。
+await evalJs(`document.querySelector(".message.assistant .tool-stack > summary").click(); true`);
+await waitFor(`!document.querySelector(".message.assistant .tool-stack")._motionAnimation`, 5000);
+const reverseGeometry = await evalJs(`(() => {
+  const stack = document.querySelector(".message.assistant .tool-stack");
+  const head = stack.querySelector(":scope > summary");
+  head.click();
+  const closing = stack._motionAnimation;
+  if (!closing) return { animated: false };
+  closing.pause();
+  closing.currentTime = 120;
+  const before = stack.getBoundingClientRect().height;
+  head.click();
+  const opening = stack._motionAnimation;
+  if (!opening) return { animated: false };
+  opening.pause();
+  opening.currentTime = 0;
+  const after = stack.getBoundingClientRect().height;
+  opening.finish();
+  return { animated: true, before, after };
+})()`);
+check(
+  "reversing an in-flight fold starts from its current height",
+  reverseGeometry.animated && Math.abs(reverseGeometry.before - reverseGeometry.after) <= 1,
+  JSON.stringify(reverseGeometry)
+);
+await waitFor(`!document.querySelector(".message.assistant .tool-stack")._motionAnimation`, 5000);
+
+// 帮手面板：时间线上方的题头可收；思绪限高
 await evalJs(`document.querySelector('.tool-step-delegate[data-step-id="d1"] .tool-step-head').click(); true`);
 await waitFor(`!!document.querySelector("#helperPanelBody .sub-fold")`, 5000);
 check(
