@@ -95,6 +95,12 @@ test("删除记录写不成时，正文与行迹都保留", async () => {
     assert.match(result.error, /对话未能删除/);
     assert.equal(readdirSync(home).filter(name => name.includes("·")).length, 1);
     assert.equal((await post("/api/chats/trail/get", { id: "c1", keys: ["piece"] })).pieces.piece.reasoning, "保留");
+    fs.renameSync = rename;
+    const marker = path.join(home, "删除记录.json");
+    fs.writeFileSync(marker, "{");
+    assert.match((await post("/api/chats/delete", { id: "c1" })).error, /对话未能删除/);
+    assert.equal(fs.readFileSync(marker, "utf8"), "{");
+    assert.equal(readdirSync(home).filter(name => name.includes("·")).length, 1);
   } finally {
     fs.renameSync = rename;
     await new Promise(resolve => server.close(resolve));

@@ -23,8 +23,16 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
     // 没人引用的行迹放够一天才清：别处刚写下、对话文件还没跟上的那份不能当场删
     TRAIL_GRACE_MS = 24 * 60 * 60 * 1000;
   function readTombstones(home) {
-    const deleted = readJsonFile(path.join(home, TOMBSTONE_FILE))?.deleted;
-    return deleted && typeof deleted === "object" ? deleted : {};
+    let data;
+    try {
+      data = parseJsonText(fs.readFileSync(path.join(home, TOMBSTONE_FILE), "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") return {};
+      throw error;
+    }
+    const deleted = data?.deleted;
+    if (!deleted || typeof deleted !== "object" || Array.isArray(deleted)) throw Error("删除记录读不出来");
+    return deleted;
   }
   function writeTombstones(home, deleted) {
     const cutoff = Date.now() - TOMBSTONE_DAYS * 86400000,
@@ -175,7 +183,13 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
             id = wanted.get(suffix);
           if (id === undefined) continue;
           // 重复文件仍逐份比、照旧清；不把没有读过的文件当成已见的版本。
-          if (known && !deleted[id] && counts.get(suffix) === 1 && Object.hasOwn(known, id) && matchesKnown(path.join(home, name), id, known[id])) {
+          if (
+            known &&
+            !deleted[id] &&
+            counts.get(suffix) === 1 &&
+            Object.hasOwn(known, id) &&
+            matchesKnown(path.join(home, name), id, known[id])
+          ) {
             unchanged.add(id);
             continue;
           }
