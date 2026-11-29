@@ -153,23 +153,30 @@ function mcpValidateServers(servers, previous) {
   for (const [name, config] of Object.entries(servers)) {
     // 名字会当键写进配置对象：__proto__ 之类会改原型而不是记一项
     if (!name.trim() || [STAGE_SERVER, "__proto__", "constructor", "prototype"].includes(name)) throw Error(t`服务名「${name}」不可用`);
-    if (!config || typeof config !== "object" || !(typeof config.command === "string" || typeof config.url === "string"))
+    if (!config || typeof config !== "object" || Array.isArray(config))
       throw Error(t`「${name}」要有 command（本机程序）或 url（远端服务）`);
+    const local = typeof config.command === "string" && !!config.command.trim(),
+      remote = typeof config.url === "string" && !!config.url.trim();
     if (
-      Array.isArray(config) ||
-      Boolean(typeof config.command === "string" && config.command.trim()) === Boolean(typeof config.url === "string" && config.url.trim()) ||
-      (config.command !== undefined && (typeof config.command !== "string" || !config.command.trim())) ||
-      (config.url !== undefined && (typeof config.url !== "string" || !/^https?:\\/\\//i.test(config.url))) ||
+      local === remote ||
+      (config.command !== undefined && !local) ||
+      (config.url !== undefined && !remote) ||
       config.stage !== undefined
     )
       throw Error(t`「${name}」要有 command（本机程序）或 url（远端服务）`);
+    if (remote) {
+      const url = new URL(config.url);
+      if (!["http:", "https:"].includes(url.protocol)) throw Error(`${name}: MCP URL must use HTTP or HTTPS`);
+    }
     for (const key of ["args", "autoApprove", "readOnlyTools"])
       if (config[key] !== undefined && (!Array.isArray(config[key]) || config[key].some(value => typeof value !== "string")))
         throw Error(`${name}: ${key} must be an array of strings`);
     for (const key of ["env", "headers"])
       if (
         config[key] !== undefined &&
-        (!config[key] || typeof config[key] !== "object" || Array.isArray(config[key]) ||
+        (!config[key] ||
+          typeof config[key] !== "object" ||
+          Array.isArray(config[key]) ||
           Object.values(config[key]).some(value => typeof value !== "string"))
       )
         throw Error(`${name}: ${key} must be an object of strings`);
