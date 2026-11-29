@@ -91,11 +91,13 @@ async function listenTimers() {
         if (!taken.length) continue;
         conversation = store.conversations.find(c => c.id === item.to);
         const step = conversation && timerStepOf(conversation, item.timer.id);
+        // 领取回话等待期间可能已换页接手；失去租约时也不能代另一页确认。
+        if (!chatsOnline() || remoteBusy.has(item.to)) continue;
         if (timerReportSaved(item.to, item.id) || (chatsLoaded && !chatsSkipped && (!step || step.timer?.state === "stopped"))) {
           await ackTimer(item.id);
           continue;
         }
-        if (!step || remoteBusy.has(item.to)) continue;
+        if (!step) continue;
         pending.set(item.id, item);
         if (!timerReportSeen(conversation, item.id, true)) deliverTimer(item);
       }
