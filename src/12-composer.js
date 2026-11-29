@@ -100,7 +100,7 @@ function bindComposerEvents() {
       // 从 Excel、Word 复制的一段：剪贴板里文字之外还捎着一张渲染图。有文字就照文字粘，那张图不要
       if (!images.length || e.clipboardData?.getData("text/plain").trim()) return;
       e.preventDefault();
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "").slice(4);
+      const stamp = localISO().replace(/[-:T]/g, "").slice(4);
       void addFiles(
         images.map(
           (file, index) =>
