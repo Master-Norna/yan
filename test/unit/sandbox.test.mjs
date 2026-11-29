@@ -1072,7 +1072,7 @@ const TABLE = [
     "sed --in-place '' 's/a/b/' /Users/a/x",
     "sed -i '' -e 's/a/b/' /Users/a/x"
   ].map(command => [command, "x", "o", "o", "o", { win32: "oooo" }]),
-  ["rsync --backup-dir=/etc/x ./src ./out", "x", "x", "x", "o", { win32: "oxxo" }],
+  ["rsync --backup-dir=/etc/x ./src ./out", "x", "x", "x", "o"],
   ...[
     String.raw`rsync --log-file=C:\Windows\a ./src ./out`,
     String.raw`rsync --backup-dir=C:\Windows\a ./src ./out`,
