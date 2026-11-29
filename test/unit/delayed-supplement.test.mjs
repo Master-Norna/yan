@@ -11,7 +11,7 @@ test("收尾排的补言在路径换版后放回草稿，不在旧版另起一�
       store = { settings: {}, conversations: [conversation], drafts: {} };
       startTurn = start;
       rewindingOver = runningElsewhere = () => false;
-      saveStore = toast = restoreDraft = () => {};
+      saveStore = toast = restoreDraft = renderSendButtons = () => {};
     }`
   ]);
   const assistant = { id: "a", status: "complete", steps: [{ id: "note" }] };
