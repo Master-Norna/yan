@@ -33,7 +33,7 @@ let calls = 0,
   reviewAsks = [],
   // 生图接口收到的每一问（GET /image-asks 取走并清空）
   imageAsks = [],
-  workRefreshWaiters = [],
+  workRefreshWaiters = new Set(),
   flaky503 = 0,
   titleFailed = false,
   slowTitleFailed = false;
@@ -199,7 +199,11 @@ http
       return res.end(String(calls));
     }
     if (req.url.endsWith("/work-refresh-release") && req.method === "GET") {
-      for (const release of workRefreshWaiters.splice(0)) release();
+      if (!workRefreshWaiters.size) {
+        res.writeHead(409);
+        return res.end();
+      }
+      for (const release of workRefreshWaiters) release();
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: true }));
     }
@@ -2120,16 +2124,12 @@ http
         if (n === 0) return sse(res, call("read_file", { path: "b.md" }));
         if (n === 1) return sse(res, call("write_file", { path: "b.md", content: "# B1\n" }));
         if (n === 2) {
-          let settled = false;
           const sendNext = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
+            workRefreshWaiters.delete(sendNext);
             sse(res, call("edit_file", { path: "b.md", old: "# B1", new: "# B2" }));
           };
-          const timer = setTimeout(sendNext, 15000);
-          res.on("close", () => clearTimeout(timer));
-          workRefreshWaiters.push(sendNext);
+          workRefreshWaiters.add(sendNext);
+          res.once("close", () => workRefreshWaiters.delete(sendNext));
           return;
         }
         return sse(res, [delta({ content: "WORK_DIFF_REFRESH done" }), delta({}, { usage: { total_tokens: 5 } })]);
