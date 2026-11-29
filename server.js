@@ -159,6 +159,7 @@ const STORE = require("./server/store.js")({
   background: () => WORK.backgroundRunning(),
   environment: () => ENV.busy(),
   beforeMove: () => {
+    if (SKILLS.busy()) throw Error("有技能作业还在跑，等它结束再换");
     USAGE.flush();
     // 游目这类 MCP 服务的 cwd、浏览器配置目录、下载目录都在准备那一刻按旧根拼死，连接复用也不看根。
     // 拷贝前先收掉：进程放开 profile，下一次取工具清单按新根重新 prepare；否则浏览器照旧写旧根，

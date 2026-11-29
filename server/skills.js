@@ -60,6 +60,16 @@ async function copyDir(from, to) {
 
 module.exports = function createSkills({ skillsHome, bundled = "", route = jsonRoute }) {
   const failed = error => errorText(error, 300);
+  let active = 0;
+  const scopedWrite = handle =>
+    route(async body => {
+      active += 1;
+      try {
+        return await handle(body);
+      } finally {
+        active -= 1;
+      }
+    }, failed);
   // 随言带来的：每个技能目录头一回列技能时拷一次。没给过的才拷，同名的已在（人自己的、改过的）不动，只记作给过
   const seeding = new Map();
   function seedBundled(home) {
@@ -140,19 +150,19 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
     }
     return skills;
   }
-  const handleList = route(async () => {
+  const handleList = scopedWrite(async () => {
     const home = skillsHome();
     // 先建好：设置里指给人看、提示里告诉模型的目录，点开、拷进去都在
     await fs.promises.mkdir(home, { recursive: true }).catch(() => {});
     await seedBundled(home);
     return { home, skills: await listSkills(home) };
-  }, failed);
-  const handleOpen = route(async () => {
+  });
+  const handleOpen = scopedWrite(async () => {
     const home = skillsHome();
     await fs.promises.mkdir(home, { recursive: true });
     openPath(home);
     return { opened: home };
-  }, failed);
+  });
   // 技能里的一项：dir 须是此刻列得出的某份技能，path 在它之内、不经链接出界（path 空即技能目录本身）
   async function skillItem(dir, raw) {
     const skill = (await listSkills()).find(item => item.dir === String(dir || ""));
@@ -207,7 +217,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
     return realDir;
   }
   // 存一份（新建或改）：名字即目录名；改名时目录跟着改。头上除名字与说明外别的几项（license 之类）原样留着
-  const handleSave = route(async body => {
+  const handleSave = scopedWrite(async body => {
     const name = String(body.name || "").trim(),
       description = String(body.description || "")
         .replace(/\s+/g, " ")
@@ -242,9 +252,9 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
     await fs.promises.mkdir(dir, { recursive: true });
     await fs.promises.writeFile(path.join(dir, SKILL_FILE), file);
     return { dir };
-  }, failed);
+  });
   // 只凭点名与否：设置里点那一份的锦囊，就改 SKILL.md 头上 disable-model-invocation 那一行，别处一字不动
-  const handleManual = route(async body => {
+  const handleManual = scopedWrite(async body => {
     const file = path.join(await ownSkillDir(body.dir), SKILL_FILE),
       text = await fs.promises.readFile(file, "utf8"),
       eol = text.includes("\r\n") ? "\r\n" : "\n",
@@ -258,15 +268,16 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
     } else next = body.manual ? `---${eol}${flag}${eol}---${eol}${eol}${text}` : text;
     if (next !== text) await fs.promises.writeFile(file, next);
     return { manual: !!body.manual };
-  }, failed);
+  });
   // 删一份：整个目录连同附带的脚本与参考（页面先问过人）
-  const handleRemove = route(async body => {
+  const handleRemove = scopedWrite(async body => {
     const dir = await ownSkillDir(body.dir);
     await fs.promises.rm(dir, { recursive: true, force: true });
     return { removed: dir };
-  }, failed);
+  });
   return {
     parseSkill,
+    busy: () => active > 0,
     routes: {
       "POST /api/skills/list": handleList,
       "POST /api/skills/read": handleRead,
