@@ -93,7 +93,10 @@ function registerMcpTools() {
         defineTool(tool);
       }
   }
-  if (mcp.lazy.length) MCP_LAZY_TOOLS.forEach(defineTool);
+  if (mcp.lazy.length) {
+    const identity = JSON.stringify(mcp.lazy.map(server => [server, mcpConfigs()[server], mcp.servers[server]?.tools]));
+    MCP_LAZY_TOOLS.forEach(tool => defineTool({ ...tool, mcpIdentity: identity }));
+  }
   // 整张表重建后再同步，免得仍可用的工具闪成「跳过」。
   if (pendingApprovals.size) renderApprovalBar();
   // 接没接浏览器类的服务，定顶栏那枚看台小屏挂不挂
@@ -123,7 +126,7 @@ function mcpInlineTool(server, spec) {
     label: server,
     mcp: true,
     server,
-    mcpIdentity: JSON.stringify([server, spec.name, spec.inputSchema, spec.description, spec.title, readOnly]),
+    mcpIdentity: JSON.stringify([server, mcpConfigs()[server], mcpToolIdentity(spec), readOnly]),
     schema: { description: spec.description || spec.title || spec.name, parameters: spec.inputSchema },
     lookup: readOnly,
     parallel: readOnly,
@@ -132,6 +135,10 @@ function mcpInlineTool(server, spec) {
     digest: /** @type {true} */ (true),
     run: (step, args, ctx) => runMcpTool(step, server, spec.name, args, ctx)
   };
+}
+// 与桥接所认的工具定义一致；不把连接配置或密钥放进请求身份。
+function mcpToolIdentity(spec) {
+  return JSON.stringify([spec.name, spec.inputSchema, spec.description, spec.title, spec.annotations]);
 }
 function mcpFunctionName(server, tool) {
   const clean = text => text.replace(/[^A-Za-z0-9_-]/g, "");
@@ -201,7 +208,9 @@ const MCP_LAZY_TOOLS = [
     approval: mcpApprovalHtml,
     digest: true,
     run(step, args, ctx) {
-      const spec = mcp.servers[args.server]?.tools?.find(tool => tool.name === args.tool);
+      const spec = mcpLazyServers(presetOf(ctx.conversation)).includes(args.server)
+        ? mcpServerTools(args.server).find(tool => tool.name === args.tool)
+        : null;
       step.title = `${args.server} · ${args.tool}`;
       if (!spec) return mcpUnknown(args.server, args.tool);
       if (ctx.lookup && !mcpReadOnly(spec, args.server))
@@ -272,7 +281,12 @@ async function runMcpTool(step, server, tool, args, ctx) {
   const config = mcpConfigs()[server],
     spec = mcp.servers[server]?.tools?.find(item => item.name === tool);
   // 预设没挑这个服务：照着名字调来的也不跑
-  if (!config || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server }))) return mcpUnknown(server, tool);
+  if (!config || config.disabled || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server })))
+    return mcpUnknown(server, tool);
+  if (ctx.lookup && !mcpReadOnly(spec, server))
+    return { ok: false, content: t`旁注只查不改：${server} 的 ${tool} 不是只读的工具，此处不调`, display: "非只读" };
+  const identity = mcpToolIdentity(spec),
+    configAtStart = JSON.stringify(config);
   const readOnlyAtStart = mcpReadOnly(spec, server);
   step.title ||= spec.title || tool;
   step.code = JSON.stringify(args, null, 2);
@@ -314,12 +328,14 @@ async function runMcpTool(step, server, tool, args, ctx) {
   const current = mcp.servers[server]?.tools?.find(item => item.name === tool);
   if (
     !current ||
-    (mcpConfigs()[server] !== config && JSON.stringify(mcpConfigs()[server]) !== JSON.stringify(config)) ||
-    JSON.stringify([current.inputSchema, current.description, current.title, mcpReadOnly(current, server)]) !==
-      JSON.stringify([spec.inputSchema, spec.description, spec.title, readOnlyAtStart])
+    JSON.stringify(mcpConfigs()[server]) !== configAtStart ||
+    !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server })) ||
+    mcpToolIdentity(current) !== identity ||
+    mcpReadOnly(current, server) !== readOnlyAtStart
   )
     return { ok: false, content: t("MCP 工具定义或配置已变，请刷新后重试。"), display: "工具已变" };
-  const data = await bridge("/api/mcp/call", { server, config, tool, arguments: args, timeout: config.timeout }, ctx.signal)
+  ctx.signal.throwIfAborted();
+  const data = await bridge("/api/mcp/call", { server, config, tool, identity, arguments: args, timeout: config.timeout }, ctx.signal)
     .catch(error => {
       // 桥接按当前清单拒绝了旧工具：让下一问重新拉清单，不持续展示过期工具。
       if (error.data?.toolsChanged) mcp.key = "";

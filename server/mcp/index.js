@@ -154,7 +154,8 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
       const result = await client.call(body.tool, body.arguments || {}, {
         // setTimeout 超过 2^31-1 毫秒会溢出成立刻到时：封顶
         timeout: Number(body.timeout) > 0 ? Math.min(Number(body.timeout) * 1000, 2 ** 31 - 1) : undefined,
-        signal
+        signal,
+        identity: typeof body.identity === "string" ? body.identity : undefined
       });
       // 补图用实际起连接的那一份配置：游目只递几项选择，command / cwd 是 prepareMcp 展开后挂进 client.config 的，
       // 拿原始选择项（没有 command）会直接跳过，命名截图就只剩一行链接

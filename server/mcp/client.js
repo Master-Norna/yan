@@ -10,6 +10,9 @@ const PROTOCOL = "2025-06-18",
   TOOLS_MAX = 1000; // 一件工具默认最多跑十分钟（渲染、构建这类）；服务报进度就续命
 let nextId = 1;
 
+// 与清单交给页面的字段一致；同名但参数或权限标注变了，不沿用旧的调用。
+const toolIdentity = tool => JSON.stringify([tool.name, tool.inputSchema, tool.description, tool.title, tool.annotations]);
+
 class McpClient {
   /** @param {{ name: string, config: Record<string, any>, version: string, toolEnv: (env: Record<string, string>) => Record<string, string> }} options */
   constructor({ name, config, version, toolEnv }) {
@@ -79,12 +82,14 @@ class McpClient {
     return tools;
   }
   /** 调一件工具；signal 断了就告诉服务端取消。等连接、重拉工具时已经停了的，不再发出（abort 事件只响一次，事后挂上的听不到） */
-  /** @param {string} tool @param {Record<string, any>} args @param {{ timeout?: number, signal?: AbortSignal }} [options] */
-  async call(tool, args, { timeout = CALL_MS, signal } = {}) {
+  /** @param {string} tool @param {Record<string, any>} args @param {{ timeout?: number, signal?: AbortSignal, identity?: string }} [options] */
+  async call(tool, args, { timeout = CALL_MS, signal, identity } = {}) {
     if (signal?.aborted) throw Error("已停止");
     if (this.toolsChanged) this.tools = await this.listTools();
     if (signal?.aborted) throw Error("已停止");
-    if (!this.tools.some(item => item.name === tool)) throw Object.assign(Error("MCP 工具未在当前服务清单中"), { toolsChanged: true });
+    const current = this.tools.find(item => item.name === tool);
+    if (!current || (identity !== undefined && toolIdentity(current) !== identity))
+      throw Object.assign(Error("MCP 工具未在当前服务清单中或定义已变"), { toolsChanged: true });
     const id = nextId++;
     const onAbort = () => this.cancelRequest(id, "已停止", "用户停止");
     signal?.addEventListener("abort", onAbort, { once: true });
