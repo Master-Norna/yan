@@ -49,3 +49,16 @@ test("装了的工具链：PATH 接上它的几处，另设它的环境变量；
   assert.equal(out.JAVA_HOME, undefined);
   rmSync(home, { recursive: true, force: true });
 });
+
+test("环境变更中断：旧清单不得继续注入，重启后仍识别待修", WIN_ONLY, () => {
+  const marker = path.join(home, "待修.json");
+  writeFileSync(marker, JSON.stringify({ packs: ["python", "go"], pip: [], npm: [] }));
+  try {
+    const base = { Path: "C:\\Windows" };
+    const reopened = createEnv({ envHome: () => home });
+    assert.equal(reopened.apply(base), base);
+    assert.equal(reopened.toolPath("ffmpeg"), "");
+  } finally {
+    rmSync(marker, { force: true });
+  }
+});
