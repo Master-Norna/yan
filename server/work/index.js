@@ -190,7 +190,7 @@ module.exports = function createWork({ archiveHome, workHome, storeRoot = () => 
         { job, report } = await runForeground(command, workdir, boxed, waitMs, signal, String(body.ticket), seatbelt);
       if (!report) return;
       // 转入后台后直到响应写完仍可能断开。编号未交付就撤掉这条后台记录及进程。
-      if (report.handedOff)
+      if ("handedOff" in report)
         onResponseSettled(res, finished => {
           if (!finished) discardBackground(job);
         });

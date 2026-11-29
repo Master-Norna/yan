@@ -30,6 +30,23 @@ async function bridge(t) {
 }
 
 const MORE = /\n…（还有后续输出，可再取）$/;
+// 前台指令在等待内结束（带 ticket，没转入后台）：没有编号可取，交的应是最后一段，也不该说「可再取」
+test("前台指令在等待内结束：交最后一段，不说还能再取", { timeout: 40000 }, async t => {
+  const { root, post } = await bridge(t),
+    last = 30000;
+  const report = await post("/run", {
+    workdir: root,
+    command: `node -e "for(let i=0;i<${last};i++)console.log('line '+i)"`,
+    ticket: "t-front",
+    timeout: 30
+  });
+  assert.equal(report.id, "");
+  assert.equal(report.running, false);
+  assert.ok(!MORE.test(report.stdout), report.stdout.slice(-200));
+  assert.match(report.stdout, /^…（前面 \d+ 字已省略）\n/);
+  assert.ok(report.stdout.includes(`line ${last - 1}`), report.stdout.slice(-200));
+  assert.ok(!/(^|\n)line 0\r?\n/.test(report.stdout), "开头那截应被省略");
+});
 async function drain(post, job, limit = 40) {
   let text = "",
     stderr = "";
