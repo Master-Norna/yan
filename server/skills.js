@@ -58,7 +58,7 @@ async function copyDir(from, to) {
   }
 }
 
-module.exports = function createSkills({ skillsHome, bundled = "" }) {
+module.exports = function createSkills({ skillsHome, bundled = "", route = jsonRoute }) {
   const failed = error => errorText(error, 300);
   // 随言带来的：每个技能目录头一回列技能时拷一次。没给过的才拷，同名的已在（人自己的、改过的）不动，只记作给过
   const seeding = new Map();
@@ -75,7 +75,7 @@ module.exports = function createSkills({ skillsHome, bundled = "" }) {
         entry => entry.isDirectory() && !given.has(entry.name)
       );
     if (!fresh.length) return;
-    const have = new Set((await listSkills()).map(skill => skill.name.toLowerCase()));
+    const have = new Set((await listSkills(home)).map(skill => skill.name.toLowerCase()));
     for (const entry of fresh) {
       const to = path.join(home, entry.name);
       if (!have.has(entry.name.toLowerCase()) && !(await fs.promises.stat(to).catch(() => null)))
@@ -112,11 +112,11 @@ module.exports = function createSkills({ skillsHome, bundled = "" }) {
     }
   }
   // 同名的（隔层拷进来两份）按目录次序先到的为准
-  async function listSkills() {
+  async function listSkills(home = skillsHome()) {
     const skills = [],
       seen = new Set(),
       dirs = [];
-    await findSkillDirs(skillsHome(), 0, dirs);
+    await findSkillDirs(home, 0, dirs);
     for (const skillDir of dirs.sort()) {
       const text = await fs.promises.readFile(path.join(skillDir, SKILL_FILE), "utf8").catch(() => null);
       if (text === null) continue;
@@ -140,14 +140,14 @@ module.exports = function createSkills({ skillsHome, bundled = "" }) {
     }
     return skills;
   }
-  const handleList = jsonRoute(async () => {
+  const handleList = route(async () => {
     const home = skillsHome();
     // 先建好：设置里指给人看、提示里告诉模型的目录，点开、拷进去都在
     await fs.promises.mkdir(home, { recursive: true }).catch(() => {});
     await seedBundled(home);
-    return { home, skills: await listSkills() };
+    return { home, skills: await listSkills(home) };
   }, failed);
-  const handleOpen = jsonRoute(async () => {
+  const handleOpen = route(async () => {
     const home = skillsHome();
     await fs.promises.mkdir(home, { recursive: true });
     openPath(home);
@@ -166,7 +166,7 @@ module.exports = function createSkills({ skillsHome, bundled = "" }) {
     return { skill, target, real, stat: await fs.promises.stat(real) };
   }
   // 读一件：SKILL.md 去掉头上那段（名字与说明目录里已给过）
-  const handleRead = jsonRoute(async body => {
+  const handleRead = route(async body => {
     const { skill, target, real, stat } = await skillItem(body.dir, String(body.path || "").trim() || SKILL_FILE);
     if (!stat.isFile()) throw Error(`不是文件：${body.path}`);
     if (stat.size > SKILL_READ_LIMIT) throw Error(`文件过大（${Math.round(stat.size / 1024)} KB）`);
@@ -186,7 +186,7 @@ module.exports = function createSkills({ skillsHome, bundled = "" }) {
     }
   }
   // 以本机程序打开一件（脚本这类不在此跑，改在资源管理器里选中它），一夹就在资源管理器里打开
-  const handleOpenItem = jsonRoute(async body => {
+  const handleOpenItem = route(async body => {
     const { real, stat } = await skillItem(body.dir, body.path);
     if (stat.isDirectory()) openPath(real);
     else
@@ -199,16 +199,15 @@ module.exports = function createSkills({ skillsHome, bundled = "" }) {
     return { opened: real };
   }, failed);
   // 某一份：dir 须在技能目录之内、真有 SKILL.md
-  async function ownSkillDir(dir) {
-    const home = skillsHome(),
-      target = path.resolve(String(dir || ""));
+  async function ownSkillDir(dir, home = skillsHome()) {
+    const target = path.resolve(String(dir || ""));
     const [realHome, realDir] = await Promise.all([fs.promises.realpath(home), fs.promises.realpath(target)]).catch(() => []);
     if (!realDir || realDir === realHome || !pathIsInside(realHome, realDir)) throw Error(`不在技能目录里：${dir}`);
     if (!(await fs.promises.stat(path.join(realDir, SKILL_FILE)).catch(() => null))?.isFile()) throw Error(`没有这份技能：${dir}`);
     return realDir;
   }
   // 存一份（新建或改）：名字即目录名；改名时目录跟着改。头上除名字与说明外别的几项（license 之类）原样留着
-  const handleSave = jsonRoute(async body => {
+  const handleSave = route(async body => {
     const name = String(body.name || "").trim(),
       description = String(body.description || "")
         .replace(/\s+/g, " ")
@@ -218,10 +217,11 @@ module.exports = function createSkills({ skillsHome, bundled = "" }) {
     if (name.length > 64 || /[<>:"/\\|?*\x00-\x1f]/.test(name) || /^\.|[. ]$/.test(name))
       throw Error('名字里不能有 < > : " / \\ | ? *，不以点开头，不以点或空格结尾，至多 64 字');
     if (description.length > DESCRIPTION_LIMIT) throw Error(`何时用至多 ${DESCRIPTION_LIMIT} 字`);
-    await fs.promises.mkdir(skillsHome(), { recursive: true });
-    const home = await fs.promises.realpath(skillsHome()),
-      from = body.dir ? await ownSkillDir(body.dir) : "",
-      clash = (await listSkills()).find(skill => skill.name.toLowerCase() === name.toLowerCase());
+    const root = skillsHome();
+    await fs.promises.mkdir(root, { recursive: true });
+    const home = await fs.promises.realpath(root),
+      from = body.dir ? await ownSkillDir(body.dir, root) : "",
+      clash = (await listSkills(root)).find(skill => skill.name.toLowerCase() === name.toLowerCase());
     if (clash && (await fs.promises.realpath(clash.dir)) !== from) throw Error(`已有一份叫「${name}」`);
     let dir = from || path.join(home, name);
     if (!from && (await fs.promises.stat(dir).catch(() => null))) throw Error(`目录已在：${dir}`);
@@ -244,7 +244,7 @@ module.exports = function createSkills({ skillsHome, bundled = "" }) {
     return { dir };
   }, failed);
   // 只凭点名与否：设置里点那一份的锦囊，就改 SKILL.md 头上 disable-model-invocation 那一行，别处一字不动
-  const handleManual = jsonRoute(async body => {
+  const handleManual = route(async body => {
     const file = path.join(await ownSkillDir(body.dir), SKILL_FILE),
       text = await fs.promises.readFile(file, "utf8"),
       eol = text.includes("\r\n") ? "\r\n" : "\n",
@@ -260,7 +260,7 @@ module.exports = function createSkills({ skillsHome, bundled = "" }) {
     return { manual: !!body.manual };
   }, failed);
   // 删一份：整个目录连同附带的脚本与参考（页面先问过人）
-  const handleRemove = jsonRoute(async body => {
+  const handleRemove = route(async body => {
     const dir = await ownSkillDir(body.dir);
     await fs.promises.rm(dir, { recursive: true, force: true });
     return { removed: dir };
