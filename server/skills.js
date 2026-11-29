@@ -8,6 +8,8 @@ const path = require("node:path");
 const { jsonRoute, errorText, sendJson, sendFile, openWithSystem } = require("./http.js");
 const { openPath, reveal } = require("./platform.js");
 const { WORK_SKIP, resolveInside, pathIsInside, relPath, describeFsError } = require("./work/paths.js");
+// 取仓库内随包发布的纯解析器；不加载用户存储根里的技能脚本。
+const { parseSkill } = require("../skills/skill-creator/scripts/frontmatter.cjs");
 
 const SKILL_FILE = "SKILL.md";
 // 技能放在几层之内：拷进来的可能隔着一两层（某组/某技能/SKILL.md）
@@ -16,39 +18,6 @@ const SKILL_DEPTH = 3,
   SKILL_FILE_LIMIT = 1000,
   SKILL_READ_LIMIT = 2 * 1024 * 1024,
   DESCRIPTION_LIMIT = 1024;
-
-// SKILL.md 头上那段 YAML 只认用得着的几种写法：key: 值、引号里的值、| 与 > 的块、缩进续行
-function parseSkill(text) {
-  const match = /^﻿?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
-  if (!match) return { meta: {}, body: text.replace(/^﻿/, "") };
-  const meta = {},
-    lines = match[1].split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const kv = /^([A-Za-z][\w-]*):[ \t]*(.*)$/.exec(lines[i]);
-    if (!kv) continue;
-    let value = kv[2].trim();
-    // 行尾注释只在引号之外；双引号与单引号先各认自己的转义。
-    const double = /^("(?:\\.|[^"\\])*")(?:\s+#.*)?$/.exec(value),
-      single = /^'((?:''|[^'])*)'(?:\s+#.*)?$/.exec(value);
-    if (double) {
-      try {
-        value = JSON.parse(double[1]);
-      } catch {
-        value = double[1].slice(1, -1);
-      }
-    } else if (single) value = single[1].replace(/''/g, "'");
-    else {
-      value = value.replace(/(?:^|\s+)#.*$/, "").trim();
-      if (/^[|>][+-]?$/.test(value)) {
-        const block = [];
-        while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) block.push(lines[++i].trim());
-        value = value[0] === "|" ? block.join("\n") : block.join(" ");
-      } else while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) value += " " + lines[++i].trim();
-    }
-    meta[kv[1]] = String(value).trim();
-  }
-  return { meta, body: text.slice(match[0].length) };
-}
 
 // 随言带来的几份（仓库 skills/）拷进技能目录后记在这里：人删了不再拷回，下一版新添的照拷
 const BUNDLED_LEDGER = ".言自带";
