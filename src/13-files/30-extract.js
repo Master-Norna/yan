@@ -124,7 +124,8 @@ async function extractPdfText(data) {
     }),
     document = await loading.promise,
     pages = [];
-  let chars = 0;
+  let chars = 0,
+    pageChars = 0;
   try {
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
       const page = await document.getPage(pageNumber),
@@ -140,8 +141,10 @@ async function extractPdfText(data) {
       }
       if (line) output.push(line);
       chars += output.join("").replace(/\s/g, "").length;
-      pages.push(`${pageHeading(pageNumber)}\n${output.join("\n")}`);
-      if (pages.join("\n\n").length >= MAX_EXTRACTED_CHARS) break;
+      const pageText = `${pageHeading(pageNumber)}\n${output.join("\n")}`;
+      pageChars += pageText.length + (pages.length ? 2 : 0);
+      pages.push(pageText);
+      if (pageChars >= MAX_EXTRACTED_CHARS) break;
     }
   } finally {
     await document.destroy();
@@ -168,6 +171,8 @@ async function unzipSelected(bytes, wanted, { raw = false, optional = false } = 
     entries = new Map(),
     // 要的那几份里太大、没解开的：抽正文的那条路据此照实说，别悄悄抽出半份
     tooLarge = [];
+  const entryLimit = 8 * 1024 * 1024,
+    totalLimit = 16 * 1024 * 1024;
   let cursor = centralOffset,
     extractedBytes = 0;
   for (let index = 0; index < count; index++) {
@@ -181,7 +186,8 @@ async function unzipSelected(bytes, wanted, { raw = false, optional = false } = 
       localOffset = view.getUint32(cursor + 42, true),
       name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
     if (wanted(name)) {
-      if (uncompressedSize > 8 * 1024 * 1024 || extractedBytes + uncompressedSize > 16 * 1024 * 1024) tooLarge.push(name);
+      const budget = Math.min(entryLimit, totalLimit - extractedBytes);
+      if (uncompressedSize > budget) tooLarge.push(name);
       else
         try {
           const localNameLength = view.getUint16(localOffset + 26, true),
@@ -192,9 +198,37 @@ async function unzipSelected(bytes, wanted, { raw = false, optional = false } = 
           if (method === 0) output = compressed;
           else if (method === 8) {
             const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-            output = new Uint8Array(await new Response(stream).arrayBuffer());
+            const reader = stream.getReader(),
+              chunks = [];
+            let length = 0;
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                length += value.length;
+                if (length > budget) {
+                  await reader.cancel();
+                  break;
+                }
+                chunks.push(value);
+              }
+            } finally {
+              reader.releaseLock();
+            }
+            if (length > budget) {
+              tooLarge.push(name);
+              cursor += 46 + nameLength + extraLength + commentLength;
+              continue;
+            }
+            output = new Uint8Array(length);
+            let offset = 0;
+            for (const chunk of chunks) {
+              output.set(chunk, offset);
+              offset += chunk.length;
+            }
           }
-          if (output) {
+          if (output && output.length > budget) tooLarge.push(name);
+          else if (output) {
             entries.set(name, raw ? output : decoder.decode(output));
             extractedBytes += output.length;
           }
