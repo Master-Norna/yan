@@ -22,7 +22,8 @@ let legacyAttachmentRoot = "";
 function legacyAttachmentOwner() {
   if (legacyAttachmentRoot) return legacyAttachmentRoot;
   try {
-    legacyAttachmentRoot = localStorage.getItem(LEGACY_ATTACHMENT_ROOT_KEY) || localStorage.getItem(STORE_ROOT_KEY) || bootstrap.store?.root || "";
+    legacyAttachmentRoot =
+      localStorage.getItem(LEGACY_ATTACHMENT_ROOT_KEY) || localStorage.getItem(STORE_ROOT_KEY) || bootstrap.store?.root || "";
     if (legacyAttachmentRoot) localStorage.setItem(LEGACY_ATTACHMENT_ROOT_KEY, legacyAttachmentRoot);
   } catch {
     legacyAttachmentRoot ||= bootstrap.store?.root || "";
@@ -45,8 +46,9 @@ function attachmentSpillId(key, root) {
 async function readAttachmentSpill(id, root) {
   const key = attachmentSpillKey(root, id);
   let record = await fileStoreRequest("readonly", db => db.get(key)).catch(() => null);
-  if (!record && key !== id && root === legacyAttachmentOwner())
+  if (!record && key !== id && root === legacyAttachmentOwner()) {
     record = await fileStoreRequest("readonly", db => db.get(id)).catch(() => null);
+  }
   return record ? { ...record, id } : null;
 }
 async function copyAttachmentSpills(from, to) {
@@ -59,8 +61,9 @@ async function copyAttachmentSpills(from, to) {
       const record = await fileStoreRequest("readonly", db => db.get(key));
       if (!record) continue;
       const next = attachmentSpillKey(to, id);
-      if (!(await fileStoreRequest("readonly", db => db.get(next))))
+      if (!(await fileStoreRequest("readonly", db => db.get(next)))) {
         await fileStoreRequest("readwrite", db => db.add({ ...record, id: next })).catch(() => {});
+      }
     }
   } catch {}
 }
@@ -289,7 +292,11 @@ async function settleAttachmentStore(spillsReady = Promise.resolve(true)) {
     const root = scope?.root || legacyAttachmentOwner(),
       owned = keys.map(key => ({ key, id: attachmentSpillId(key, root) })).filter(item => item.id);
     if (owned.length) {
-      const { has = [] } = await storeBridge("/api/files/has", { ids: [...new Set(owned.map(item => item.id))] }, AbortSignal.timeout(20000));
+      const { has = [] } = await storeBridge(
+        "/api/files/has",
+        { ids: [...new Set(owned.map(item => item.id))] },
+        AbortSignal.timeout(20000)
+      );
       const onDisk = new Set(has);
       for (const { key, id } of owned) {
         if (!sameRoot()) return;
