@@ -9,7 +9,7 @@
 // 接口：POST /api/env/status 查状态；/api/env/prepare 在 Windows 后台装卸选中的包，在 macOS 重探系统工具并记下结果；
 // /api/env/clear 删环境目录，不卸系统工具。准备与清空互斥，也不能和存储换根交叠。
 "use strict";
-const { jsonRoute, errorText, readJsonFile } = require("../http.js");
+const { jsonRoute, errorText, readJsonFile, writeAtomic } = require("../http.js");
 const fs = require("node:fs");
 const path = require("node:path");
 const { Readable } = require("node:stream");
@@ -20,6 +20,7 @@ const { pickSource } = require("../mirror.js");
 
 const PYTHON = "3.12",
   STATE_FILE = "已备.json",
+  REPAIR_FILE = "待修.json",
   LOG_KEEP = 400;
 // 下载源：国内走清华（PyPI）、中科大（Python 本体）、npmmirror、南大（Go、Rust、JDK，实测最快）、goproxy.cn、rsproxy（crates）；官方各走各家。
 // 走哪一路不让人选，准备时两边比一比挑快的（见 ../mirror.js）
@@ -76,7 +77,10 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       cache: path.join(home, "cache")
     };
   };
-  const readState = () => readJsonFile(path.join(envHome(), STATE_FILE));
+  const repairFile = () => path.join(envHome(), REPAIR_FILE),
+    needsRepair = () => fs.existsSync(repairFile()),
+    readManifest = () => readJsonFile(path.join(envHome(), STATE_FILE)),
+    readState = () => (needsRepair() ? null : readManifest());
   function uvVars(mirror) {
     const d = dirs();
     return {
@@ -136,6 +140,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       supported: process.platform === "win32",
       system: systemTools(),
       state: readState(),
+      needsRepair: needsRepair(),
       packs: PACKS.map(({ id, name, tag, note, hint = "", base = false, pip = [], npm = [] }) => ({
         id,
         name,
@@ -151,7 +156,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
   }
   async function prepare({ packs = [], pip = [], npm = [] }, say, step) {
     const chosen = PACKS.filter(pack => pack.base || packs.includes(pack.id)),
-      before = readState(),
+      before = readJsonFile(repairFile()) || readManifest(),
       dropped = PACKS.filter(pack => before?.packs.includes(pack.id) && !chosen.includes(pack)),
       d = dirs();
     let mirror = "china",
@@ -169,6 +174,15 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       env = { ...process.env, ...uvVars(m) },
       npmEnv = { ...process.env, npm_config_prefix: d.node, npm_config_registry: m.npm, npm_config_cache: path.join(d.cache, "npm") },
       python = path.join(d.py, "Scripts", "python.exe");
+    // 先持久化可能已动过的包；中断后不再把旧清单当成可用环境，重试仍知道该卸哪些包。
+    writeAtomic(
+      repairFile(),
+      JSON.stringify({
+        packs: unique([...(before?.packs || []), ...chosen.map(pack => pack.id)]),
+        pip: unique([...(before?.pip || []), ...pip]),
+        npm: unique([...(before?.npm || []), ...npm])
+      })
+    );
     step("取 uv");
     const uv = await ensureUv(m, say);
     step(`装 Python ${PYTHON}`);
@@ -224,7 +238,8 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
     for (const pack of chosen) for (const [name, target] of Object.entries(pack.links || {})) link(name, target, say, pack.exe);
     const version = execFileSync(python, ["--version"], { encoding: "utf8", windowsHide: true }).trim();
     const state = { 言: "环境", python: version, packs: chosen.map(pack => pack.id), pip, npm, mirror, at: new Date().toISOString() };
-    fs.writeFileSync(path.join(d.home, STATE_FILE), JSON.stringify(state, null, 1));
+    writeAtomic(path.join(d.home, STATE_FILE), JSON.stringify(state, null, 1));
+    fs.rmSync(repairFile(), { force: true });
     step("已备好");
   }
   // uv 本身：PyPI 上 uv 的 wheel 里带着 uv.exe 与 uvx.exe，取最新的一个，用系统自带的 tar 解出来
@@ -292,6 +307,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
   // 桥接自己要调它时用：.cmd 入口得经 cmd 才起得来，直接起 exe 省一层。
   // 没有有效入口时，macOS 退回系统里探到的那一份（如 Homebrew 的 ffmpeg）
   function toolPath(name) {
+    if (process.platform === "win32" && !readState()) return "";
     try {
       const found = /^@"([^"]+)"/.exec(fs.readFileSync(path.join(dirs().bin, `${name}.cmd`), "utf8"))?.[1] || "";
       if (found && fs.existsSync(found)) return found;
@@ -354,6 +370,9 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
     if (clearing) throw Error("环境正在清空，稍候再试");
     clearing = true;
     try {
+      // 清空也可能删到一半才失败：先撤掉已备状态，保留重试所需的清单。
+      const before = readJsonFile(repairFile()) || readManifest();
+      if (before) writeAtomic(repairFile(), JSON.stringify(before));
       await fs.promises.rm(envHome(), { recursive: true, force: true });
       job = null;
     } catch (error) {
