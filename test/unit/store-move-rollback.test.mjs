@@ -129,3 +129,31 @@ test("换根成功：根换到新处，旧处那份拷过去，新处建起对�
     assert.match(fs.readFileSync(path.join(home, "配置.json"), "utf8"), /旧处那份/);
   });
 });
+
+test("核心文件被占用时不暴露半份新根，重试复制当前版本", async () => {
+  await withStore(async ({ store, base, home, post }) => {
+    const parent = path.join(base, "新处"),
+      next = path.join(parent, ".yan"),
+      file = path.join(home, "卷宗", "busy.txt"),
+      copy = fs.copyFileSync;
+    fs.writeFileSync(file, "旧");
+    try {
+      fs.copyFileSync = (source, ...args) => {
+        if (source === file) throw Object.assign(Error("busy"), { code: "EBUSY" });
+        return copy(source, ...args);
+      };
+      assert.equal((await post("/api/store/move", { parent })).status, 400);
+      assert.equal(store.describe().root, home);
+      assert.equal(fs.existsSync(next), false);
+    } finally {
+      fs.copyFileSync = copy;
+    }
+    writeConfig(home, "重试前的新配置");
+    fs.writeFileSync(file, "新");
+    const moved = await post("/api/store/move", { parent });
+    assert.equal(moved.status, 200);
+    assert.equal(moved.data.adopted, false);
+    assert.match(fs.readFileSync(path.join(next, "配置.json"), "utf8"), /重试前的新配置/);
+    assert.equal(fs.readFileSync(path.join(next, "卷宗", "busy.txt"), "utf8"), "新");
+  });
+});

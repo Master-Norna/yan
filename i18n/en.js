@@ -1761,6 +1761,7 @@ var YAN_EN = {
   "ChatGPT 的登录凭证没能换新：{0}": "Could not refresh the ChatGPT credentials: {0}",
   "ChatGPT 的登录已失效，请到「设置 → 模型」里重新登录": "The ChatGPT sign-in expired. Sign in again under Settings → Models",
   "ChatGPT 的登录或存储位置已变化，请重试": "The ChatGPT sign-in or storage location changed. Please try again",
+  "目标存储目录非空且没有配置，请选空目录": "The target storage directory is not empty and has no configuration. Choose an empty directory",
   "存储位置已变化，请刷新页面后重试": "The storage location changed. Refresh the page and try again",
   "配置尚未写入存储目录，稍后再换位置": "Settings have not been saved to storage yet. Try moving the storage later",
   "用量尚未记下，请稍后再换存储位置": "Usage has not been saved yet. Try moving the storage later",
