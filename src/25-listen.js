@@ -21,6 +21,7 @@ let listenTrack = null,
 const listenPeakCache = new Map(),
   LISTEN_BARS = 150;
 const listenEl = () => /** @type {HTMLAudioElement} */ ($("#listenAudio"));
+const listenTarget = () => listenLoading?.track || listenTrack;
 const listenClock = seconds => {
   if (!Number.isFinite(seconds)) return "—";
   const s = Math.max(0, Math.floor(seconds));
@@ -82,7 +83,9 @@ function listenTrackFrom(source, name, reader) {
 async function listenPeaks(track) {
   const key = track.cacheKey || track.key,
     cached = listenPeakCache.get(track.key);
-  if (cached?.key === key) return cached.peaks;
+  if (cached?.key === key && cached.peaks) return cached.peaks;
+  const entry = { key, peaks: null };
+  listenPeakCache.set(track.key, entry);
   let peaks;
   try {
     const decoded = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await track.bytes()),
@@ -98,8 +101,10 @@ async function listenPeaks(track) {
   } catch {
     peaks = null;
   }
-  if (peaks) {
-    listenPeakCache.set(track.key, { key, peaks });
+  // 同一路径换了版本后，旧解码的迟到结果不能冲掉新版本的声纹。
+  if (listenPeakCache.get(track.key) === entry) {
+    if (peaks) entry.peaks = peaks;
+    else listenPeakCache.delete(track.key);
     listenRings.delete(track.key);
   }
   return peaks;
@@ -169,7 +174,7 @@ async function listenLoad(track, play = false) {
   listenSeekCancel?.();
   listenInit();
   const el = listenEl(),
-    follow = listenPageLive() || (!!listenLoading && listenShown?.key === listenLoading.track.key),
+    follow = listenPageLive(),
     loading = { track, play };
   listenLoading = loading;
   // 读新原件时不让旧曲继续受新曲的控制，直到新地址与身份一同装进喇叭。
@@ -236,18 +241,18 @@ function listenRelease() {
   listenSync();
 }
 // 放 / 停：整页上摆着的若不是喇叭里那一曲，按下即换过来放
-async function listenToggle(track = listenTrack) {
+async function listenToggle(track = listenTarget()) {
   if (!track) return;
   if (listenLoading?.track.key === track.key) {
     listenLoading.play = !listenLoading.play;
-    listenRenderPage();
+    listenSync();
     return;
   }
   if (listenTrack?.key !== track.key) return listenLoad(track, true);
   if (listenEl().paused) await listenPlay();
   else listenEl().pause();
 }
-function listenStep(dir, track = listenTrack) {
+function listenStep(dir, track = listenTarget()) {
   if (!track) return;
   const list = track.list || [],
     at = list.findIndex(item => item.key === track.key),
@@ -258,7 +263,7 @@ function listenStep(dir, track = listenTrack) {
   if (list.length > 1) return void listenLoad(list[(at + dir + list.length) % list.length], true);
   if (dir < 0 && listenTrack?.key === track.key) el.currentTime = 0;
 }
-async function listenSeek(ratio, track = listenTrack) {
+async function listenSeek(ratio, track = listenTarget()) {
   if (!track) return;
   listenSeekCancel?.();
   const change = listenTrack?.key !== track.key,
@@ -414,7 +419,8 @@ function listenPendant() {
     const part = e.target.closest("[data-listen]")?.dataset.listen;
     if (!part) return;
     if (part === "rope") return box.classList.toggle("open");
-    if (part === "page") return void openFileViewer(listenTrack.source, listenTrack.name);
+    const track = listenTarget();
+    if (part === "page" && track) return void openFileViewer(track.source, track.name);
     if (part === "stop") return listenRelease();
     if (part === "toggle") return void listenToggle();
     if (part === "prev" || part === "next") return listenStep(part === "next" ? 1 : -1);
@@ -433,9 +439,9 @@ defineLayer({
 });
 function listenRenderPendant() {
   const box = $("#listenPendant");
-  if (!box?.childElementCount || !listenTrack) return;
+  if (!box?.childElementCount || !listenTarget()) return;
   const el = listenEl(),
-    ratio = el.duration ? Math.min(0.9995, el.currentTime / el.duration) : 0,
+    ratio = listenTrack && el.duration ? Math.min(0.9995, el.currentTime / el.duration) : 0,
     { x, cord, r } = LISTEN_HANG,
     cy = cord + r + 1,
     end = -90 + 360 * ratio,
@@ -448,27 +454,29 @@ function listenRenderPendant() {
     now.setAttribute("cx", String(listenN(x + r * Math.cos((end * Math.PI) / 180))));
     now.setAttribute("cy", String(listenN(cy + r * Math.sin((end * Math.PI) / 180))));
   }
-  box.querySelector(".listen-time").textContent = `${listenClock(el.currentTime)} / ${listenClock(el.duration)}`;
+  box.querySelector(".listen-time").textContent = listenTrack ? `${listenClock(el.currentTime)} / ${listenClock(el.duration)}` : "0:00 / —";
 }
 
 // ---------- 两面何时各现：都由喇叭此刻的样子推出来 ----------
 function listenPageLive() {
-  return isShown("#fileViewer") && !!$("#fileViewerStage .listen-page") && listenShown?.key === listenTrack?.key;
+  return isShown("#fileViewer") && !!$("#fileViewerStage .listen-page") && listenShown?.key === listenTarget()?.key;
 }
 function listenSync() {
   const box = $("#listenPendant"),
     el = listenEl(),
-    hang = !!listenTrack && !listenPageLive();
+    track = listenTarget(),
+    hang = !!track && !listenPageLive(),
+    playing = listenLoading ? listenLoading.play : !!listenTrack && !el.paused;
   if (hang) {
     listenPendant();
-    box.querySelector(".listen-name").textContent = listenTrack.name.replace(/\.[^.]+$/, "");
-    box.querySelector('[data-listen="rope"]').title = listenTrack.name;
+    box.querySelector(".listen-name").textContent = track.name.replace(/\.[^.]+$/, "");
+    box.querySelector('[data-listen="rope"]').title = track.name;
     listenRenderPendant();
   } else box?.classList.remove("open");
   box?.classList.toggle("hidden", !hang);
-  box?.classList.toggle("playing", !!listenTrack && !el.paused);
+  box?.classList.toggle("playing", playing);
   const toggle = box?.querySelector(".listen-toggle");
-  if (toggle) toggle.title = toggle.ariaLabel = el.paused ? t("播放") : t("暂停");
+  if (toggle) toggle.title = toggle.ariaLabel = playing ? t("暂停") : t("播放");
   listenRenderPage();
   if (listenTrack && !el.paused && !listenFrameId) listenFrameId = requestAnimationFrame(listenFrame);
 }
