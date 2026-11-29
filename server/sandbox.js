@@ -1910,7 +1910,7 @@ const RULES = [
     scanned =>
       commandInvocations(scanned).some(
         call => /^schtasks$/i.test(call.name) && call.args.some(arg => /^\/(?:create|delete|change|run|end)$/i.test(arg.value))
-      ),
+      ) || undefined,
     "不动计划任务",
     WIDE
   ],
