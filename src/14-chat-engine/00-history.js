@@ -271,6 +271,15 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
         : t`\n\n[文件 ${metadata.name} 的本机原件暂不可用：${at.error}${why}]`;
       continue;
     }
+    // 需要适配的图片保留的是原件，不把原件误送给只认常见格式和尺寸的模型。
+    if (metadata.kind === "image" && metadata.modelImage) {
+      const data = await modelImageData(metadata).catch(() => "");
+      if (data) {
+        if (place) notes += t`\n\n[图片：${metadata.name}；本机原件：${place}]`;
+        content.push({ type: "image_url", image_url: { url: data, detail: "auto" } });
+      } else notes += t`\n\n[图片 ${metadata.name} 未能适配为模型可读的格式${placeSuffix(places, metadata)}]`;
+      continue;
+    }
     // 图片与要整份送的文件取原件；文本、抽出正文的只取正文
     const file =
       metadata.data !== undefined

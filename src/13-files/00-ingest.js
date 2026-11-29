@@ -62,13 +62,13 @@ function placeAttachment(key, file) {
   saveStoreSoon();
   return true;
 }
-// 图入库时就换成各家都收的样子：手机原图动辄五六 MB、上万像素，Claude 收图不过 5 MB、长边过八千即拒；
+// 模型输入才换成各家都收的样子：手机原图动辄五六 MB、上万像素，Claude 收图不过 5 MB、长边过八千即拒；
 // 认得的格式只有 PNG、JPEG、GIF、WebP。大了的缩到长边 2048、换成 JPEG（带透明的 PNG 仍存 PNG），别的格式能解开的一并转。
 // 解不开的（Edge 不认 HEIC）不当图，作文件留着，抽取那栏说明原因
 const IMAGE_SENDABLE = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]),
   IMAGE_MAX_BYTES = 3.5 * MB,
   IMAGE_MAX_SIDE = 2048;
-/** @param {File} file @returns {Promise<File|null>} 原样可用给原件，换过的给新件，解不开给 null */
+/** @param {File} file @returns {Promise<File|null>} 原样可用给原件，换过的给模型用的派生件，解不开给 null */
 async function sendableImage(file) {
   const bitmap = await createImageBitmap(file).catch(() => null);
   if (!bitmap) return IMAGE_SENDABLE.has(file.type) ? file : null;
@@ -96,16 +96,20 @@ async function sendableImage(file) {
   return new File([blob], name, { type: blob.type, lastModified: file.lastModified });
 }
 async function ingestFile(original) {
-  let file = original,
-    unreadable = "";
+  const file = original;
+  let unreadable = "",
+    modelImage = false,
+    image = false;
   if (original.type.startsWith("image/") || /\.(heic|heif|avif|bmp|tiff?)$/i.test(original.name)) {
-    const sendable = await sendableImage(original);
-    if (sendable) file = sendable;
-    else unreadable = t("浏览器解不开这种图片（HEIC 之类），没法转成模型收的格式；可先另存成 JPG 再置入");
+    const sendable = await sendableImage(original).catch(() => null);
+    if (sendable) {
+      image = true;
+      modelImage = sendable !== original;
+    } else unreadable = t("浏览器解不开这种图片（HEIC 之类），没法转成模型收的格式；可先另存成 JPG 再置入");
   }
   /** @type {Attachment["kind"]} */
   const kind =
-      file.type.startsWith("image/") && !unreadable
+      image
         ? "image"
         : file.size <= INLINE_FILE_BYTES && (isTextFile(file) || (fileKind(file.name) === OTHER_FILE && (await sniffText(file))))
           ? "text"
@@ -119,7 +123,8 @@ async function ingestFile(original) {
     name: file.name || t("未命名文件"),
     mime: file.type || "application/octet-stream",
     size: file.size,
-    modifiedAt: file.lastModified || Date.now()
+    modifiedAt: file.lastModified || Date.now(),
+    ...(modelImage ? { modelImage } : {})
   };
   let extractedText = "",
     extractionError = unreadable;
@@ -140,6 +145,15 @@ async function ingestFile(original) {
     ...(extractionError ? { extractionError } : {}),
     ...(words ? { tokens: estimateText(words) } : {})
   };
+}
+
+// 图的原件始终留在附件目录；只在交给模型时取原件并复用图片适配。直取 Blob，不把大图先编成 data: URL。
+/** @param {Attachment} metadata */
+async function modelImageData(metadata) {
+  const body = await attachmentBody(metadata.id);
+  if (!body) return "";
+  const file = await sendableImage(new File([body], metadata.name, { type: metadata.mime || body.type })).catch(() => null);
+  return file ? String(await readFile(file, "data")) : "";
 }
 
 async function downloadAttachment(id) {

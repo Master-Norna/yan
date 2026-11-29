@@ -11,6 +11,7 @@
  * @property {number} size
  * @property {number} [modifiedAt]
  * @property {boolean} [extracted] 文档已在本机抽出正文
+ * @property {boolean} [modelImage] 原图需要在送给模型时适配格式或尺寸
  * @property {number} [tokens] 入库时估的字数（文本或抽出的正文）
  * @property {string} [data] 原件：文本本身，或 data: URL
  * @property {string} [extractedText]
