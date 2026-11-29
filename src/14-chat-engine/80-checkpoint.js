@@ -44,7 +44,12 @@ function checkpointBefore({ conversation, assistant }) {
   if (!checkpointing.has(assistant.id))
     checkpointing.set(
       assistant.id,
-      bridge("/api/checkpoint/take", { root, conversation: conversation.id, answer: assistant.id }, AbortSignal.timeout(600000))
+      storeBridge(
+        "/api/checkpoint/take",
+        { root, conversation: conversation.id, answer: assistant.id },
+        AbortSignal.timeout(600000),
+        "storeRoot"
+      )
         .then(done => {
           // 拍摄时这段对话已被删：册没有落下，别在消息上记一笔（日后退回会说「检查点已不在」）
           if (done.discarded) throw Error("对话已删除，不能继续执行后续文件操作");
@@ -68,11 +73,12 @@ async function rewindAnswer(c, message) {
   const point = message.checkpoint;
   if (!point) return;
   if (workdirLocked(c) || rootBusyElsewhere(point.root, c.id)) return toast(t("作答中，稍后再退"));
-  const key = { root: point.root, conversation: c.id, answer: message.id };
+  const storeScope = bootstrap.store,
+    key = { root: point.root, conversation: c.id, answer: message.id };
   /** @type {{ path: string, kind: "changed"|"removed"|"added" }[]} */
   let changes;
   try {
-    ({ changes } = await bridge("/api/checkpoint/diff", key, AbortSignal.timeout(300000)));
+    ({ changes } = await storeBridge("/api/checkpoint/diff", key, AbortSignal.timeout(300000), "storeRoot"));
   } catch (error) {
     return toast(t`检查点读不出：${bridgeErrorText(String(error.message || error)).slice(0, 80)}`);
   }
@@ -85,14 +91,15 @@ async function rewindAnswer(c, message) {
     body: t`${point.root} 里 ${changes.length} 件回到那一刻的样子，此后的改动（连同手改的）一并退掉：\n${lines.join("\n")}${more}`,
     ok: t("退回")
   });
-  if (!ok) return;
+  if (!ok || storeScope !== bootstrap.store) return;
   if (workdirLocked(c) || rootBusyElsewhere(point.root, c.id)) return toast(t("作答中，稍后再退"));
   if (leaseClaims.has(c.id)) return toast(t("作答中，稍后再退"));
   rewinding.add(c.id);
   try {
     if (!(await claimConversation(c.id, point.root, true))) return toast(t("作答中，稍后再退"));
+    if (storeScope !== bootstrap.store) return;
     if (rootBusyElsewhere(point.root, c.id)) return toast(t("作答中，稍后再退"));
-    const done = await bridge("/api/checkpoint/restore", key, AbortSignal.timeout(600000));
+    const done = await storeBridge("/api/checkpoint/restore", key, AbortSignal.timeout(600000), "storeRoot");
     message.rewound = [
       ...(message.rewound || []),
       { at: now(), restored: done.restored, removed: done.removed, failed: done.failed.length }
