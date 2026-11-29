@@ -190,7 +190,7 @@ function helperTrail(runs) {
         }
         const digest = TOOLS.get(step.name)?.digest;
         lines.push(
-          `· ${typeof digest === "function" ? digest(step) : `${step.name} ${String(step.title || "").slice(0, 200)} → ${step.status === "skipped" ? t("用户跳过") : stepText(step.result) || step.status}`}`
+          `· ${typeof digest === "function" ? digest(step) : `${step.name} ${String(step.title || "").slice(0, 200)} → ${stepText(step.result) || (step.status === "skipped" ? t("用户跳过") : step.status)}`}`
         );
         if (step.output) lines.push(clipForModel(String(step.output).trim(), 1200, { tail: true }).replace(/^/gm, "  "));
       }
