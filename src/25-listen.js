@@ -61,7 +61,9 @@ function listenTrackFrom(source, name, reader) {
   // 别处目录里的、附件，或技能带的一件（设置 → 技能里点开）
   const skill = !!source?.skillDir,
     ext = fileExtension(name).toUpperCase(),
-    key = source?.file ? `r:${source.file}` : JSON.stringify([bootstrap.store?.root, skill ? [source.skillDir, source.skillPath] : source?.attachmentId]),
+    key = source?.file
+      ? `r:${source.file}`
+      : JSON.stringify([bootstrap.store?.root, skill ? [source.skillDir, source.skillPath] : source?.attachmentId]),
     track = {
       key,
       cacheKey: JSON.stringify([key, reader.stamp || uid()]),
@@ -78,8 +80,9 @@ function listenTrackFrom(source, name, reader) {
 
 // ---------- 声纹：本机解开音频，量出每一段的峰 ----------
 async function listenPeaks(track) {
-  const key = track.cacheKey || track.key;
-  if (listenPeakCache.has(key)) return listenPeakCache.get(key);
+  const key = track.cacheKey || track.key,
+    cached = listenPeakCache.get(track.key);
+  if (cached?.key === key) return cached.peaks;
   let peaks;
   try {
     const decoded = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await track.bytes()),
@@ -95,7 +98,10 @@ async function listenPeaks(track) {
   } catch {
     peaks = null;
   }
-  if (peaks) listenPeakCache.set(key, peaks);
+  if (peaks) {
+    listenPeakCache.set(track.key, { key, peaks });
+    listenRings.delete(track.key);
+  }
   return peaks;
 }
 // 圆相：一曲是一笔圆，自正上方偏左起笔、顺时针走 336 度，缺口留在左上；声音的强弱就是笔的粗细。
@@ -104,8 +110,10 @@ const LISTEN_RING = { c: 150, r: 118, from: -78, span: 336 };
 const listenRings = new Map();
 function listenRing(track) {
   const key = track.cacheKey || track.key,
-    peaks = listenPeakCache.get(key);
-  if (peaks && listenRings.has(key)) return listenRings.get(key);
+    cached = listenPeakCache.get(track.key),
+    peaks = cached?.key === key ? cached.peaks : null,
+    drawn = listenRings.get(track.key);
+  if (peaks && drawn?.key === key) return drawn.ring;
   const n = LISTEN_BARS,
     soft = Array.from({ length: n }, (_, i) => {
       let sum = 0,
@@ -119,7 +127,7 @@ function listenRing(track) {
       if (i > n - 10) width *= (n - 1 - i) / 9 + 0.15;
       return { angle: ((LISTEN_RING.from + (LISTEN_RING.span * i) / (n - 1)) * Math.PI) / 180, width };
     });
-  if (peaks) listenRings.set(key, ring);
+  if (peaks) listenRings.set(track.key, { key, ring });
   return ring;
 }
 function listenRingD(ring, from, to, tip = false) {
@@ -232,6 +240,7 @@ async function listenToggle(track = listenTrack) {
   if (!track) return;
   if (listenLoading?.track.key === track.key) {
     listenLoading.play = !listenLoading.play;
+    listenRenderPage();
     return;
   }
   if (listenTrack?.key !== track.key) return listenLoad(track, true);
@@ -370,7 +379,7 @@ function listenRenderPage() {
   page.querySelector(".listen-past").setAttribute("d", at > 0 ? listenRingD(listenRing(listenShown), 0, at, true) : "");
   page.querySelector("[data-listen-clock]").textContent =
     `${listenClock(live ? el.currentTime : 0)} / ${live ? listenClock(el.duration) : "—"}`;
-  const playing = live && !el.paused,
+  const playing = (live && !el.paused) || (listenLoading?.track.key === listenShown.key && listenLoading.play),
     button = page.querySelector(".listen-play");
   button.textContent = playing ? t("止") : t("奏");
   button.title = playing ? t("暂停") : t("播放");
