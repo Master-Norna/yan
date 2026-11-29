@@ -201,7 +201,8 @@ const CHATS = require("./server/chats.js")({
 const CHECKPOINTS = require("./server/checkpoints.js")({
   home: () => path.join(STORE.paths().root, "检查点"),
   deleted: id => CHATS.deleted(id),
-  skip: () => [STORE.paths().root]
+  skip: () => [STORE.paths().root],
+  route: (handle, describe) => STORE.scopedRoute(handle, describe, "storeRoot")
 });
 // 候 · 等时刻：模型约好的时刻由桥接记着，到点落进 存储根/候/ 再交给页面（见 server/timers.js）
 const TIMERS = require("./server/timers.js")({
