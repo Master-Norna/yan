@@ -82,7 +82,7 @@ async function runRounds(target, history, run) {
   // 结束标志之后也可能收到实数。只在读流退出时结算一次。
   // 上游报了这一轮的量就照它记——报成 0 也算报过（有的中转不把计量回传，别拿估算替它）；
   // 一个数都没给（不用 usage 的服务，或只回了个空对象）才按这一轮的输入与已写正文估，并给整答记上「含估算」。
-  const settleRound = roundStart => {
+  const settleRound = (roundStart, thoughtStart) => {
     const usage = target.usage,
       count = key => (usage?.[key] == null ? NaN : Number(usage[key])),
       total = count("total_tokens"),
@@ -90,8 +90,14 @@ async function runRounds(target, history, run) {
       completion = count("completion_tokens");
     let settled = usage;
     if (![total, prompt, completion].some(Number.isFinite)) {
-      const prompt_tokens = estimateTokens(history),
-        completion_tokens = estimateTokens([{ content: target.content.slice(roundStart) }]);
+      const prompt_tokens = requestSize(history, overrides),
+        completion_tokens = estimateTokens([
+          {
+            content: target.content.slice(roundStart),
+            reasoning_content: String(target.reasoning || "").slice(thoughtStart),
+            tool_calls: (target.toolCalls || []).map(call => ({ function: { arguments: call.arguments } }))
+          }
+        ]);
       settled = { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens, cached_tokens: 0 };
       tally.estimated = true;
     } else if (!Number.isFinite(total)) {
@@ -135,7 +141,7 @@ async function runRounds(target, history, run) {
         run.onFrame || null
       ).finally(() => {
         // 先结算，再改历史或开下一轮；下一次 readReply 会清掉当前的 usage。
-        if (roundOpen) settleRound(roundStart);
+        if (roundOpen) settleRound(roundStart, thoughtStart);
       });
       // 每轮都要有新正文或工具调用；之前的进度说明不能让工具之后的空回复冒充收尾
       if (!target.content.slice(roundStart).trim() && !target.toolCalls?.some(call => call.name))
