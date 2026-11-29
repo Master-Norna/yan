@@ -92,11 +92,13 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
   }
   async function seed(home) {
     const ledger = path.join(home, BUNDLED_LEDGER);
-    if ((await fs.promises.lstat(ledger).catch(() => null))?.isSymbolicLink()) throw Error("技能登记文件不能是链接");
-    const given = new Set((await fs.promises.readFile(ledger, "utf8").catch(() => "")).split(/\r?\n/).filter(Boolean)),
-      fresh = (await fs.promises.readdir(bundled, { withFileTypes: true }).catch(() => [])).filter(
-        entry => entry.isDirectory() && !given.has(entry.name)
-      );
+    const stat = await fs.promises.lstat(ledger).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (stat && !stat.isFile()) throw Error("技能登记文件不是普通文件");
+    const given = new Set((stat ? await fs.promises.readFile(ledger, "utf8") : "").split(/\r?\n/).filter(Boolean)),
+      fresh = (await fs.promises.readdir(bundled, { withFileTypes: true })).filter(entry => entry.isDirectory() && !given.has(entry.name));
     if (!fresh.length) return;
     const have = new Set((await listSkills(home)).map(skill => skill.name.toLowerCase()));
     for (const entry of fresh) {
@@ -112,8 +114,8 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
         }
       }
       given.add(entry.name);
+      await writeTextAtomic(ledger, `${[...given].join("\n")}\n`, undefined, undefined);
     }
-    await writeTextAtomic(ledger, `${[...given].join("\n")}\n`, undefined, undefined);
   }
   // 链进来的技能目录也认（常见把仓库里的技能链进来），只是不再往下钻点开头的与 node_modules 之类
   async function findSkillDirs(dir, depth, out) {
@@ -175,7 +177,8 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
     const home = skillsHome();
     // 先建好：设置里指给人看、提示里告诉模型的目录，点开、拷进去都在
     await fs.promises.mkdir(home, { recursive: true }).catch(() => {});
-    await seedBundled(home);
+    // 内置复制失败不遮住人已有的技能；下次列表重新尝试。
+    await seedBundled(home)?.catch(() => {});
     return { home, skills: await listSkills(home) };
   });
   const handleOpen = scopedWrite(async () => {
@@ -265,13 +268,19 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
           () => from
         );
     }
-    const old = from ? await fs.promises.readFile(path.join(dir, SKILL_FILE), "utf8").catch(() => "") : "",
+    const old = from ? await fs.promises.readFile(path.join(dir, SKILL_FILE), "utf8") : "",
       head = /^﻿?---\r?\n([\s\S]*?)\r?\n---/.exec(old)?.[1] || "",
       // 留下的几项：按「顶格的 key:」分段，name / description 连同它们的续行一并换掉
       kept = head.split(/\r?\n(?=[A-Za-z][\w-]*:)/).filter(entry => entry.trim() && !/^(name|description):/.test(entry));
     const file = `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\n${kept.map(entry => `${entry}\n`).join("")}---\n\n${text.trim()}\n`;
     await fs.promises.mkdir(dir, { recursive: true });
-    await writeTextAtomic(path.join(dir, SKILL_FILE), file, undefined, undefined);
+    const main = path.join(dir, SKILL_FILE);
+    await writeTextAtomic(main, file, undefined, () =>
+      fs.promises.readFile(main, "utf8").then(
+        current => !!from && current === old,
+        error => !from && error.code === "ENOENT"
+      )
+    );
     return { dir };
   });
   // 只凭点名与否：设置里点那一份的锦囊，就改 SKILL.md 头上 disable-model-invocation 那一行，别处一字不动
