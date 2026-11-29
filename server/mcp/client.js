@@ -87,7 +87,9 @@ class McpClient {
       this.refreshing = (async () => {
         for (let round = 0; round < 2; round++) {
           const revision = this.toolsRevision;
-          const tools = await this.listTools();
+          const tools = await this.listTools().catch(error => {
+            throw Object.assign(error, { toolsChanged: true });
+          });
           if (revision !== this.toolsRevision) continue;
           this.tools = tools;
           return revision;
