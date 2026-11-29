@@ -50,14 +50,14 @@ async function attachLinkedImages(result, config) {
 }
 
 module.exports = function createMcp({ version, toolEnv, prepare = config => config }) {
-  /** @type {Map<string, { key: string, client: McpClient, ready: Promise<McpClient> }>} */
+  /** @type {Map<string, { key: string, client: McpClient, ready: Promise<McpClient>, retryAt?: number }>} */
   const clients = new Map();
   const keyOf = config => JSON.stringify(CONNECTION_KEYS.map(key => config[key]));
 
-  function ensure(name, config) {
+  function ensure(name, config, holdFailed = false) {
     const key = keyOf(config);
     let entry = clients.get(name);
-    if (entry && (entry.key !== key || entry.client.closed)) {
+    if (entry && (entry.key !== key || (entry.client.closed && !(holdFailed && entry.retryAt > Date.now())))) {
       entry.client.close();
       entry = null;
     }
@@ -89,43 +89,60 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
     clients.delete(name);
   }
 
-  const handleList = jsonRoute(
-    async ({ servers = {}, restart = [] }) => {
-      for (const name of [...clients.keys()]) if (!servers[name] || restart.includes(name)) drop(name);
-      const names = Object.keys(servers);
-      const settled = await Promise.allSettled(names.map(name => ensure(name, servers[name]).ready));
-      const out = {};
-      for (const [i, result] of settled.entries()) {
-        const name = names[i];
-        if (result.status === "rejected") {
-          out[name] = { ok: false, error: String(result.reason?.message || result.reason) };
-          continue;
-        }
-        const client = result.value;
-        // 服务端重拉不等于页面已拿到。只有稳定的一份清单才清掉交接标记。
-        if (client.toolsChanged) {
-          try {
+  // 同一连接的清单请求也复用：部分交付超时只结束页面的等待，不取消正在进行的握手或刷新。
+  const listings = new WeakMap();
+  function listOne(entry) {
+    let listing = listings.get(entry);
+    if (!listing) {
+      listing = (async () => {
+        try {
+          const client = await entry.ready;
+          if (client.toolsChanged) {
             const revision = await client.refreshTools();
             client.toolsChanged = client.toolsRevision !== revision;
-          } catch (error) {
-            out[name] = { ok: false, error: String(error.message || error) };
-            continue;
           }
+          return {
+            ok: true,
+            server: client.server,
+            instructions: client.instructions,
+            tools: client.tools.map(({ name, title, description, inputSchema, annotations }) => ({
+              name,
+              title,
+              description,
+              inputSchema,
+              annotations
+            }))
+          };
+        } catch (error) {
+          entry.retryAt ||= Date.now() + 30000;
+          return { ok: false, error: String(error.message || error) };
         }
-        out[name] = {
-          ok: true,
-          server: client.server,
-          instructions: client.instructions,
-          tools: client.tools.map(({ name, title, description, inputSchema, annotations }) => ({
-            name,
-            title,
-            description,
-            inputSchema,
-            annotations
-          }))
-        };
-      }
-      return { servers: out };
+      })().finally(() => listings.delete(entry));
+      listings.set(entry, listing);
+    }
+    return listing;
+  }
+
+  const handleList = jsonRoute(
+    async ({ servers = {}, restart = [], partial = false }) => {
+      for (const name of [...clients.keys()]) if (!servers[name] || restart.includes(name)) drop(name);
+      const names = Object.keys(servers);
+      const states = await Promise.all(
+        names.map(async name => {
+          const listing = listOne(ensure(name, servers[name], partial));
+          if (!partial) return listing;
+          let timer;
+          try {
+            return await Promise.race([
+              listing,
+              new Promise(resolve => (timer = setTimeout(() => resolve({ ok: false, pending: true }), 5000)))
+            ]);
+          } finally {
+            clearTimeout(timer);
+          }
+        })
+      );
+      return { servers: Object.fromEntries(names.map((name, i) => [name, states[i]])) };
     },
     error => errorText(error, Infinity)
   );
