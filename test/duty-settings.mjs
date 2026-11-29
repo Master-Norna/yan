@@ -42,12 +42,12 @@ check(
 
 // 审查：开了才铺开那几格；填够了记号转朱、收起那行写模型名
 await evalJs(`document.querySelector('[data-duty="review"] summary').click(); true`);
-check("关着时只有开关一格", (await evalJs(`document.querySelectorAll('[data-duty="review"] .profile-grid > label').length`)) === 1);
+check("关着时只有开关一格", (await evalJs(`document.querySelectorAll('[data-duty="review"] .profile-grid > :is(label, .profile-cell)').length`)) === 1);
 await evalJs(`document.querySelector('[data-duty-on="review"][data-value="true"]').click(); true`);
 await sleep(100);
 check(
   "开了铺开接口、地址、Key、模型，卡仍开着",
-  (await evalJs(`document.querySelectorAll('[data-duty="review"] .profile-grid > label').length`)) === 5 &&
+  (await evalJs(`document.querySelectorAll('[data-duty="review"] .profile-grid > :is(label, .profile-cell)').length`)) === 5 &&
     (await evalJs(`document.querySelector('[data-duty="review"]').open`))
 );
 check("开了没填完：空圈、悬停说未填完", (await evalJs(`document.querySelector('[data-duty="review"] .duty-mark').title`)) === "未填完");

@@ -59,7 +59,7 @@ await sleep(400);
 await evalJs(`[...document.querySelectorAll("#settingsModal [data-tab]")].find(b => b.dataset.tab === "models").click(); true`);
 await sleep(400);
 const colors = await evalJs(
-  `(() => { const input = [...document.querySelectorAll("#settingsModal .profile-grid input")].find(i => i.value === "fake"), label = input.closest("label"); return { value: getComputedStyle(input).color, label: getComputedStyle(label).color }; })()`
+  `(() => { const input = [...document.querySelectorAll("#settingsModal .profile-grid input")].find(i => i.value === "fake"), label = input.closest("label, .profile-cell"); return { value: getComputedStyle(input).color, label: getComputedStyle(label).color }; })()`
 );
 check("model field values are not as faint as their captions", colors.value !== colors.label, JSON.stringify(colors));
 await close();
