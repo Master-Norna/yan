@@ -136,8 +136,8 @@ function ignored(rules, rel, dir) {
   return out;
 }
 
-/** @param {{ home: () => string, skip?: () => string[], deleted?: (id: string) => boolean }} options */
-module.exports = function createCheckpoints({ home, skip = () => [], deleted = () => false }) {
+/** @param {{ home: () => string, skip?: () => string[], deleted?: (id: string) => boolean, route?: typeof jsonRoute }} options */
+module.exports = function createCheckpoints({ home, skip = () => [], deleted = () => false, route = jsonRoute }) {
   const same = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
   /** @param {string} dir */
   const storeAt = dir => ({ dir, objects: path.join(dir, "对象"), book: path.join(dir, "册"), index: path.join(dir, "索引.json") });
@@ -594,21 +594,32 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     if (!path.isAbsolute(root) || !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw Error("目录不在");
     return root;
   };
+  let active = 0;
+  const scoped = (handle, describe) =>
+    route(async body => {
+      active += 1;
+      try {
+        return await handle(body);
+      } finally {
+        active -= 1;
+      }
+    }, describe);
   return {
     dropConversation,
+    busy: () => active > 0 || queues.size > 0,
     routes: {
-      "POST /api/checkpoint/take": jsonRoute(
+      "POST /api/checkpoint/take": scoped(
         body => take(rootOf(body), keyOf(body)),
         error => `检查点未能记下：${errorText(error, 200)}`
       ),
-      "POST /api/checkpoint/diff": jsonRoute(
+      "POST /api/checkpoint/diff": scoped(
         async body => {
           const { changes } = await changesOf(storeOf(rootOf(body)), keyOf(body));
           return { changes: changes.map(({ path: file, kind }) => ({ path: file, kind })) };
         },
         error => errorText(error, 200)
       ),
-      "POST /api/checkpoint/restore": jsonRoute(
+      "POST /api/checkpoint/restore": scoped(
         body => restore(rootOf(body), keyOf(body)),
         error => `未能退回：${errorText(error, 200)}`
       )
