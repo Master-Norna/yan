@@ -453,7 +453,7 @@ function setProcessDetails(details, open, animate = true) {
     body.style.removeProperty("overflow");
     body.style.removeProperty("will-change");
   }
-  if (!body || !animate || inkMotionOff() || typeof body.animate !== "function") {
+  if (!body || !animate || reducedMotion.matches || inkMotionOff() || typeof body.animate !== "function") {
     details.open = open;
     details._motionTarget = undefined;
     return;
