@@ -149,7 +149,14 @@ function availableDocuments(conversation) {
   /** @type {any[]} */
   const docs = [],
     seen = new Set();
-  for (const file of (conversation?.messages || []).flatMap(m => m.attachments || []))
+  const messages = conversation?.messages || [],
+    current = messages.slice(Math.max(0, messages.findLastIndex(message => message.role === "user"))),
+    namedNotes = current.flatMap(message =>
+      (message.steps || [])
+        .filter(step => step.name === "user_note" && step.status === "done")
+        .flatMap(step => (step.attachments || []).filter(file => file.skill))
+    );
+  for (const file of [...messages.flatMap(m => m.attachments || []), ...namedNotes])
     if (file.id && !seen.has(`att:${file.id}`) && (file.kind === "text" || (file.kind === "file" && file.extracted))) {
       seen.add(`att:${file.id}`);
       docs.push(file);
@@ -161,10 +168,7 @@ function availableDocuments(conversation) {
   }
   // 只凭点名的技能不参加自动匹配；这一问点名后才可继续翻它的参考。
   const named = new Set(
-    (conversation?.messages || [])
-      .findLast(message => message.role === "user")
-      ?.attachments?.filter(file => file.skill)
-      .map(file => file.skill.toLowerCase()) || []
+    [...current.flatMap(message => message.attachments || []), ...namedNotes].filter(file => file.skill).map(file => file.skill.toLowerCase())
   );
   for (const doc of skillDocuments())
     if ((!doc.manual || named.has(doc.skill.toLowerCase())) && !seen.has(`skill:${doc.name}`)) {
