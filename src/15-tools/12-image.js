@@ -16,8 +16,8 @@ defineTool({
     const text = String(args.prompt || "").trim();
     step.title = text.replace(/\s+/g, " ").slice(0, 60);
     step.note = text;
-    const scope = bootstrap.store,
-      { images } = await bridge(
+    const scope = bootstrap.store;
+    const { images } = await bridge(
       "/api/image",
       { profile: profileForRequest(store.settings.dutyImage), prompt: text, size: args.size },
       signal
