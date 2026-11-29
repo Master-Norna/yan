@@ -1,6 +1,6 @@
 // 言 · 设置 → 环境：Windows 在存储位置的「环境」目录里备工具包；勾选的工具与另填的包在准备时安装。
 // macOS 不备工具包，改为探测系统工具。桥接侧的准备、清空与换根仲裁见 server/env/ 与 server/store.js。
-/** @type {{ home: string, supported?: boolean, needsRepair?: boolean, system?: Record<string, { path: string, version: string }>|null, state: Record<string, any>|null, packs: Array<Record<string, any>>, job: Record<string, any>|null }|null} */
+/** @type {{ home: string, supported?: boolean, needsRepair?: boolean, hasFiles?: boolean, system?: Record<string, { path: string, version: string }>|null, state: Record<string, any>|null, packs: Array<Record<string, any>>, job: Record<string, any>|null }|null} */
 let envStatus = null,
   envPoll = 0;
 function envSettings() {
@@ -36,7 +36,10 @@ async function requestEnv(scope, action, payload, signal = undefined) {
       resetEnvStatus();
       toast(message);
     } else if (action === "status") updateEnvStatus(null);
-    else toast(message);
+    else {
+      toast(message);
+      if (action === "clear") void refreshEnv();
+    }
   }
 }
 function envSettingsHtml() {
@@ -83,7 +86,7 @@ function envStatusHtml() {
     job && (running || job.error)
       ? `<div class="card-note">${escapeHtml(running ? t`正在${tr(job.step) || t("开始")}…` : t`未能装成：${tr(job.error)}`)}</div><pre class="env-log">${escapeHtml(job.log.map(tr).join("\n"))}</pre>`
       : "";
-  return `<div class="card"><div class="card-head"><span class="card-name">${running ? t("准备中") : state ? t("已备好") : envStatus.needsRepair ? t("环境需要修复") : t("尚未准备")}</span><span class="card-state${state ? " ok" : ""}" title="${escapeHtml(summary)}">${escapeHtml(summary)}</span><span class="card-actions"><button id="envPrepare" type="button" class="outline-btn"${running ? " disabled" : ""}>${running ? t("准备中…") : state ? t("更新环境") : t("准备环境")}</button>${(state || envStatus.needsRepair || job?.error) && !running && !unsupported ? `<button id="envClear" type="button" class="danger-btn">${t(`清空`)}</button>` : ""}</span></div><div class="card-sub" title="${escapeHtml(home)}">${escapeHtml(home)}</div>${unsupported ? `<div class="card-note">${escapeHtml(t("环境工具包只备了 Windows 版；在这套系统上请用系统里的 Python 与 Node"))}</div>` : ""}${log}</div>`;
+  return `<div class="card"><div class="card-head"><span class="card-name">${running ? t("准备中") : state ? t("已备好") : envStatus.needsRepair ? t("环境需要修复") : t("尚未准备")}</span><span class="card-state${state ? " ok" : ""}" title="${escapeHtml(summary)}">${escapeHtml(summary)}</span><span class="card-actions"><button id="envPrepare" type="button" class="outline-btn"${running ? " disabled" : ""}>${running ? t("准备中…") : state ? t("更新环境") : t("准备环境")}</button>${(state || envStatus.hasFiles || envStatus.needsRepair || job?.error) && !running && !unsupported ? `<button id="envClear" type="button" class="danger-btn">${t(`清空`)}</button>` : ""}</span></div><div class="card-sub" title="${escapeHtml(home)}">${escapeHtml(home)}</div>${unsupported ? `<div class="card-note">${escapeHtml(t("环境工具包只备了 Windows 版；在这套系统上请用系统里的 Python 与 Node"))}</div>` : ""}${log}</div>`;
 }
 // 一组一张卡：名称与说明在左，状态在右——没选是空框，选了待装是朱色实心，装好了是一笔勾；装了又取消的标「待卸」，下回准备时卸掉。
 // 底座（Python）取消不了，装好后标灰字「必备」，免得看着像点不动
