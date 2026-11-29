@@ -425,13 +425,29 @@ function settleDetails(details, open, onClose = null, force = false) {
 function setProcessDetails(details, open, animate = true) {
   if (!details) return;
   if (details._motionAnimation && details._motionTarget === open) return;
+  // 只认自己直接的那层正文：帮手卡片的「帮手 · n 步」里还套着各轮的思绪，不能抓到里头那个去动
+  const body = details.querySelector(":scope > .reasoning-body, :scope > .tool-stack-body, :scope > .sub-timeline, :scope > .source-grid");
+  const frame = () => {
+    const css = getComputedStyle(body);
+    return {
+      height: `${body.getBoundingClientRect().height}px`,
+      marginTop: css.marginTop,
+      marginBottom: css.marginBottom,
+      paddingTop: css.paddingTop,
+      paddingBottom: css.paddingBottom,
+      borderTopWidth: css.borderTopWidth,
+      borderBottomWidth: css.borderBottomWidth,
+      opacity: css.opacity,
+      transform: css.transform
+    };
+  };
+  // 半途反向时先记眼前的一帧，撤掉旧动效才量得出完整高度。
+  const current = body && details._motionAnimation ? frame() : null;
   details._motionAnimation?.cancel();
   details._motionAnimation = null;
   details._motionTarget = open;
   // 收着时没画身子的行迹（见 paintStack）：开之前先画上，动画才量得出高度
   if (open) details._paintBody?.();
-  // 只认自己直接的那层正文：帮手卡片的「帮手 · n 步」里还套着各轮的思绪，不能抓到里头那个去动
-  const body = details.querySelector(":scope > .reasoning-body, :scope > .tool-stack-body, :scope > .sub-timeline, :scope > .source-grid");
   details.classList.remove("is-closing");
   if (body) {
     body.style.removeProperty("overflow");
@@ -442,7 +458,7 @@ function setProcessDetails(details, open, animate = true) {
     details._motionTarget = undefined;
     return;
   }
-  if (open && details.open) {
+  if (open && details.open && !current) {
     details._motionTarget = undefined;
     return;
   }
@@ -452,18 +468,22 @@ function setProcessDetails(details, open, animate = true) {
   }
   if (open) details.open = true;
   else details.classList.add("is-closing");
-  const height = Math.max(1, body.getBoundingClientRect().height);
+  // height 为零时 padding、border 仍会撑住盒子，margin 也还占着地方；一并收尽才不会在 closed 的那一帧跳一下。
+  const full = frame(),
+    empty = {
+      height: "0px",
+      marginTop: "0px",
+      marginBottom: "0px",
+      paddingTop: "0px",
+      paddingBottom: "0px",
+      borderTopWidth: "0px",
+      borderBottomWidth: "0px",
+      opacity: "0",
+      transform: "translateY(-5px)"
+    };
   body.style.overflow = "hidden";
   body.style.willChange = "height, opacity, transform";
-  const frames = open
-    ? [
-        { height: "0px", opacity: 0, transform: "translateY(-5px)" },
-        { height: `${height}px`, opacity: 1, transform: "translateY(0)" }
-      ]
-    : [
-        { height: `${height}px`, opacity: 1, transform: "translateY(0)" },
-        { height: "0px", opacity: 0, transform: "translateY(-5px)" }
-      ];
+  const frames = [current || (open ? empty : full), open ? full : empty];
   const animation = body.animate(frames, { duration: open ? 420 : 380, easing: "cubic-bezier(.22,.72,.2,1)", fill: "both" });
   details._motionAnimation = animation;
   animation.onfinish = () => {

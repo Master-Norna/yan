@@ -49,8 +49,9 @@ function bindScrollEvents() {
     const trail = $("#trailFold")._trail;
     if (!trail?.isConnected) return;
     // 与亲手点行迹题头同一条路：记在消息上，流式期间不再被自动摊开
-    trail.querySelector(":scope > summary").click();
+    // 先退出贴底再收起：收缩触发的尺寸变化不该抢走题头定位。
     scrollChatTo(trail);
+    trail.querySelector(":scope > summary").click();
   });
   // 跟着的时候，内容不论因何长高（工具输出、图表成图、图片载入、块的开合）都贴着底：不只靠流式的每一帧。
   // 「回到最新」也跟着尺寸重算：下方的行迹、思绪一收短，人没动、没有滚动事件，已到底了按钮却还挂着；
