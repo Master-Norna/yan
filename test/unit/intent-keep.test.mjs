@@ -122,7 +122,7 @@ for (const change of ["同一对话换新图", "同目录另一对话换新图",
   });
 
 // 守的钩子：写了 on 的守，对得上的那一步动手前先跑它挂的测试；平时不取它的指纹，收尾时也不重查
-function hookRuntime({ policy = "auto", exitCode = 1, keep = {}, grant = true, before = [] } = {}) {
+function hookRuntime({ policy = "auto", exitCode = 1, keep = {}, grant = true, before = [], failure = false, flagged = false } = {}) {
   const f = load([
     "asIntent",
     "applyIntentOps",
@@ -133,9 +133,10 @@ function hookRuntime({ policy = "auto", exitCode = 1, keep = {}, grant = true, b
     "intentGate",
     "keepIntent",
     "keepHook",
-    `setup: (request, prompts, policy, ask) => {
+    `setup: (request, prompts, policy, ask, flagged) => {
       bridge = request; Object.assign(PROMPTS, prompts); askApproval = ask;
-      workScope = c => ({ workdir: c.workdir }); commandPolicyOf = () => policy;
+      workScope = c => ({ workdir: c.workdir, permission: policy }); commandPolicyOf = () => policy;
+      reviewOn = () => flagged;
       currentConversation = () => null; refreshSteps = saveStoreSoon = () => {};
     }`
   ]);
@@ -161,8 +162,10 @@ function hookRuntime({ policy = "auto", exitCode = 1, keep = {}, grant = true, b
   f.setup(
     async (url, body) => {
       if (url === "/api/work/intent") return { data: diskIntent, version: "1" };
+      if (url === "/api/work/screen") return { why: "需审查" };
       assert.equal(url, "/api/work/run");
       runs.push(body);
+      if (failure) throw Error("offline");
       return { exitCode, stdout: "预约已过截止", stderr: "" };
     },
     win.YAN_PROMPTS,
@@ -170,7 +173,8 @@ function hookRuntime({ policy = "auto", exitCode = 1, keep = {}, grant = true, b
     async step => {
       asked.push(step.gate);
       return grant;
-    }
+    },
+    flagged
   );
   f.keepIntent(conversation, intent, {});
   const ctx = { conversation, assistant: { steps: [] } };
@@ -199,10 +203,21 @@ test("钩子：对不上的、改图本身、测试过了的都放行", async ()
   assert.equal(pass.runs.length, 1);
 });
 
-test("钩子：问而后行里不自动跑非只读的测试——那一步本就要人批", async () => {
+test("钩子：问而后行不自动跑非只读测试，未验证即拦下", async () => {
   const f = hookRuntime({ policy: "ask" });
-  assert.equal(await f.keepHook({ name: "run_command" }, { command: "ssh 10.1.2.3" }, f.ctx), null);
+  const outcome = await f.keepHook({ name: "run_command" }, { command: "ssh 10.1.2.3" }, f.ctx);
+  assert.equal(outcome.ok, false);
   assert.equal(f.runs.length, 0);
+});
+
+test("钩子：桥接失败或测试需审查都不能默许目标动作", async () => {
+  for (const options of [{ failure: true }, { policy: "review", flagged: true }]) {
+    const f = hookRuntime(options);
+    const outcome = await f.keepHook({ name: "run_command" }, { command: "ssh 10.1.2.3" }, f.ctx);
+    assert.equal(outcome.ok, false);
+    assert.match(outcome.content, /未能验证/);
+    assert.equal(f.runs.length, options.flagged ? 0 : 1);
+  }
 });
 
 test("钩子挂的测试平时不取指纹，动过手的那一答收尾也不重查", async () => {
