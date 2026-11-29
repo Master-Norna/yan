@@ -6,15 +6,17 @@ let store = loadStore();
 window.__yanState = () => store;
 window.__yanSave = () => saveStore();
 // 归当前存储根的接口：发起时定下根，回话仍归这一回。换根原地进行，旧请求不能跟着去新处读写或递信。
-async function storeBridge(path, payload, signal = undefined) {
+async function storeBridge(path, payload, signal = undefined, rootKey = "root") {
   const scope = bootstrap.store;
-  const data = await bridge(path, { ...payload, root: scope?.root }, signal);
+  const data = await bridge(path, { ...payload, [rootKey]: scope?.root }, signal);
   if (bootstrap.store !== scope) throw new DOMException("存储位置已变化", "AbortError");
   return data;
 }
 async function switchStoreRoot(data) {
   // 保存尚未落稳的旧根状态。拷贝不是移动：原处以后重新接用时，仍能读回归它的这份暂存。
   rememberLegacyChatDir();
+  legacyAttachmentOwner();
+  const previousRoot = bootstrap.store?.root;
   const oldSpills = keepChatSpills(collectChatSpills()).catch(() => toast(t("本机对话存储失败，请先导出备份"))),
     deletes = [...pendingChatDeletes].filter(([id]) => chatDeletePending(id));
   clearTimeout(saveTimer);
@@ -22,6 +24,8 @@ async function switchStoreRoot(data) {
   resetConfigSync();
   const { moved: _moved, adopted: _adopted, previous: _previous, busy: _busy, busyCount: _busyCount, ...where } = data;
   bootstrap.store = { ...where, fresh: false };
+  alignAttachmentCache();
+  attachmentHolds.clear();
   bootstrap.work = {
     ...bootstrap.work,
     home: data.work || bootstrap.work?.home,
@@ -49,6 +53,8 @@ async function switchStoreRoot(data) {
   // 拷贝时磁盘见过的时刻作废，三方合并的旧正文不作废：否则 B 里复制来的旧题会覆盖 A 尚未落盘的新题。
   if (data.adopted) for (const state of [dirtyChatIds, chatHashes, chatStamps, chatBases]) state.clear();
   resetChatLeases();
+  rewinding.clear();
+  checkpointing.clear();
   resetEnvStatus();
   readChatDeleteMarkers([]);
   // 只有拷贝迁移才复制删除意图；原处也保留其删除记号，不能改写成目标根。
@@ -75,6 +81,7 @@ async function switchStoreRoot(data) {
     adoptConfig(disk?.config || {}, Number(disk?.savedAt) || 0, "", { preserveEditor: false });
     spillsReady = await readChatSpills();
   } else saveConfigNow({ force: true });
+  if (!data.adopted) await copyAttachmentSpills(previousRoot, data.root);
   await syncChatsWithDisk({ spillsReady });
   if (data.adopted) {
     restorePlace();

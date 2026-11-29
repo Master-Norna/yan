@@ -29,6 +29,12 @@ class ContributionTests(unittest.TestCase):
         self.assertFalse(feed.coauthored("Fix\n\nCo-authored-by: Agent-Yan <somebody@example.org>"))
         self.assertFalse(feed.coauthored("Fix\n\nCo-authored-by: Agent-Yan <352840372+Agent-Yan@users.noreply.github.com>\n\nExample only"))
         self.assertFalse(feed.credited(commit(message="Agent-Yan mentioned")))
+        self.assertFalse(feed.credited(commit(message="Fix", login="Master-Norna")))
+        self.assertFalse(feed.credited(commit(message="Fix\n\nCo-authored-by: Maintainer <263870076+Master-Norna@users.noreply.github.com>")))
+        self.assertTrue(feed.credited(commit(message="Fix", login="Agent-Yan")))
+        self.assertTrue(feed.credited(commit(login="unrelated-user")))
+        self.assertTrue(feed.external("Master-Norna/another-project"))
+        self.assertFalse(feed.external("master-norna/YAN"))
 
     def test_collect_and_deduplicate(self):
         first = commit()
@@ -36,26 +42,47 @@ class ContributionTests(unittest.TestCase):
         unrelated = commit(sha="c"*40, message="Mention Agent-Yan")
         fork = commit(sha="d"*40, fork=True)
         own = commit(sha="e"*40, repo="Master-Norna/yan")
+        maintainer_only = commit(sha="f"*40, message="Fix", login="Master-Norna")
+        queries = []
 
         def search(kind, query, date_field):
+            queries.append((kind, query))
             if kind == "issues":
                 return [pr(1)]
-            return [first, standalone, unrelated, fork, own]
+            return [first, standalone, unrelated, fork, own, maintainer_only]
 
         def associated(repo, sha):
-            return [pr(1), pr(2)] if sha == first["sha"] else []
+            if sha != first["sha"]:
+                return []
+            return [
+                dict(pr(1), merge_commit_sha=sha),
+                dict(pr(2), head={"sha": sha}),
+                dict(pr(3), merge_commit_sha="f"*40, head={"sha": "0"*40}),
+            ]
 
         with patch.object(feed, "search", side_effect=search), \
                 patch.object(feed, "associated_pulls", side_effect=associated) as pulls:
             rows = feed.collect()
         self.assertEqual(pulls.call_count, 2)
-        self.assertEqual({feed.reference(p) for p in rows}, {"#1", "#2", "bbbbbbb"})
-        self.assertEqual(len(rows), 3)
+        self.assertEqual([q for kind, q in queries if kind == "issues"],
+                         ["author:Agent-Yan is:pr is:merged is:public" + feed.EXCLUDE_PROJECT])
+        self.assertTrue(any("352840372+agent-yan@users.noreply.github.com" in q for _, q in queries))
+        self.assertFalse(any("author:Master-Norna" in q for _, q in queries))
+        self.assertFalse(any("-user:Master-Norna" in q for _, q in queries))
+        self.assertEqual({feed.reference(p) for p in rows}, {"#1", "#2"})
+        self.assertEqual(len(rows), 2)
         svg = feed.render_svg(rows)
         ET.fromstring(svg)
-        self.assertIn("bbbbbbb", svg)
+        self.assertNotIn("bbbbbbb", svg)
         self.assertIn("Fix &amp; test", svg)
-        self.assertIn("bbbbbbb", feed.render_index(rows))
+        self.assertNotIn("bbbbbbb", feed.render_index(rows))
+
+    def test_historical_manual_entries_without_automatic_attribution(self):
+        item = pr(12)
+        item["base"] = {"repo": {"full_name": "upstream/project", "private": False}}
+        with patch.object(feed, "search", return_value=[]), patch.object(feed, "api", return_value=item):
+            rows = feed.collect({"include": [item["html_url"]], "exclude": []})
+        self.assertEqual([row["url"] for row in rows], [item["html_url"]])
 
     def test_manual_include_and_exclude(self):
         item = pr(2)
@@ -68,6 +95,25 @@ class ContributionTests(unittest.TestCase):
         self.assertEqual(list(found), [item["html_url"]])
         with self.assertRaises(ValueError):
             feed.apply_overrides(found, {"include": ["https://example.org/pull/1"], "exclude": []})
+
+    def test_manual_direct_commit(self):
+        sha = "a"*40
+        url = f"https://github.com/upstream/project/commit/{sha}"
+        def api(path):
+            if path == "repos/upstream/project":
+                return {"full_name": "upstream/project", "private": False, "default_branch": "main"}
+            if path == f"repos/upstream/project/commits/{sha}":
+                return commit(sha=sha)
+            if path == f"repos/upstream/project/compare/{sha}...main":
+                return {"status": "ahead"}
+            self.fail(f"Unexpected API call: {path}")
+        found = {}
+        with patch.object(feed, "api", side_effect=api), patch.object(feed, "associated_pulls", return_value=[]):
+            feed.apply_overrides(found, {"include": [url], "exclude": []})
+        self.assertEqual(feed.reference(found[url]), sha[:7])
+        with patch.object(feed, "api", side_effect=api), patch.object(feed, "associated_pulls", return_value=[dict(pr(2), merge_commit_sha=sha)]):
+            with self.assertRaises(ValueError):
+                feed.apply_overrides({}, {"include": [url], "exclude": []})
 
     def test_three_horizontal_lanes(self):
         rows = [feed.pr_row(pr(i), "upstream/project") for i in range(1, 7)]

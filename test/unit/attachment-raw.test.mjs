@@ -195,6 +195,26 @@ test("只有元数据时下载浏览器暂存；对齐补传成功才清，失�
   assert.equal((await raw("blocked")).status, 404);
 });
 
+test("浏览器暂存与内存缓存的同 id 附件按存储根隔离", async () => {
+  const f = load([
+    "getAttachment",
+    "getAttachmentMeta",
+    "attachmentSpillKey",
+    `setup: (post, browser) => { bridge = post; fileStoreRequest = browser; bootstrap.store = { root: "A" }; }`,
+    `move: root => { bootstrap.store = { root }; }`
+  ]);
+  const shelf = new Map([
+    [f.attachmentSpillKey("A", "same"), { id: f.attachmentSpillKey("A", "same"), data: "A" }],
+    [f.attachmentSpillKey("B", "same"), { id: f.attachmentSpillKey("B", "same"), data: "B" }]
+  ]);
+  f.setup(async () => ({}), async (_mode, operation) => operation({ get: key => shelf.get(key) }));
+  assert.equal((await f.getAttachment("same")).data, "A");
+  f.move("B");
+  assert.equal((await f.getAttachmentMeta("same")).data, "B");
+  f.move("C");
+  assert.equal(await f.getAttachment("same"), null);
+});
+
 for (const at of ["回执", "打开 IndexedDB"]) {
   test(`附件确认期间换根（${at}），不按旧根结果清暂存`, async () => {
     const requests = [],

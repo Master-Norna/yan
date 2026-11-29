@@ -9,8 +9,11 @@ import textwrap
 import urllib.parse
 import urllib.request
 
-ACCOUNTS = ("Master-Norna", "Agent-Yan")
-OWNERS = {name.lower() for name in ACCOUNTS}
+AGENT_ACCOUNT = "Agent-Yan"
+# Only the project and its agent profile are internal. The maintainer is
+# not an attribution identity, and other authors' PRs are equally eligible.
+EXCLUDED_REPOS = ("Master-Norna/yan", "Agent-Yan/Agent-Yan")
+INTERNAL_REPOS = {repo.lower() for repo in EXCLUDED_REPOS}
 DEST = pathlib.Path("assets/readme")
 SVG_HEAD = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 850 326\" role=\"img\" aria-label=\"Upstream contributions\"><style>.card{fill:#fcfbf9;stroke:#e4ded4}.project{fill:#49433d;font:600 13px Arial,sans-serif}.num{fill:#978576;font:11px Arial,sans-serif}.prtitle{fill:#48443e;font:12px Arial,sans-serif}.owner{fill:#978576;font:10px Arial,sans-serif}.fade{stop-color:#fff}.still{display:none}@media(prefers-color-scheme:dark){.card{fill:#1c2025;stroke:#383d45}.project{fill:#e5e0d9}.num,.owner{fill:#bba191}.prtitle{fill:#c7c8c9}.fade{stop-color:#0d1117}}@media(prefers-reduced-motion:reduce){.moving{display:none}.still{display:inline}}</style><defs><clipPath id=\"window\"><rect width=\"850\" height=\"326\"/></clipPath><linearGradient id=\"left\"><stop class=\"fade\" offset=\"0\" stop-opacity=\"1\"/><stop class=\"fade\" offset=\"1\" stop-opacity=\"0\"/></linearGradient><linearGradient id=\"right\"><stop class=\"fade\" offset=\"0\" stop-opacity=\"0\"/><stop class=\"fade\" offset=\"1\" stop-opacity=\"1\"/></linearGradient>"
 MERGE = "<g fill=\"none\" stroke=\"#8250df\" stroke-width=\"1.55\"><circle cx=\"4\" cy=\"3\" r=\"1.75\"/><circle cx=\"4\" cy=\"13\" r=\"1.75\"/><circle cx=\"12\" cy=\"6\" r=\"1.75\"/><path d=\"M4 5v6m1-5c0 3 3 4 5 1\"/></g>"
@@ -20,10 +23,8 @@ MERGE = "<g fill=\"none\" stroke=\"#8250df\" stroke-width=\"1.55\"><circle cx=\"
 COAUTHOR_EMAILS = {
     "352840372+agent-yan@users.noreply.github.com",
     "agent-yan@users.noreply.github.com",
-    "263870076+master-norna@users.noreply.github.com",
-    "master-norna@users.noreply.github.com",
 }
-EXCLUDE_OWNERS = " -user:Master-Norna -user:Agent-Yan"
+EXCLUDE_PROJECT = "".join(f" -repo:{repo}" for repo in EXCLUDED_REPOS)
 CLA = re.compile(r"^(sign the cla|cla signature)", re.I)
 
 
@@ -66,7 +67,7 @@ def search(kind, query, date_field):
 
 
 def external(repo):
-    return repo.split("/")[0].lower() not in OWNERS
+    return repo.lower() not in INTERNAL_REPOS
 
 
 def coauthored(message):
@@ -85,7 +86,7 @@ def coauthored(message):
 
 
 def credited(item):
-    return ((item.get("author") or {}).get("login", "").lower() in OWNERS
+    return ((item.get("author") or {}).get("login", "").lower() == AGENT_ACCOUNT.lower()
             or coauthored(item["commit"]["message"]))
 
 
@@ -115,23 +116,53 @@ PR_LINK = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pul
 COMMIT_LINK = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/commit/([0-9a-f]{40})/?", re.I)
 
 
+def is_original_pr(pr, sha):
+    """Do not treat a downstream sync carrying a copied commit as a contribution."""
+    return sha in (pr.get("merge_commit_sha"), (pr.get("head") or {}).get("sha"))
+
+
+def manual_commit(repo, sha):
+    target = api(f"repos/{repo}")
+    canonical = target["full_name"]
+    if target.get("private") is not False or not external(canonical):
+        raise ValueError(f"Expected a public upstream repository: {repo}")
+    item = api(f"repos/{canonical}/commits/{sha}")
+    if item["sha"].lower() != sha.lower():
+        raise ValueError(f"Expected an exact commit SHA: {sha}")
+    branch = urllib.parse.quote(target["default_branch"], safe="")
+    comparison = api(f"repos/{canonical}/compare/{sha}...{branch}")
+    if comparison["status"] not in ("ahead", "identical"):
+        raise ValueError(f"Commit is not on the default branch: {sha}")
+    for pr in associated_pulls(canonical, sha):
+        if pr.get("merged_at") and is_original_pr(pr, sha):
+            raise ValueError(f"Use the original merged PR URL instead: {pr['html_url']}")
+    title = " ".join(item["commit"]["message"].splitlines()[0].split())
+    if not title or CLA.match(title):
+        raise ValueError(f"Expected an eligible contribution: {sha}")
+    return {"repo": canonical, "sha": sha, "title": title,
+            "url": item["html_url"], "merged": item["commit"]["committer"]["date"]}
+
+
 def apply_overrides(found, overrides):
-    # Manual inclusion is an explicit maintainer decision, not an identity match.
-    # Only canonical public, merged upstream PRs are accepted for publication.
+    # Manual entries cover work not discoverable through public attribution.
     for url in overrides["include"]:
         match = PR_LINK.fullmatch(url)
-        if not match:
-            raise ValueError(f"Expected a GitHub pull request URL: {url}")
-        repo, number = match.groups()
-        pr = api(f"repos/{repo}/pulls/{number}")
-        target = (pr.get("base") or {}).get("repo") or {}
-        if target.get("private") or not target.get("full_name"):
-            raise ValueError(f"Expected a public upstream PR: {url}")
-        row = pr_row(pr, target["full_name"])
-        if not row:
-            raise ValueError(f"Expected an eligible merged upstream PR: {url}")
+        if match:
+            repo, number = match.groups()
+            pr = api(f"repos/{repo}/pulls/{number}")
+            target = (pr.get("base") or {}).get("repo") or {}
+            if target.get("private") is not False or not target.get("full_name"):
+                raise ValueError(f"Expected a public upstream PR: {url}")
+            row = pr_row(pr, target["full_name"])
+            if not row:
+                raise ValueError(f"Expected an eligible merged upstream PR: {url}")
+        else:
+            match = COMMIT_LINK.fullmatch(url)
+            if not match:
+                raise ValueError(f"Expected a GitHub PR or commit URL: {url}")
+            row = manual_commit(*match.groups())
         found[row["url"].lower()] = row
-    # Exclusion wins over either source. Accept canonical PR and commit links.
+    # Exclusion wins over either source.
     for url in overrides["exclude"]:
         if not (PR_LINK.fullmatch(url) or COMMIT_LINK.fullmatch(url)):
             raise ValueError(f"Expected a GitHub PR or commit URL: {url}")
@@ -140,45 +171,39 @@ def apply_overrides(found, overrides):
 
 def collect(overrides=None):
     found = {}
-    for account in ACCOUNTS:
-        for item in search("issues", f"author:{account} is:pr is:merged is:public"
-                           + EXCLUDE_OWNERS, "created"):
-            repo = item["repository_url"].split("/repos/", 1)[1]
-            row = pr_row(item, repo)
-            if row:
-                found[row["url"].lower()] = row
+    # Direct PR authorship by Yan is evidence; no other account is implicit.
+    for item in search("issues", f"author:{AGENT_ACCOUNT} is:pr is:merged is:public"
+                       + EXCLUDE_PROJECT, "created"):
+        repo = item["repository_url"].split("/repos/", 1)[1]
+        row = pr_row(item, repo)
+        if row:
+            found[row["url"].lower()] = row
 
-    # GitHub commit search covers default branches. Search by primary author
-    # and by trailer text independently, then verify identity and de-duplicate.
+    # Search globally, regardless of PR author. Use both the display name
+    # and known public email addresses so a different co-author display
+    # name cannot hide a valid signature. Exact trailer validation follows.
+    queries = (f"author:{AGENT_ACCOUNT}",
+               f'"Co-authored-by" "{AGENT_ACCOUNT}"',
+               *(f'"{email}"' for email in sorted(COAUTHOR_EMAILS)))
     seen = set()
-    for account in ACCOUNTS:
-        for query in (f"author:{account}", f'"Co-authored-by" "{account}"'):
-            for item in search("commits", query + EXCLUDE_OWNERS, "committer-date"):
-                repository = item["repository"]
-                repo, sha = repository["full_name"], item["sha"]
-                key = (repo.lower(), sha)
-                if (key in seen or not external(repo) or repository.get("private")
-                        or repository.get("fork") or not credited(item)):
+    for query in queries:
+        for item in search("commits", query + EXCLUDE_PROJECT, "committer-date"):
+            repository = item["repository"]
+            repo, sha = repository["full_name"], item["sha"]
+            key = (repo.lower(), sha)
+            if (key in seen or not external(repo) or repository.get("private")
+                    or repository.get("fork") or not credited(item)):
+                continue
+            seen.add(key)
+            for pr in associated_pulls(repo, sha):
+                # Retain the original-PR guard: imported historical commits
+                # are not new contributions. Ambiguous cases can be opted in.
+                if not is_original_pr(pr, sha):
                     continue
-                seen.add(key)
-                merged_pulls = []
-                for pr in associated_pulls(repo, sha):
-                    base = pr.get("base") or {}
-                    target = (base.get("repo") or {}).get("full_name", repo)
-                    if pr.get("merged_at"):
-                        merged_pulls.append(pr)
-                        row = pr_row(pr, target)
-                        if row:
-                            found[row["url"].lower()] = row
-                # A default-branch commit not associated with a merged PR is
-                # still a contribution; show it once, as a commit, not a PR.
-                if not merged_pulls:
-                    title = " ".join(item["commit"]["message"].splitlines()[0].split())
-                    if not title or CLA.match(title):
-                        continue
-                    row = {"repo": repo, "sha": sha, "title": title,
-                           "url": item["html_url"],
-                           "merged": item["commit"]["committer"]["date"]}
+                base = pr.get("base") or {}
+                target = (base.get("repo") or {}).get("full_name", repo)
+                row = pr_row(pr, target)
+                if row:
                     found[row["url"].lower()] = row
     apply_overrides(found, overrides if overrides is not None else {"include": [], "exclude": []})
     return sorted(found.values(), key=lambda p: (p["merged"], p["url"]), reverse=True)
@@ -243,7 +268,7 @@ def render_svg(rows):
 
 def render_index(rows):
     lines = ["# Upstream contributions / 上游贡献", "",
-             "Upstream contributions collected from public GitHub records and maintainer-selected PRs. / 言参与的上游贡献，自动发现与人工补录。", ""]
+             "Upstream contributions collected from public GitHub records and maintainer-selected contributions. / 言参与的上游贡献，自动发现与人工补录。", ""]
     for p in rows:
         title = re.sub(r"([\\\[\]<>*_])", r"\\\1", p["title"])
         lines.append(f'- [{p["repo"]} {reference(p)}]({p["url"]}) — {title}')
