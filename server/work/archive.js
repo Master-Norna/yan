@@ -17,7 +17,7 @@ const {
   assertNoEscapingLink
 } = require("./paths.js");
 
-module.exports = function createArchive({ archiveHome, playable, lockFile = createLocks().lockFile }) {
+module.exports = function createArchive({ archiveHome, playable, lockFile = createLocks().lockFile, scratchBusy = () => false }) {
   const failed = error => errorText(error, 300);
   // ---- 卷宗目录：页面上的卷宗即这一目录的视图。列出可见文件与子目录（跳过隐藏项、链接和 WORK_SKIP，受文件与目录合计条目上限约束），收入 / 取出 / 挪动 / 移出都限定在目录内 ----
   const ARCHIVE_LIST_LIMIT = 3000,
@@ -196,9 +196,19 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
     // 草稿根不得借链接指向别处（即使仍在卷宗内，也不能当作草稿递归删）。
     if (stat.isSymbolicLink()) throw Error("草稿目录不能是链接");
     await assertNoEscapingLink(root, target);
-    await fs.promises.rm(target, { recursive: true, force: true, maxRetries: 2 }).catch(error => {
-      throw Error(describeFsError(error, SCRATCH_DIR));
-    });
+    // 整体清理不是删对话：长活可能还在用中间文件，复用租约及后台指令的运行状态。
+    if (!id && scratchBusy()) throw Error("有对话或后台指令正在运行，暂不能清理全部草稿");
+    if (!id) {
+      // 检查与摘下目录之间不让出事件循环。新开工可建立新的草稿根，递归删除只碰摘下的旧目录。
+      const detached = path.join(root, `.yan-scratch-${uniqueStamp()}.tmp`);
+      fs.renameSync(target, detached);
+      await fs.promises.rm(detached, { recursive: true, force: true, maxRetries: 2 }).catch(error => {
+        throw Error(describeFsError(error, detached));
+      });
+    } else
+      await fs.promises.rm(target, { recursive: true, force: true, maxRetries: 2 }).catch(error => {
+        throw Error(describeFsError(error, SCRATCH_DIR));
+      });
     return { cleaned: id || SCRATCH_DIR };
   }, failed);
   // 落在卷宗里的哪一层：dir 为空即根；给了就须在目录之内，不经链接出界

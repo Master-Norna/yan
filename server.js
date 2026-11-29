@@ -185,7 +185,8 @@ const WORK = require("./server/work/index.js")({
   workHome: () => STORE.paths().work,
   storeRoot: () => STORE.paths().root,
   toolEnv: ENV.apply,
-  playable: VIDEO.playable
+  playable: VIDEO.playable,
+  scratchBusy: () => CHATS.working() > 0 || WORK.backgroundRunning()
 });
 // 技能：照 Claude Code 的 SKILL.md 写法，只认存储根/技能一处（见 server/skills.js）；随言带来的几份在 skills/，头一回列技能时拷进去
 // （YAN_BUILTIN_SKILLS 给空串即不带，测试桥接用）

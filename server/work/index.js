@@ -16,7 +16,7 @@ const createFiles = require("./files.js");
 const createFind = require("./find.js");
 const createIntent = require("./intent.js");
 
-module.exports = function createWork({ archiveHome, workHome, storeRoot = () => "", toolEnv, playable }) {
+module.exports = function createWork({ archiveHome, workHome, storeRoot = () => "", toolEnv, playable, scratchBusy = () => false }) {
   // ---- 执事模式：给模型一个工作目录，能跑指令、读写文件 ----
   // 指令用本机 shell 在工作目录内起跑；结构化文件工具默认只及目录内，可否访问目录外由权限档位与 roam 一同决定。
   // 请求带 sandbox: true 时做静态筛查并过滤指令环境；macOS 严档在系统有 sandbox-exec 时还限制子进程写盘（见 shell.js）。
@@ -259,7 +259,7 @@ module.exports = function createWork({ archiveHome, workHome, storeRoot = () => 
       ...createFiles(work),
       ...createFind(work),
       ...createIntent(work),
-      ...createArchive({ archiveHome, playable, lockFile })
+      ...createArchive({ archiveHome, playable, lockFile, scratchBusy })
     }
   };
 };
