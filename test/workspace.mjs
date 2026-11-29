@@ -45,7 +45,7 @@ writeFileSync(`${ROOT}/子夹/深.md`, "# 深一层\n");
 
 const wordNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const sheetNS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-const wordPart = `<w:document xmlns:w="${wordNS}"><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>原文字</w:t></w:r></w:p></w:body></w:document>`;
+const wordPart = `<w:document xmlns:w="${wordNS}"><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>原</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>文字</w:t></w:r></w:p></w:body></w:document>`;
 const sheetPart = `<worksheet xmlns="${sheetNS}"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>0</v></c><c r="C1"><f>1+1</f><v>2</v></c><c r="D1"><v>10</v></c></row></sheetData></worksheet>`;
 const sharedPart = '<sst xmlns="' + sheetNS + '" count="2" uniqueCount="1"><si><t>共享原值</t></si></sst>';
 writeFileSync(ROOT + "/编辑.docx", officeZipFixture({ "word/document.xml": wordPart, "word/styles.xml": "<styles/>" }));
@@ -356,11 +356,15 @@ const officeOpen = async name => {
   await evalJs("document.querySelector(" + JSON.stringify('[data-work-file$="/' + name + '"]') + ").click(); true");
   await waitFor('!!document.querySelector("[data-work-edit]")');
   await evalJs('document.querySelector("[data-work-edit]").click(); true');
-  await waitFor('!!document.querySelector("[data-office-field]")');
+  await waitFor('!!document.querySelector("[data-office-field][contenteditable]")');
+  check(
+    "Office 原地编辑沿用文档预览，不另列输入框",
+    await evalJs('!!document.querySelector("#fileViewerStage .file-viewer-text [data-office-field]") && !document.querySelector(".work-office-editor")')
+  );
 };
 const officeSet = async (index, value) => {
   await evalJs(
-    `(() => {const el=document.querySelectorAll("[data-office-field]")[${index}]; el.value=${JSON.stringify(value)}; el.dispatchEvent(new Event("input",{bubbles:true})); return true;})()`
+    `(() => {const el=document.querySelectorAll("[data-office-field]")[${index}]; el.focus(); el.textContent=${JSON.stringify(value)}; el.dispatchEvent(new Event("input",{bubbles:true})); return true;})()`
   );
 };
 const officeSave = async () => {
@@ -371,13 +375,23 @@ const officeSave = async () => {
   await waitFor('!document.querySelector(".work-tab.on .work-dirty-dot")');
 };
 await officeOpen("编辑.docx");
+check(
+  "同样式 Word run 连成一个编辑面",
+  await evalJs('document.querySelectorAll("[data-office-field]").length === 1 && document.querySelector("strong [data-office-field]")?.textContent === "原文字"')
+);
 await officeSet(0, "改后的文字 & < >");
 await officeSave();
 const word = readOffice("编辑.docx", readFileSync(ROOT + "/编辑.docx"))["word/document.xml"];
-check("Word 原地修改并保留加粗属性", /改后的文字 &amp; &lt; (?:&gt;|>)/.test(word) && /<w:b(?:\s|\/|>)/.test(word));
+check("Word 原地修改并保留加粗属性", /改<\/w:t>[\s\S]*?后的文字 &amp; &lt; (?:&gt;|>)/.test(word) && /<w:b(?:\s|\/|>)/.test(word));
 await evalJs('document.querySelector("[data-work-edit]").click(); true');
+await waitFor('!document.querySelector("[data-office-field]") && document.querySelector("#fileViewerStage strong")?.textContent === "改后的文字 & < >"');
 await officeOpen("编辑.xlsx");
-check("公式单元格不进入编辑列表", await evalJs('document.querySelectorAll("[data-office-field]").length===3'));
+check(
+  "公式单元格仍在表里但不可编辑",
+  await evalJs(
+    'document.querySelectorAll("[data-office-field]").length === 3 && document.querySelector(".viewer-sheet th:nth-child(3)")?.textContent === "2" && !document.querySelector(".viewer-sheet th:nth-child(3) [contenteditable]")'
+  )
+);
 await officeSet(0, "独立新值");
 await officeSet(2, "42");
 await officeSave();
@@ -400,7 +414,7 @@ await officeOpen("保真.odt");
 check(
   "ODT 段落读得出 text:s 里的首尾与连续空格",
   await evalJs(
-    `document.querySelectorAll("[data-office-field]").length === 2 && document.querySelectorAll("[data-office-field]")[1].value === "  Alpha   Beta  "`
+    `document.querySelectorAll("[data-office-field]").length === 2 && (document.querySelectorAll("[data-office-field]")[1].focus(), document.querySelectorAll("[data-office-field]")[1].textContent === "  Alpha   Beta  ")`
   )
 );
 await officeSet(0, "  Alpha   Beta  ");
@@ -413,7 +427,7 @@ check(
 );
 await evalJs('document.querySelector("[data-work-edit]").click(); true');
 await officeOpen("保真.odt");
-check("ODT 存回后再打开仍是同一串空格", await evalJs(`document.querySelectorAll("[data-office-field]")[0].value === "  Alpha   Beta  "`));
+check("ODT 存回后再打开仍是同一串空格", await evalJs(`(document.querySelectorAll("[data-office-field]")[0].focus(), document.querySelectorAll("[data-office-field]")[0].textContent === "  Alpha   Beta  ")`));
 await evalJs('document.querySelector("[data-work-edit]").click(); true');
 
 // ODS：矩阵公式的结果格没有 table:formula，却也是公式的一部分；整张表不开放，普通表照常可改。
@@ -421,7 +435,7 @@ await officeOpen("矩阵.ods");
 check(
   "含矩阵公式的表不进入编辑列表",
   await evalJs(
-    `document.querySelectorAll("[data-office-field]").length === 1 && document.querySelector("[data-office-field]").value === "普通值"`
+    `document.querySelectorAll("[data-office-field]").length === 1 && document.querySelector("[data-office-field]").textContent === "普通值"`
   )
 );
 await officeSet(0, "改过的普通值");

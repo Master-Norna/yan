@@ -399,7 +399,7 @@ function docxSourceModel(doc) {
   return model;
 }
 // docx：正文按块走（段落、表格，内容控件等容器往里钻）；标题认样式名（styles.xml 里的 heading n / Title，中文版 Word 的样式 id 是数字）
-function docxMarkdown(documentXml, stylesXml, relsXml, numberingXml) {
+function docxMarkdown(documentXml, stylesXml, relsXml, numberingXml, sourceMark = null) {
   const doc = parseXml(documentXml),
     source = docxSourceModel(doc),
     styleNames = new Map(),
@@ -457,9 +457,14 @@ function docxMarkdown(documentXml, stylesXml, relsXml, numberingXml) {
       numId = ownId !== undefined ? ownId : inherited?.numId,
       depth = ownLevel !== undefined ? Number(ownLevel) || 0 : (inherited?.ilvl ?? 0),
       mark = numId && numId !== "0" ? listMark(numId, depth) : "";
-    const segments = (source.get(p) || []).map(({ node: run }) => {
-      const rp = xmlKids(run, "rPr")[0];
-      return { text: runText(run), bold: !level && flag(rp && xmlKids(rp, "b")[0]), italic: flag(rp && xmlKids(rp, "i")[0]) };
+    const segments = (source.get(p) || []).map(({ node: run, source: id }) => {
+      const rp = xmlKids(run, "rPr")[0],
+        text = runText(run);
+      return {
+        text: sourceMark ? sourceMark("word/document.xml", id, text) : text,
+        bold: !level && flag(rp && xmlKids(rp, "b")[0]),
+        italic: flag(rp && xmlKids(rp, "i")[0])
+      };
     });
     // 段首的记号转义施在原字上（施在拼好的「**…**」上会把加粗本身转掉）
     const first = segments.find(seg => seg.text.trim());
@@ -479,7 +484,11 @@ function docxMarkdown(documentXml, stylesXml, relsXml, numberingXml) {
   };
   const cellText = cell =>
     xmlDeep(cell, "p")
-      .map(p => (source.get(p) || []).map(({ node }) => runText(node)).join(""))
+      .map(p =>
+        (source.get(p) || [])
+          .map(({ node, source: id }) => (sourceMark ? sourceMark("word/document.xml", id, runText(node)) : runText(node)))
+          .join("")
+      )
       .join(" ");
   const out = [];
   const walk = node => {
@@ -638,7 +647,7 @@ function xlsxNumber(raw, numFmtId, code, date1904) {
   if (date || clock) return xlsxTimeText(number, bare, date1904, elapsed, date);
   return bare ? raw : xlsxGeneral(raw);
 }
-function xlsxMarkdown(entries) {
+function xlsxMarkdown(entries, mark = null) {
   const oversized = new Set(entries.tooLarge || []),
     skippedSheets = new Set([...oversized].filter(name => /^xl\/worksheets\/sheet\d+\.xml$/.test(name))),
     omit = name => t`（文档内部一份太大，未能列出：${name}）`;
@@ -677,7 +686,9 @@ function xlsxMarkdown(entries) {
   return sheets
     .map(({ name, file }, i) => {
       if (skippedSheets.has(file)) return `## ${name}\n\n${omit(file)}`;
-      const rows = xmlDeep(parseXml(entries.get(file)), "row").map(row => {
+      const doc = parseXml(entries.get(file)),
+        ids = new Map(xmlDeep(doc, "c").map((cell, index) => [cell, String(index)]));
+      const rows = xmlDeep(doc, "row").map(row => {
         const cells = [];
         let next = 0;
         for (const cell of xmlKids(row, "c")) {
@@ -689,7 +700,7 @@ function xlsxMarkdown(entries) {
             formula = xmlKids(cell, "f")[0]?.textContent || "";
           next = at + 1;
           if (at >= MD_TABLE_COLS) continue;
-          cells[at] =
+          const shown =
             type === "s"
               ? (shared[Number(value)] ?? "")
               : type === "inlineStr"
@@ -708,6 +719,14 @@ function xlsxMarkdown(entries) {
                       type === "str" || type === "e"
                       ? value
                       : xlsxNumber(value, format, styles.codes.get(format), date1904);
+          cells[at] = mark
+            ? mark(
+                file,
+                ids.get(cell),
+                shown,
+                !type || type === "n" ? raw => xlsxNumber(raw, format, styles.codes.get(format), date1904) : null
+              )
+            : shown;
         }
         return Array.from(cells, cell => cell ?? "");
       });
@@ -731,17 +750,27 @@ function xlsxMarkdown(entries) {
     .join("\n\n");
 }
 // ODF（odt / ods / odp）：content.xml 里标题、段落、列表、表格、演示页各归其位
-function odfMarkdown(contentXml) {
-  const out = [];
+function odfSourceMap(doc) {
+  const ids = new Map();
+  for (const name of ["p", "h", "table-cell"]) xmlDeep(doc, name).forEach((node, i) => ids.set(node, name + ":" + i));
+  return ids;
+}
+function odfMarkdown(contentXml, mark = null, sheet = false) {
+  const doc = parseXml(contentXml),
+    ids = odfSourceMap(doc),
+    out = [];
   let pages = 0;
   // 每一层用过的记号宽度：子项要缩进到父项记号之后那一列（同 docx、pptx）
   const seen = [];
-  const text = node => node.textContent.replace(/\s+/g, " ").trim();
+  const text = node => {
+    const value = node.textContent.replace(/\s+/g, " ").trim();
+    return mark && !sheet ? mark("content.xml", ids.get(node), value) : value;
+  };
   const repeat = (node, name) => Math.min(50, Number(node.getAttribute(name)) || 1);
   // 列表的编号也挂在样式上（text:list 的 text:style-name → office:automatic-styles 里的 text:list-style）：
   // list-level-style-number 是有序、list-level-style-bullet 是项目符号，按 text:level 分层
   const listStyles = new Map();
-  for (const style of xmlDeep(parseXml(contentXml), "list-style")) {
+  for (const style of xmlDeep(doc, "list-style")) {
     const byLevel = new Map();
     for (const level of style.children) {
       const at = Number(level.getAttribute("text:level")) || 1;
@@ -791,9 +820,13 @@ function odfMarkdown(contentXml) {
       } else if (name === "table") {
         const rows = [];
         for (const row of xmlDeep(child, "table-row")) {
-          const cells = xmlKids(row, "table-cell").flatMap(cell =>
-            Array(repeat(cell, "table:number-columns-repeated")).fill(xmlKids(cell, "p").map(text).join(" "))
-          );
+          const cells = [...row.children]
+            .filter(cell => ["table-cell", "covered-table-cell"].includes(cell.localName))
+            .flatMap(cell => {
+              const value = xmlKids(cell, "p").map(text).join(" "),
+                count = repeat(cell, "table:number-columns-repeated");
+              return Array(count).fill(mark && sheet && count === 1 ? mark("content.xml", ids.get(cell), value) : value);
+            });
           if (cells.some(Boolean)) for (let i = 0; i < repeat(row, "table:number-rows-repeated"); i++) rows.push(cells);
         }
         const table = mdTable(rows);
@@ -812,7 +845,7 @@ function odfMarkdown(contentXml) {
       } else walk(child, depth, inheritedListStyle);
     }
   };
-  const body = xmlDeep(parseXml(contentXml), "body")[0];
+  const body = xmlDeep(doc, "body")[0];
   if (body) walk(body);
   return out.filter(Boolean).join("\n\n");
 }
@@ -875,7 +908,7 @@ async function unzipDocument(bytes, wanted) {
   if (entries.tooLarge?.length) throw Error(t`文档内部有一份太大（${entries.tooLarge[0]}），本机没能抽出正文`);
   return entries;
 }
-async function extractZipDocumentText(extension, bytes) {
+async function extractZipDocumentText(extension, bytes, mark = null) {
   if (extension === "docx") {
     const entries = await unzipDocument(bytes, name =>
         /^word\/(document|styles|numbering|footnotes|endnotes)\.xml$|^word\/_rels\/document\.xml\.rels$/.test(name)
@@ -892,7 +925,7 @@ async function extractZipDocumentText(extension, bytes) {
         )
         .flat()
         .filter(Boolean);
-    return `${entries.has("word/document.xml") ? docxMarkdown(entries.get("word/document.xml"), entries.get("word/styles.xml"), entries.get("word/_rels/document.xml.rels"), entries.get("word/numbering.xml")) : ""}${notes.length ? `\n\n---\n\n${notes.join("\n\n")}` : ""}`;
+    return `${entries.has("word/document.xml") ? docxMarkdown(entries.get("word/document.xml"), entries.get("word/styles.xml"), entries.get("word/_rels/document.xml.rels"), entries.get("word/numbering.xml"), mark) : ""}${notes.length ? `\n\n---\n\n${notes.join("\n\n")}` : ""}`;
   }
   if (extension === "pptx") return (await extractPptxSlides(bytes)).pages.join("\n\n");
   if (extension === "xlsx")
@@ -901,8 +934,9 @@ async function extractZipDocumentText(extension, bytes) {
         /^xl\/(sharedStrings|styles|workbook)\.xml$|^xl\/_rels\/workbook\.xml\.rels$|^xl\/(worksheets|drawings)\/(_rels\/)?(sheet|drawing)\d+\.xml(\.rels)?$/.test(
           name
         )
-      )
+      ),
+      mark
     );
   const entries = await unzipDocument(bytes, name => name === "content.xml");
-  return entries.get("content.xml") ? odfMarkdown(entries.get("content.xml")) : "";
+  return entries.get("content.xml") ? odfMarkdown(entries.get("content.xml"), mark, extension === "ods") : "";
 }

@@ -1,5 +1,5 @@
 // Office 编辑只暴露可独立写回的文字与单元格，不将抽出的 Markdown 当原件。
-/** @typedef {{part:string,label:string,value:string,related:string[],source?:string,set:(value:string)=>void}} OfficeField */
+/** @typedef {{part:string,label:string,value:string,related:string[],source?:string,group?:string,set:(value:string)=>void}} OfficeField */
 // ODF 的空白不按 XML 原样显示：段落首尾的空白与连续空格会被折叠，额外的空格要用 <text:s text:c="n"/>
 // 表示（ODF 1.3 §6.1.2–6.1.3）。读只认由纯文字与 text:s 组成的段落——文字里带首尾/连续空格、tab、
 // 换行或别的元素就返回 null，不开放这一段，免得把显示值读歪；写把空格一律编成 text:s，文字节点里不留空格，
@@ -39,11 +39,11 @@ function officeEditorModel(parts, extension) {
   /** @type {OfficeField[]} */
   const fields = [];
   let chars = 0;
-  const add = (part, label, value, set, related = [], source = undefined) => {
+  const add = (part, label, value, set, related = [], source = undefined, group = undefined) => {
     if (/[\u0000-\u001f]/.test(value)) return;
     chars += value.length;
     if (fields.length >= 2000 || chars > 200000) throw Error(t("可编辑项目过多，请使用本机程序"));
-    fields.push({ part, label, value, set, related, source });
+    fields.push({ part, label, value, set, related, source, group });
   };
   const simpleText = node => node && !node.children.length && !/[\u0000-\u001f]/.test(node.textContent);
   const replaceText = (node, value) => {
@@ -69,7 +69,15 @@ function officeEditorModel(parts, extension) {
       for (const run of runs) {
         const node = run.editable;
         if (!node) continue;
-        add(part, t("段落") + " " + i + " · " + run.ordinal, node.textContent, value => replaceText(node, value), [], run.source);
+        add(
+          part,
+          t("段落") + " " + i + " · " + run.ordinal,
+          node.textContent,
+          value => replaceText(node, value),
+          [],
+          run.source,
+          i + ":" + (xmlKids(run.node, "rPr")[0]?.outerHTML || "")
+        );
       }
     }
   } else if (extension === "xlsx") {
@@ -119,7 +127,7 @@ function officeEditorModel(parts, extension) {
       // 数组/数据表公式的覆盖范围可能含无 f 的缓存格；整张表留给原程序，避免把缓存格当数据格。
       if (xmlDeep(doc, "f").some(f => ["array", "dataTable"].includes(f.getAttribute("t")))) continue;
       if (xmlDeep(doc, "sheetProtection").length) continue;
-      for (const cell of xmlDeep(doc, "c")) {
+      for (const [index, cell] of xmlDeep(doc, "c").entries()) {
         const ref = cell.getAttribute("r"),
           kind = cell.getAttribute("t") || "n",
           v = xmlKids(cell, "v")[0];
@@ -144,7 +152,8 @@ function officeEditorModel(parts, extension) {
               v.textContent = requireNumber(value);
               recalc();
             },
-            related
+            related,
+            String(index)
           );
         } else if (kind === "s" && v && /^\d+$/.test(v.textContent)) {
           const item = strings[Number(v.textContent)],
@@ -166,7 +175,8 @@ function officeEditorModel(parts, extension) {
               shared.documentElement.removeAttribute("uniqueCount");
               recalc();
             },
-            [...related, sharedPart]
+            [...related, sharedPart],
+            String(index)
           );
         } else if (kind === "inlineStr") {
           const item = xmlKids(cell, "is")[0],
@@ -180,7 +190,8 @@ function officeEditorModel(parts, extension) {
                 replaceText(node, value);
                 recalc();
               },
-              related
+              related,
+              String(index)
             );
         }
       }
@@ -194,12 +205,13 @@ function officeEditorModel(parts, extension) {
       officeNS = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
     const body = doc.getElementsByTagNameNS(officeNS, "body")[0];
     if (!body) throw Error(t("此文档没有可安全编辑的内容"));
+    const ids = odfSourceMap(doc);
     if (extension === "odt") {
       const paragraphs = [...body.getElementsByTagNameNS(textNS, "*")].filter(node => ["p", "h"].includes(node.localName));
       for (const [i, node] of paragraphs.entries()) {
         const value = odfText(node);
         if (value !== null && !inside(node, ["tracked-changes", "annotation", "section"]))
-          add(part, t("段落") + " " + (i + 1), value, value => setOdfText(node, value));
+          add(part, t("段落") + " " + (i + 1), value, value => setOdfText(node, value), [], ids.get(node));
       }
     } else {
       for (const table of body.getElementsByTagNameNS(tableNS, "table")) {
@@ -240,12 +252,19 @@ function officeEditorModel(parts, extension) {
               const label = (table.getAttributeNS(tableNS, "name") || "") + " · " + xlsxRef(c, r),
                 text = odfText(node);
               if (kind === "string" && !cell.hasAttributeNS(officeNS, "string-value"))
-                add(part, label, text, value => setOdfText(node, value));
+                add(part, label, text, value => setOdfText(node, value), [], ids.get(cell));
               else if (kind === "float" && number(node.textContent) && node.textContent === cell.getAttributeNS(officeNS, "value"))
-                add(part, label, node.textContent, value => {
-                  node.textContent = requireNumber(value);
-                  cell.setAttributeNS(officeNS, "office:value", value);
-                });
+                add(
+                  part,
+                  label,
+                  node.textContent,
+                  value => {
+                    node.textContent = requireNumber(value);
+                    cell.setAttributeNS(officeNS, "office:value", value);
+                  },
+                  [],
+                  ids.get(cell)
+                );
             }
             c += count;
           }
@@ -280,4 +299,89 @@ function officeEditorChanges(parts, extension, values) {
     output[part] = xml;
   }
   return output;
+}
+
+
+// 抽取时暂记可编辑节点的标识，走原有预览渲染，再在文字节点中换回原字。
+// 标识来自同一份 XML 快照，不根据显示文字或表头猜测写回位置。
+async function officeInlinePreview(reader, name, parts, extension, fields) {
+  const bytes = new Uint8Array(await (await reader.blob()).arrayBuffer()),
+    snapshot = await unzipDocument(bytes, path => Object.hasOwn(parts, path));
+  for (const [path, xml] of Object.entries(parts))
+    if (snapshot.get(path) !== String(xml).replace(/^\uFEFF/, ""))
+      throw Error(t("原文件已被修改，未覆盖；请保留编辑稿，确认原件后再改"));
+  const prefix = "YANFIELD" + crypto.randomUUID().replace(/-/g, "") + "X",
+    bySource = new Map(fields.map((field, index) => [field.part + "#" + field.source, index])),
+    /** @type {Map<number, {shown:string,format:((value:string)=>string)|null}>} */
+    marks = new Map();
+  const mark = (part, source, shown, format = null) => {
+    const index = bySource.get(part + "#" + source);
+    if (index === undefined || marks.has(index)) return shown;
+    marks.set(index, { shown: String(shown), format });
+    return prefix + index + "Z";
+  };
+  const text = await extractZipDocumentText(extension, bytes, mark);
+  if (text.length > MAX_EXTRACTED_CHARS) throw Error(t("可编辑项目过多，请使用本机程序"));
+  const html = await fileViewerBody(reader, name, "doc", viewerRevision, { text: trimExtractedText(text), bytes }),
+    template = document.createElement("template"),
+    pattern = new RegExp(prefix + "(\\d+)Z", "g");
+  template.innerHTML = html;
+  // 文档正文可能有 Markdown 内嵌 HTML；只认本次抽取后由我们建立的索引。
+  for (const el of template.content.querySelectorAll("[data-office-field], [contenteditable]")) {
+    el.removeAttribute("data-office-field");
+    el.removeAttribute("contenteditable");
+  }
+  const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT),
+    nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  /** @type {{indices:number[],shown:string,format:((value:string)=>string)|null}[]} */
+  const groups = [];
+  const used = new Set();
+  for (const node of nodes) {
+    const value = node.textContent,
+      matches = [...value.matchAll(pattern)];
+    if (!matches.length) continue;
+    if (node.parentElement?.closest("a, .katex, .math-block, script, style, button, textarea, select"))
+      throw Error(t("此文档没有可安全编辑的内容"));
+    const fragment = document.createDocumentFragment();
+    let at = 0;
+    for (let i = 0; i < matches.length; i++) {
+      const match = matches[i],
+        index = Number(match[1]),
+        indices = [index];
+      if (!marks.has(index) || used.has(index)) throw Error(t("此文档没有可安全编辑的内容"));
+      fragment.append(document.createTextNode(value.slice(at, match.index)));
+      at = match.index + match[0].length;
+      // Word 中相邻且同样式的 run 合成一个编辑面；仍按原 run 分别写回。
+      while (fields[index].group && matches[i + 1]?.index === at) {
+        const next = Number(matches[i + 1][1]);
+        if (fields[next]?.group !== fields[index].group || used.has(next) || !marks.has(next)) break;
+        indices.push(next);
+        at += matches[++i][0].length;
+      }
+      for (const key of indices) used.add(key);
+      const shown = indices.map(key => marks.get(key).shown).join(""),
+        span = document.createElement("span");
+      span.dataset.officeField = String(groups.length);
+      span.className = "work-office-inline";
+      span.textContent = shown;
+      fragment.append(span);
+      groups.push({ indices, shown, format: marks.get(index).format });
+    }
+    fragment.append(document.createTextNode(value.slice(at)));
+    node.parentNode.replaceChild(fragment, node);
+  }
+  if (!groups.length || template.innerHTML.includes(prefix)) throw Error(t("此文档没有可安全编辑的内容"));
+  return { html: template.innerHTML, groups };
+}
+function officeInlineValues(indices, original, value) {
+  if (indices.map(i => original[i]).join("") === value) return indices.map(i => original[i]);
+  const chars = Array.from(String(value));
+  let at = 0;
+  return indices.map((index, i) => {
+    const end = i === indices.length - 1 ? chars.length : Math.min(chars.length, at + Array.from(String(original[index])).length),
+      text = chars.slice(at, end).join("");
+    at = end;
+    return text;
+  });
 }

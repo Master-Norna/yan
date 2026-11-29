@@ -751,7 +751,7 @@ function slideViewerHtml(pages, ratio, note, format, canvases = [], titles = [],
     )}</div>${step(t`下一页`, 1, "›")}<span class="viewer-slide-count" data-viewer-slide-count aria-live="polite">1 / ${pages.length}</span></nav></div>`;
 }
 
-async function fileViewerBody(reader, name, kind, revision = viewerRevision) {
+async function fileViewerBody(reader, name, kind, revision = viewerRevision, prepared = null) {
   if (kind === "image") return `<img class="file-viewer-image" src="${escapeHtml(reader.url())}" alt="${escapeHtml(name)}">`;
   // PDF 交给浏览器自带的阅读器；卷宗的响应带 CSP: sandbox，脚本不会以本站身份运行
   if (kind === "pdf") return `<iframe class="file-viewer-frame" src="${escapeHtml(reader.url())}" title="${escapeHtml(name)}"></iframe>`;
@@ -824,14 +824,14 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision) {
     // 退回上传时抽下的那一份（附件有，卷宗里的没有）。文中的图照抽出的路再从原件里取（见 withZipImages）。
     // 原件照 Blob 读成字节直接用，不再经 data: URL 转一趟 base64（大文档编一遍解一遍，纯属白耗）。
     // 抽过的正文按原件的「修改时刻 + 大小」留几份：同一份再打开不必重抽，原件改过则照新抽
-    let bytes = null;
+    let bytes = prepared?.bytes || null;
     const sort = fileKind(name).name,
       stamp = String(reader.stamp || ""),
       // 名字不够：同名的两件（两层的 README.md）大小与时刻恰好一样也少见，但地址各有各的
-      cacheKey = stamp ? `${reader.url?.() || name}|${stamp}` : "",
+      cacheKey = !prepared && stamp ? `${reader.url?.() || name}|${stamp}` : "",
       cached = cacheKey ? docTextCache.get(cacheKey) : null,
       readBytes = async () => new Uint8Array(await (await reader.blob()).arrayBuffer());
-    let doc = cached;
+    let doc = prepared ? { text: prepared.text } : cached;
     if (!doc)
       try {
         bytes = await readBytes();
