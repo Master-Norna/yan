@@ -40,6 +40,7 @@ function newChat() {
   rememberScrollPosition();
   pendingAttachments = [];
   pendingProfileId = "";
+  pendingPresetId = null;
   currentId = null;
   editingMessageId = null;
   view = "chat";
