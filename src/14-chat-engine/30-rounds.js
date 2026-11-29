@@ -518,7 +518,8 @@ function accountUsage(profile, assistant, requestMessages, tally, kind = "main")
       : tally.usage.total_tokens;
   if (!(consumed > 0)) return;
   const remaining = consumed - tally.spent;
-  const live = remaining > 0 ? spendTokens(profile, remaining, kind, tally.storeScope) : profiles().find(p => p.id === profile.id) || profile;
+  const live =
+    remaining > 0 ? spendTokens(profile, remaining, kind, tally.storeScope) : profiles().find(p => p.id === profile.id) || profile;
   assistant.tokenCount = consumed;
   assistant.tokenEstimated = tally.estimated || fellBack;
   if (quotaExhausted(live)) toast(t("此答写毕，余墨已尽；换个模型可续"));
