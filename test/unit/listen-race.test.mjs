@@ -46,7 +46,7 @@ test("A 还没读完就换到 B：A 迟到的结果不覆盖喇叭", async () =>
   }
 });
 
-test("读曲期间不把新曲身份交给旧播放器，失败后仍可重新加载", async () => {
+test("读曲期间不把新曲身份交给旧播放器，失败后仍可重新加载", async t => {
   const audio = {
     dataset: {},
     addEventListener() {},
@@ -61,18 +61,24 @@ test("读曲期间不把新曲身份交给旧播放器，失败后仍可重新�
     "listenLoad",
     "listenToggle",
     "track: () => listenTrack",
+    "target: () => listenTarget()",
+    "doc: () => document",
     "setup: (el, old) => { listenTrack = old; document.querySelector = () => el; listenSync = listenRenderPage = () => {}; listenPageLive = () => false; toast = () => {}; }"
   ]);
+  const query = x.doc().querySelector;
+  t.after(() => (x.doc().querySelector = query));
   const old = { key: "old", url: "old" };
   x.setup(audio, old);
   let reject;
   const next = { key: "next", url: "blob:next", bytes: () => new Promise((_resolve, fail) => (reject = fail)) };
   const loading = x.listenLoad(next);
   assert.equal(x.track(), null);
+  assert.equal(x.target(), next);
   assert.equal(audio.src, "");
   reject(Error("failed"));
   await loading;
   assert.equal(x.track(), null);
+  assert.equal(x.target(), null);
   await x.listenLoad({ key: "next", url: "http://local/next.wav" });
   assert.equal(x.track().key, "next");
   assert.equal(audio.src, "http://local/next.wav");
@@ -116,4 +122,12 @@ test("声纹缓存按原件身份和版本核对，解码失败不缓存", async
   };
   assert.equal(await x.listenPeaks(broken), null);
   assert.equal(x.cache().has("broken"), false);
+
+  let finishOld;
+  const older = { ...a, cacheKey: "old", bytes: () => new Promise(resolve => (finishOld = resolve)) };
+  const oldDecode = x.listenPeaks(older);
+  await x.listenPeaks(b);
+  finishOld(new ArrayBuffer(8));
+  await oldDecode;
+  assert.equal(x.cache().get(a.key).key, "v2");
 });
