@@ -44,3 +44,44 @@ test("未递送的多份引文回到草稿时均保留", () => {
   assert.match(draft.text, /> 引文一\n\n改一/);
   assert.match(draft.text, /> 引文二\n\n改二/);
 });
+
+for (const forced of [false, true]) {
+  test(`补言${forced ? "立即递送保留尾字" : "自然落点仍裁掉尾字"}`, async () => {
+    const f = load([
+      "createRoundInbox",
+      "newTally",
+      "runRounds",
+      `install: (inbox, forced) => {
+        requestJob = () => inbox;
+        readReply = async (_p, _h, _signal, _o, target, _r, open) => {
+          open();
+          if (inbox.queue.length) {
+            target.content = "一句。尾字";
+            if (forced) sendSupplementNow();
+            else inbox.round.abort();
+            throw new DOMException("已停止", "AbortError");
+          }
+          target.content += "续写";
+        };
+        deliverSupplements = async job => { job.queue = []; };
+        spendTokens = renderQuota = () => {};
+      }`
+    ]);
+    const inbox = f.createRoundInbox(),
+      target = { id: "a", content: "" },
+      history = [{ role: "user", content: "问" }];
+    inbox.queue.push({ user: { content: "补言" } });
+    f.install(inbox, forced);
+    await f.runRounds(target, history, {
+      profile: { id: "p" },
+      conversation: { id: "c" },
+      host: target,
+      signal: inbox.controller.signal,
+      overrides: { tools: null },
+      tally: f.newTally(),
+      inbox
+    });
+    assert.equal(history[1].content, forced ? "一句。尾字" : "一句。");
+    assert.equal(target.content, forced ? "一句。尾字\n\n续写" : "一句。\n\n续写");
+  });
+}
