@@ -3,6 +3,7 @@
 // 改动前 broken 只数 error / skipped，holdHelper 收成的 interrupted 不计入，本文件是红的。
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { load } from "./harness.mjs";
 
 test("帮手断了之后行迹摘要重写：不再写「后台进行中」，改为中辍等人续", () => {
@@ -66,4 +67,65 @@ test("结果被挤出记录（evicted）也一样：同是不会再有回报的�
   const evicted = f.settledDigest(message);
   assert.notEqual(evicted, running, "结果没能留住也要重写，别让模型以为它还在跑");
   assert.match(evicted, /结果没能留住/);
+});
+
+test("待批步骤因停止或中断收束时，行迹摘要按实写「已止 / 已中断」，不误报「用户跳过」", () => {
+  const f = load(["settleSteps", "settledDigest", "helperTrail"]);
+  const pendingStop = { id: "c1", name: "run_command", title: "npm test", status: "pending", arguments: "{}" };
+  const pendingDrop = { id: "c2", name: "mcp_config", title: "改 demo", status: "pending", arguments: "{}" };
+  const declined = { id: "c3", name: "run_command", title: "rm -rf tmp", status: "skipped", skipped: true, result: "", arguments: "{}" };
+  const keepDeclined = {
+    id: "c4",
+    name: "run_command",
+    title: "git push",
+    status: "skipped",
+    skipped: true,
+    result: "守未准 · 算力",
+    arguments: "{}"
+  };
+  f.settleSteps({ steps: [pendingStop] }, "已止");
+  f.settleSteps({ steps: [pendingDrop] }, "已中断");
+
+  const stopDigest = f.settledDigest({ steps: [pendingStop] });
+  assert.match(stopDigest, /→ 已止$/);
+  assert.doesNotMatch(stopDigest, /用户跳过/);
+
+  const dropDigest = f.settledDigest({ steps: [pendingDrop] });
+  assert.match(dropDigest, /→ 已中断$/);
+  assert.doesNotMatch(dropDigest, /用户跳过/);
+
+  assert.match(f.settledDigest({ steps: [declined] }), /→ 用户跳过$/);
+  assert.match(f.settledDigest({ steps: [keepDeclined] }), /→ 守未准 · 算力$/);
+
+  const trail = f.helperTrail([
+    {
+      id: "d1",
+      status: "stopped",
+      result: "已止",
+      sub: { task: "跑测试", content: "", steps: [pendingStop, pendingDrop, declined, keepDeclined] }
+    }
+  ]);
+  assert.match(trail, /npm test → 已止/);
+  assert.match(trail, /改 demo → 已中断/);
+  assert.match(trail, /rm -rf tmp → 用户跳过/);
+  assert.match(trail, /git push → 守未准 · 算力/);
+
+  const EN = createRequire(import.meta.url)("../../i18n/en.js");
+  globalThis.YAN_EN = EN;
+  try {
+    const en = load(["helperTrail"]);
+    const enTrail = en.helperTrail([
+      {
+        id: "d1",
+        status: "stopped",
+        result: "已止",
+        sub: { task: "run tests", content: "", steps: [pendingStop, pendingDrop, declined] }
+      }
+    ]);
+    assert.match(enTrail, /npm test → Stopped/);
+    assert.match(enTrail, /改 demo → Interrupted/);
+    assert.match(enTrail, /rm -rf tmp → 用户跳过/);
+  } finally {
+    delete globalThis.YAN_EN;
+  }
 });

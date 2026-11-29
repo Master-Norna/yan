@@ -122,6 +122,11 @@ await save({
   ]
 });
 
+await send("Page.navigate", { url: `${PAGE}preview.html` });
+await sleep(400);
+await evalJs(
+  `localStorage.setItem("yan-chat-v1", JSON.stringify({ version: 5, settings: { name: "测", theme: "light", inkMotion: "off", mode: "work", activeProfileId: "p1", pendingWorkdir: ${JSON.stringify(ROOT)}, commandPolicyDefault: "auto", autoTitle: false }, profiles: [{ id: "p1", source: "custom", name: "假模型", model: "fake", baseUrl: "http://127.0.0.1:8798/v1", apiKey: "k", temperature: 0.7, maxTokens: 8192, quota: "100k", usedTokens: 0, systemPrompt: "" }], conversations: [], library: [], drafts: {} })); true`
+);
 await send("Page.navigate", { url: PAGE });
 await waitFor(`!!document.querySelector('[data-conversation="refresh-branch"]')`, 10000);
 await evalJs(`document.querySelector('[data-conversation="refresh-branch"] .history-open').click(); true`);
@@ -147,7 +152,18 @@ check(
   await workState()
 );
 
-// 同答再改同一件：开着的 diff 要换到新的一笔
+// 同答再改同一件：走真实工具完成触发的 workRefreshAfterTools → workQueueRefresh → workRefresh → workPaintOpenDiff，不靠切面强刷
+await evalJs(`document.querySelector("#newChat").click(); __yanState().settings.pendingWorkdir = ${JSON.stringify(ROOT)}; true`);
+await waitFor(`!document.querySelector("#welcome").classList.contains("hidden") && !!document.querySelector("#welcomeInput")`, 8000);
+await evalJs(
+  `document.querySelector("#welcomeInput").value = "WORK_DIFF_REFRESH"; document.querySelector("#welcomeInput").dispatchEvent(new Event("input")); document.querySelector("#welcome .send-trigger").click(); true`
+);
+await waitFor(
+  `document.querySelector("#welcome").classList.contains("hidden") && document.querySelector(".message.assistant")?.dataset.status === "streaming"`,
+  8000
+);
+await evalJs(`document.querySelector('#stageWork [data-work-mode="changes"]').click(); true`);
+await waitFor(`document.querySelector("#workStrips").textContent.includes("b.md")`, 12000);
 await evalJs(
   `[...document.querySelectorAll("#workStrips [data-work-file]")].find(el => el.dataset.workFile.endsWith("/b.md")).click(); true`
 );
@@ -156,21 +172,14 @@ await waitFor(
   8000
 );
 check("diff 先显示这一答的第一笔", await evalJs(`${stepNotes} === 1`));
-await evalJs(
-  `(() => {
-    const c = __yanState().conversations.find(c => c.id === "refresh-branch");
-    c.messages[1].steps.push(${JSON.stringify(step("s3", "edit_file", "b.md", 2, 1))});
-    document.querySelector('#stageWork [data-work-mode="search"]').click();
-    document.querySelector('#stageWork [data-work-mode="changes"]').click();
-    return true;
-  })()`
-);
-await waitFor(`${stepNotes} === 2`, 8000).catch(() => {});
+await fetch("http://127.0.0.1:8798/work-refresh-release");
+await waitFor(`${stepNotes} === 2`, 12000);
 check(
-  "同答再次改同一件时，开着的 diff 跟着换新",
+  "同答再次改同一件时，开着的 diff 自动跟着换新",
   await evalJs(`${stepNotes} === 2`),
   await evalJs(`document.querySelector("#fileViewerStage").textContent.slice(0, 160)`)
 );
+await waitFor(`document.querySelector(".message.assistant")?.dataset.status === "complete"`, 10000);
 
 // 冷读接回：另存的帮手行迹取回来之后，工作区要补上帮手改的件
 await evalJs(`document.querySelector('[data-conversation="refresh-cold"] .history-open').click(); true`);
