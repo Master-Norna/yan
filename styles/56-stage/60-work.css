@@ -662,35 +662,21 @@
   overflow: auto;
 }
 
-.work-office-editor {
-  width: 100%;
-  max-width: 850px;
-  margin: 0 auto;
-  padding: 12px;
-}
-.work-office-editor > p {
-  font-size: var(--fs-small);
-  color: var(--ink-3);
-  margin: 0 0 14px;
-}
-.work-office-editor label {
-  display: grid;
-  grid-template-columns: minmax(78px, 1fr) minmax(0, 4fr);
-  gap: 10px;
-  align-items: center;
-  margin: 0 0 6px;
-}
-.work-office-editor label > span {
-  font-size: var(--fs-small);
-  color: var(--ink-3);
+.work-office-inline {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
+  cursor: text;
+  outline: none;
 }
-.work-office-editor input {
-  min-width: 0;
-  width: 100%;
-  color: var(--ink);
-  background: var(--paper-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-s);
-  padding: 5px 8px;
+.work-office-inline:empty {
+  display: inline-block;
+  min-width: 0.6em;
+}
+.work-office-inline:focus {
+  outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 1px;
+}
+.viewer-sheet .work-office-inline {
+  display: block;
+  min-width: 1em;
 }

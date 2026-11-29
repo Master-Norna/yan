@@ -49,7 +49,7 @@ const work = {
 };
 
 // 编辑稿留在本页内存，切换页签、浏览器、对话不会抹去未保存的字。
-/** @type {Map<string, {scope:{workdir:string,path:string,roam:boolean}, base:string, text:string, sig:string, saving:boolean, sent?:string, office?:{parts:Record<string,string>, extension:string, labels:string[]}}>} */
+/** @type {Map<string, {scope:{workdir:string,path:string,roam:boolean}, base:string, text:string, sig:string, saving:boolean, sent?:string, office?:{parts:Record<string,string>, extension:string, original:string, preview:Awaited<ReturnType<typeof officeInlinePreview>>, position?:ReturnType<typeof workOfficePosition>}}>} */
 const workDrafts = new Map();
 function workDirty(path) {
   const draft = workDrafts.get(path);
@@ -65,30 +65,68 @@ function workRenderEditor(tab, trigger = null) {
   const draft = workDrafts.get(tab.path);
   if (!draft) return;
   if (draft.office) {
-    const values = JSON.parse(draft.text);
-    showInFileViewer(
-      tab.path.split("/").pop(),
-      '<div class="work-office-editor"><p>' +
-        escapeHtml(t("仅可修改列出的文字与单元格；公式、复杂结构及其他内容保持原样。")) +
-        "</p>" +
-        draft.office.labels
-          .map(
-            (label, index) =>
-              `<label><span>${escapeHtml(label)}</span><input type="text" maxlength="200000" class="work-file-editor-field" data-office-field="${index}" value="${escapeHtml(values[index])}"></label>`
-          )
-          .join("") +
-        "</div>",
-      trigger,
-      t("览"),
-      "stage"
-    );
-    $("#fileViewerStage .work-office-editor").addEventListener("input", event => {
-      const input = /** @type {HTMLInputElement} */ (event.target);
-      if (!input.matches("[data-office-field]")) return;
-      values[Number(input.dataset.officeField)] = input.value;
-      draft.text = JSON.stringify(values);
-      workPaintTabs();
-    });
+    const values = JSON.parse(draft.text),
+      original = JSON.parse(draft.office.original),
+      preview = draft.office.preview,
+      position = draft.office.position;
+    showInFileViewer(tab.path.split("/").pop(), preview.html, trigger, t("览"), "stage");
+    viewerSource = { file: tab.path };
+    $("#fileViewerOpen").classList.remove("hidden");
+    const stage = $("#fileViewerStage"),
+      note = stage.querySelector(".file-viewer-note");
+    if (note) {
+      $("#fileViewerNote").textContent = note.getAttribute("data-head") || "";
+      note.classList.add("moved");
+    }
+    for (const field of stage.querySelectorAll("[data-office-field]")) {
+      const el = /** @type {HTMLElement} */ (field),
+        group = preview.groups[Number(el.dataset.officeField)],
+        raw = () => group.indices.map(i => values[i]).join(""),
+        initial = group.indices.map(i => original[i]).join(""),
+        display = () => (raw() === initial ? group.shown : group.format ? group.format(raw()) : raw());
+      el.contentEditable = "plaintext-only";
+      el.spellcheck = false;
+      el.setAttribute("role", "textbox");
+      el.setAttribute("aria-label", t("编辑"));
+      el.textContent = display();
+      // 单元格日期、百分比等在未聚焦时仍照格式显示，聚焦才露出原值。
+      el.addEventListener("focus", () => {
+        const text = raw();
+        if (el.textContent === text) return;
+        el.textContent = text;
+        // 换掉原文本节点会把选区留在编辑格外；把插入点放回原值末尾。
+        document.getSelection()?.collapse(el.firstChild || el, text.length);
+      });
+      el.addEventListener("mousedown", event => {
+        // 首次点格式值时由 focus 安放光标，不让浏览器再按旧文字的落点改写选区。
+        if (event.button !== 0 || document.activeElement === el || el.textContent === raw()) return;
+        event.preventDefault();
+        el.focus({ preventScroll: true });
+      });
+      el.addEventListener("blur", () => {
+        if (el.textContent !== display()) el.textContent = display();
+      });
+      el.addEventListener("beforeinput", event => {
+        const input = /** @type {InputEvent} */ (event);
+        if (["insertParagraph", "insertLineBreak", "insertFromDrop"].includes(input.inputType)) input.preventDefault();
+      });
+      el.addEventListener("paste", event => {
+        const paste = /** @type {ClipboardEvent} */ (event);
+        paste.preventDefault();
+        const value = paste.clipboardData?.getData("text/plain").replace(/[\u0000-\u001f]/g, " ");
+        if (value) document.execCommand("insertText", false, value);
+      });
+      el.addEventListener("input", () => {
+        const text = el.textContent.replace(/[\u0000-\u001f]/g, " ");
+        if (text !== el.textContent) el.textContent = text;
+        if (text === raw()) return;
+        officeInlineValues(group.indices, original, text).forEach((value, i) => (values[group.indices[i]] = value));
+        draft.text = JSON.stringify(values);
+        workPaintTabs();
+      });
+    }
+    renderEnhancements(stage);
+    workRestoreOfficePosition(position);
     return;
   }
   showInFileViewer(
@@ -105,6 +143,28 @@ function workRenderEditor(tab, trigger = null) {
     workPaintTabs();
   });
 }
+function workOfficePosition() {
+  const stage = $("#fileViewerStage"),
+    sheet = stage.querySelector("[data-viewer-tab].active"),
+    panel = stage.querySelector(".viewer-sheet:not(.hidden)");
+  return { top: stage.scrollTop, left: stage.scrollLeft, sheet: sheet?.getAttribute("data-viewer-tab"), sheetLeft: panel?.scrollLeft || 0 };
+}
+function workRememberOfficePosition() {
+  const tab = work.tabs[work.active],
+    draft = tab && !tab.diff && workDrafts.get(tab.path);
+  if (draft?.office && viewerHost === "stage" && viewerSource?.file === tab.path && $("#fileViewerStage [data-office-field]")) {
+    draft.office.position = workOfficePosition();
+  }
+}
+function workRestoreOfficePosition(position) {
+  if (!position) return;
+  const stage = $("#fileViewerStage");
+  if (position.sheet != null) stage.querySelector(`[data-viewer-tab="${CSS.escape(position.sheet)}"]`)?.click();
+  const panel = stage.querySelector(".viewer-sheet:not(.hidden)");
+  if (panel) panel.scrollLeft = position.sheetLeft;
+  stage.scrollTop = position.top;
+  stage.scrollLeft = position.left;
+}
 async function workToggleEditor() {
   const tab = work.tabs[work.active];
   if (!workCanEdit(tab)) return;
@@ -113,8 +173,10 @@ async function workToggleEditor() {
     if (draft.saving) return;
     if (workDirty(tab.path) && !(await askConfirm({ title: t("放弃未保存的修改？"), ok: t("放弃") }))) return;
     if (work.tabs[work.active] !== tab || workDrafts.get(tab.path) !== draft || draft.saving) return;
+    const position = draft.office ? workOfficePosition() : null;
     workDrafts.delete(tab.path);
-    workActivate(work.active);
+    await workActivate(work.active);
+    if (work.tabs[work.active] === tab && viewerHost === "stage" && viewerSource?.file === tab.path) workRestoreOfficePosition(position);
     return;
   }
   const scope = { workdir: work.root, path: tab.path, roam: false };
@@ -126,14 +188,18 @@ async function workToggleEditor() {
     if (typeof data.sig !== "string" || !data.sig) throw Error(t("取回失败"));
     if (office) {
       const { fields } = officeEditorModel(data.parts, extension),
-        text = JSON.stringify(fields.map(field => field.value));
+        text = JSON.stringify(fields.map(field => field.value)),
+        reader = await viewerReader({ file: tab.path }),
+        preview = await officeInlinePreview(reader, tab.path.split("/").pop(), data.parts, extension, fields);
+      if (!work.open || work.tabs[work.active] !== tab || workDrafts.has(tab.path) || viewerHost !== "stage") return;
+      const position = workOfficePosition();
       workDrafts.set(tab.path, {
         scope,
         base: text,
         text,
         sig: data.sig,
         saving: false,
-        office: { parts: data.parts, extension, labels: fields.map(field => field.label) }
+        office: { parts: data.parts, extension, original: text, preview, position }
       });
     } else {
       if (typeof data.text !== "string") throw Error(t("取回失败"));
@@ -141,7 +207,7 @@ async function workToggleEditor() {
     }
     tab.pinned = true;
     workActivate(work.active);
-    $("#fileViewerStage .work-file-editor, #fileViewerStage .work-file-editor-field")?.focus();
+    $("#fileViewerStage .work-file-editor")?.focus({ preventScroll: true });
   } catch (error) {
     toast(t`打开失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
   }
@@ -238,6 +304,7 @@ function workLeave() {
 function workCloseViewer() {
   const viewer = $("#fileViewer");
   if (!viewer?.classList?.contains("in-stage") || !isShown("#fileViewer")) return;
+  workRememberOfficePosition();
   closeFileViewer();
 }
 /** 选一处目录：系统的选夹子窗（与卷宗「收入文件」同一个口，见 server/work/picker.js） */
@@ -722,6 +789,7 @@ function workPaint() {
 function workActivate(index, trigger = null) {
   const tab = work.tabs[index];
   if (!tab || !work.open) return;
+  workRememberOfficePosition();
   work.active = index;
   workPaint();
   if (tab.diff) {
@@ -729,7 +797,7 @@ function workActivate(index, trigger = null) {
     if (!message) return;
     showInFileViewer(t`${tab.path} · 这一答的改动`, workDiffHtml(message, tab.path), trigger, t("览"), "stage");
   } else if (workDrafts.has(tab.path)) workRenderEditor(tab, trigger);
-  else void openFileViewer({ file: tab.path }, "", trigger, "stage", tab.raw);
+  else return openFileViewer({ file: tab.path }, "", trigger, "stage", tab.raw);
 }
 // 单击只占一张临时页签；双击固定后，才为下一次查看留出新的临时页签。
 function workOpenPath(path, trigger = null, pin = false, diff = work.mode === "changes") {

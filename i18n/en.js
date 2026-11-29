@@ -13,6 +13,7 @@ var YAN_EN = {
   没有匹配内容: "No matches",
   段落: "Paragraph",
   "可编辑项目过多，请使用本机程序": "Too many editable items; use a local application",
+  "可编辑内容超出预览范围，请使用本机程序": "Editable content exceeds the preview range; use a local application",
   此文档没有可安全编辑的内容: "This document has no safely editable content",
   数字单元格只能输入有效数字: "Enter a valid number in this cell",
   文档编辑不支持控制字符或换行: "Control characters and line breaks are not supported in document fields",

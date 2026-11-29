@@ -247,6 +247,8 @@ const closeViewer = () => evalJs(`document.querySelector("#fileViewerClose").cli
 
 await open("报告.docx");
 await shot("doc-preview-docx.png");
+const wordBorder = await evalJs(`getComputedStyle(document.querySelector("#fileViewerStage .markdown td")).borderLeftWidth`);
+check("Word 的普通文档表格仍用三线表", wordBorder === "0px");
 const docx = JSON.parse(
   await evalJs(
     `(s => JSON.stringify({ firstBold: s.querySelector("p strong")?.textContent, h1: s.querySelector("h1")?.textContent, inline: [...s.querySelectorAll("p")].find(p => p.textContent.startsWith("控糖"))?.querySelector("strong")?.textContent, list: [...s.querySelectorAll("ul li")].map(li => li.textContent), ordered: [...s.querySelectorAll("ol li")].map(li => li.textContent), lists: s.querySelectorAll("ul").length, digits: [...s.querySelectorAll("p")].some(p => p.textContent === "1. 不是列表，只是以数字起头"), img: [...s.querySelectorAll("img")].map(i => i.alt + "|" + i.src.slice(0, 14) + "|" + i.naturalWidth), emf: s.textContent.includes("[图片 image2.emf 预览不了]"), table: [...s.querySelectorAll("table td")].map(td => td.textContent).join(","), open: !!s.querySelector("[data-viewer-open]") }))(document.querySelector("#fileViewerStage"))`
@@ -291,6 +293,11 @@ await closeViewer();
 
 await open("数据.xlsx");
 await shot("doc-preview-xlsx.png");
+const workbookGrid = await evalJs(`(() => {
+  const cell = document.querySelector("#fileViewerStage .viewer-sheet td"), css = getComputedStyle(cell);
+  return css.borderLeftStyle === "solid" && css.borderRightWidth === "1px" && css.borderBottomWidth === "1px";
+})()`);
+check("工作簿网格有横竖边界", workbookGrid);
 const sheet = JSON.parse(
   await evalJs(
     `(s => JSON.stringify({ tabs: [...s.querySelectorAll("[data-viewer-tab]")].map(b => b.textContent), head: [...s.querySelectorAll('[data-viewer-panel="0"] th')].map(n => n.textContent), rows: [...s.querySelectorAll('[data-viewer-panel="0"] tbody tr')].map(tr => [...tr.querySelectorAll("td")].map(td => td.textContent)), second: s.querySelector('[data-viewer-panel="1"]').classList.contains("hidden"), img: [...s.querySelectorAll('[data-viewer-panel="0"] img')].map(i => i.parentElement.textContent + "|" + i.src.slice(0, 14)) }))(document.querySelector("#fileViewerStage"))`

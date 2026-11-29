@@ -45,12 +45,39 @@ writeFileSync(`${ROOT}/子夹/深.md`, "# 深一层\n");
 
 const wordNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const sheetNS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-const wordPart = `<w:document xmlns:w="${wordNS}"><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>原文字</w:t></w:r></w:p></w:body></w:document>`;
+const wordPart = `<w:document xmlns:w="${wordNS}"><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>原</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>文字</w:t></w:r></w:p></w:body></w:document>`;
 const sheetPart = `<worksheet xmlns="${sheetNS}"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>0</v></c><c r="C1"><f>1+1</f><v>2</v></c><c r="D1"><v>10</v></c></row></sheetData></worksheet>`;
 const sharedPart = '<sst xmlns="' + sheetNS + '" count="2" uniqueCount="1"><si><t>共享原值</t></si></sst>';
 writeFileSync(ROOT + "/编辑.docx", officeZipFixture({ "word/document.xml": wordPart, "word/styles.xml": "<styles/>" }));
 writeFileSync(ROOT + "/编辑.xlsx", officeZipFixture({ "xl/worksheets/sheet1.xml": sheetPart, "xl/sharedStrings.xml": sharedPart }));
 // ODF 的空白要靠 text:s 表示（ODF 1.3 §6.1.2–6.1.3）：首尾与连续空格直接写成文字会被折叠。
+const widePart = `<worksheet xmlns="${sheetNS}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>左侧可编辑</t></is></c><c r="AO1" t="inlineStr"><is><t>第 41 列也可编辑</t></is></c></row></sheetData></worksheet>`;
+writeFileSync(ROOT + "/宽表.xlsx", officeZipFixture({ "xl/worksheets/sheet1.xml": widePart }));
+
+const boundPart = `<w:document xmlns:w="${wordNS}"><w:body><w:p><w:r><w:t>左侧</w:t></w:r><w:bookmarkStart w:id="1" w:name="keep"/><w:r><w:t>书签内</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p><w:p><w:r><w:t>前文</w:t></w:r><w:commentRangeStart w:id="2"/><w:r><w:t>批注内</w:t></w:r><w:commentRangeEnd w:id="2"/></w:p></w:body></w:document>`;
+writeFileSync(ROOT + "/锚点.docx", officeZipFixture({ "word/document.xml": boundPart }));
+writeFileSync(
+  ROOT + "/具名表.xlsx",
+  officeZipFixture({
+    "xl/worksheets/Revenue.xml": `<worksheet xmlns="${sheetNS}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>具名部件中的格</t></is></c></row></sheetData></worksheet>`,
+    "xl/workbook.xml": `<workbook xmlns="${sheetNS}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="收入" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    "xl/_rels/workbook.xml.rels": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/Revenue.xml"/></Relationships>`
+  })
+);
+
+// 和其它工作区夹具一起写，放在首次 Page.navigate 之前。
+const percentBook = "格式输入.xlsx",
+  percentSheet = "xl/worksheets/sheet2.xml";
+const percentSheetXml = cell => `<worksheet xmlns="${sheetNS}"><sheetData><row r="1">${cell}</row></sheetData></worksheet>`;
+writeFileSync(
+  `${ROOT}/${percentBook}`,
+  officeZipFixture({
+    "xl/worksheets/sheet1.xml": percentSheetXml('<c r="A1"><v>1</v></c>'),
+    [percentSheet]: percentSheetXml('<c r="A1" s="1"><v>0.125</v></c>'),
+    "xl/styles.xml": `<styleSheet xmlns="${sheetNS}"><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="10"/></cellXfs></styleSheet>`
+  })
+);
+
 const odtNS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"';
 const odtPart =
   `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${odtNS}><office:body><office:text>` +
@@ -356,11 +383,17 @@ const officeOpen = async name => {
   await evalJs("document.querySelector(" + JSON.stringify('[data-work-file$="/' + name + '"]') + ").click(); true");
   await waitFor('!!document.querySelector("[data-work-edit]")');
   await evalJs('document.querySelector("[data-work-edit]").click(); true');
-  await waitFor('!!document.querySelector("[data-office-field]")');
+  await waitFor('!!document.querySelector("[data-office-field][contenteditable]")');
+  check(
+    "Office 原地编辑沿用文档预览，不另列输入框",
+    await evalJs(
+      '!!document.querySelector("#fileViewerStage .file-viewer-text [data-office-field]") && !document.querySelector(".work-office-editor")'
+    )
+  );
 };
 const officeSet = async (index, value) => {
   await evalJs(
-    `(() => {const el=document.querySelectorAll("[data-office-field]")[${index}]; el.value=${JSON.stringify(value)}; el.dispatchEvent(new Event("input",{bubbles:true})); return true;})()`
+    `(() => {const el=document.querySelectorAll("[data-office-field]")[${index}]; el.focus(); el.textContent=${JSON.stringify(value)}; el.dispatchEvent(new Event("input",{bubbles:true})); return true;})()`
   );
 };
 const officeSave = async () => {
@@ -371,13 +404,27 @@ const officeSave = async () => {
   await waitFor('!document.querySelector(".work-tab.on .work-dirty-dot")');
 };
 await officeOpen("编辑.docx");
+check(
+  "同样式 Word run 连成一个编辑面",
+  await evalJs(
+    'document.querySelectorAll("[data-office-field]").length === 1 && document.querySelector("strong [data-office-field]")?.textContent === "原文字"'
+  )
+);
 await officeSet(0, "改后的文字 & < >");
 await officeSave();
 const word = readOffice("编辑.docx", readFileSync(ROOT + "/编辑.docx"))["word/document.xml"];
-check("Word 原地修改并保留加粗属性", /改后的文字 &amp; &lt; (?:&gt;|>)/.test(word) && /<w:b(?:\s|\/|>)/.test(word));
+check("Word 原地修改并保留加粗属性", /改<\/w:t>[\s\S]*?后的文字 &amp; &lt; (?:&gt;|>)/.test(word) && /<w:b(?:\s|\/|>)/.test(word));
 await evalJs('document.querySelector("[data-work-edit]").click(); true');
+await waitFor(
+  '!document.querySelector("[data-office-field]") && document.querySelector("#fileViewerStage strong")?.textContent === "改后的文字 & < >"'
+);
 await officeOpen("编辑.xlsx");
-check("公式单元格不进入编辑列表", await evalJs('document.querySelectorAll("[data-office-field]").length===3'));
+check(
+  "公式单元格仍在表里但不可编辑",
+  await evalJs(
+    'document.querySelectorAll("[data-office-field]").length === 3 && document.querySelector(".viewer-sheet th:nth-child(3)")?.textContent === "2" && !document.querySelector(".viewer-sheet th:nth-child(3) [contenteditable]")'
+  )
+);
 await officeSet(0, "独立新值");
 await officeSet(2, "42");
 await officeSave();
@@ -400,7 +447,7 @@ await officeOpen("保真.odt");
 check(
   "ODT 段落读得出 text:s 里的首尾与连续空格",
   await evalJs(
-    `document.querySelectorAll("[data-office-field]").length === 2 && document.querySelectorAll("[data-office-field]")[1].value === "  Alpha   Beta  "`
+    `document.querySelectorAll("[data-office-field]").length === 2 && (document.querySelectorAll("[data-office-field]")[1].focus(), document.querySelectorAll("[data-office-field]")[1].textContent === "  Alpha   Beta  ")`
   )
 );
 await officeSet(0, "  Alpha   Beta  ");
@@ -413,7 +460,12 @@ check(
 );
 await evalJs('document.querySelector("[data-work-edit]").click(); true');
 await officeOpen("保真.odt");
-check("ODT 存回后再打开仍是同一串空格", await evalJs(`document.querySelectorAll("[data-office-field]")[0].value === "  Alpha   Beta  "`));
+check(
+  "ODT 存回后再打开仍是同一串空格",
+  await evalJs(
+    `(document.querySelectorAll("[data-office-field]")[0].focus(), document.querySelectorAll("[data-office-field]")[0].textContent === "  Alpha   Beta  ")`
+  )
+);
 await evalJs('document.querySelector("[data-work-edit]").click(); true');
 
 // ODS：矩阵公式的结果格没有 table:formula，却也是公式的一部分；整张表不开放，普通表照常可改。
@@ -421,7 +473,7 @@ await officeOpen("矩阵.ods");
 check(
   "含矩阵公式的表不进入编辑列表",
   await evalJs(
-    `document.querySelectorAll("[data-office-field]").length === 1 && document.querySelector("[data-office-field]").value === "普通值"`
+    `document.querySelectorAll("[data-office-field]").length === 1 && document.querySelector("[data-office-field]").textContent === "普通值"`
   )
 );
 await officeSet(0, "改过的普通值");
@@ -435,6 +487,100 @@ check(
     /<table:table-cell[^>]*office:value="2"[^>]*><text:p>2<\/text:p>/.test(ods),
   ods.slice(0, 600)
 );
+
+// 预览省去右侧的安全格时，不能挂出看似完整、实际漏格的编辑态。
+await evalJs(`document.querySelector('[data-work-file$="/宽表.xlsx"]').click(); true`);
+await waitFor(
+  `document.querySelector("#fileViewerName").textContent === "宽表.xlsx" && document.querySelector("#fileViewerStage .viewer-sheet")?.textContent.includes("左侧可编辑")`
+);
+await evalJs('document.querySelector("[data-work-edit]").click(); true');
+await waitFor('document.querySelector("[data-office-field], #toast:not(.hidden)")');
+check(
+  "宽表有未映射的安全格时保持只读，并说明需用本机程序",
+  await evalJs(`!document.querySelector("[data-office-field]") && document.querySelector("#toast").textContent.includes("超出预览范围")`)
+);
+
+await officeOpen("锚点.docx");
+check("同样式 Word 文字不跨书签或批注边界合并", await evalJs(`document.querySelectorAll("[data-office-field]").length === 4`));
+await officeSet(0, "新增左侧");
+await officeSet(2, "新增前文");
+await officeSave();
+const anchored = readOffice("锚点.docx", readFileSync(ROOT + "/锚点.docx"))["word/document.xml"];
+check(
+  "保存后书签和批注仍覆盖原来的文字",
+  /<w:bookmarkStart[^>]*\/><w:r><w:t>书签内<\/w:t><\/w:r><w:bookmarkEnd/.test(anchored) &&
+    /<w:commentRangeStart[^>]*\/><w:r><w:t>批注内<\/w:t><\/w:r><w:commentRangeEnd/.test(anchored),
+  anchored
+);
+
+await officeOpen("具名表.xlsx");
+check(
+  "工作簿按关系打开并编辑非 sheetN 文件名的表",
+  await evalJs(
+    `document.querySelector(".viewer-tabs .active")?.textContent === "收入" && document.querySelector("[data-office-field]").textContent === "具名部件中的格"`
+  )
+);
+await officeSet(0, "收入更新");
+await officeSave();
+check(
+  "具名部件写回原 XML 文件",
+  readOffice("具名表.xlsx", readFileSync(ROOT + "/具名表.xlsx"))["xl/worksheets/Revenue.xml"].includes("收入更新")
+);
+
+// 放在 officeOpen / officeSave 定义之后。
+{
+  const mouseClick = async (selector, right = false) => {
+    const point = await evalJs(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return { x: x + (${right} ? width - 2 : width / 2), y: y + height / 2 };
+    })()`);
+    await send("Input.dispatchMouseEvent", { ...point, type: "mousePressed", button: "left", clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { ...point, type: "mouseReleased", button: "left", clickCount: 1 });
+  };
+  const keyPress = async (key, code, windowsVirtualKeyCode, modifiers = 0, text = "") => {
+    const event = { key, code, windowsVirtualKeyCode, modifiers };
+    await send("Input.dispatchKeyEvent", { ...event, type: text ? "keyDown" : "rawKeyDown", ...(text && { text }) });
+    await send("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
+  };
+  const tab = '#fileViewerStage [data-viewer-tab="1"]',
+    field = '#fileViewerStage [data-viewer-panel="1"] [data-office-field]';
+  const fieldText = `document.querySelector(${JSON.stringify(field)})?.textContent`;
+  await officeOpen(percentBook);
+  await mouseClick(tab);
+  check("百分比格未聚焦时显示格式值", await evalJs(`${fieldText} === "12.50%"`));
+  // 点在未聚焦显示的右缘（换成原值后这里已超出文字）。
+  await mouseClick(field, true);
+  check("真点击百分比格露出原值", await evalJs(`${fieldText} === "0.125" && document.activeElement.matches(${JSON.stringify(field)})`));
+  // 第一次点进格就直接敲数字，不手动修正选区、不派发合成 input。
+  await keyPress("8", "Digit8", 56, 0, "8");
+  const dirty = '!!document.querySelector(".work-tab.on .work-dirty-dot")';
+  // 鼠标可在换过文本后再定位插入点；不把位置钉死在字符串末尾。
+  const typed = await evalJs(fieldText),
+    inserted = typed !== "0.125" && typed?.replace("8", "") === "0.125";
+  check("首次点进百分比格后，真实按键立即改值并标脏", inserted && (await evalJs(dirty)), typed);
+  await keyPress("s", "KeyS", 83, process.platform === "darwin" ? 4 : 2);
+  await waitFor(`!(${dirty})`);
+  const saved = readOffice(percentBook, readFileSync(`${ROOT}/${percentBook}`));
+  check(
+    "真实保存快捷键把百分比原值写回磁盘",
+    inserted && saved[percentSheet].includes(`<c r="A1" s="1"><v>${typed}</v></c>`),
+    saved[percentSheet]
+  );
+
+  await mouseClick("#stageWorkBtn");
+  await waitFor('document.querySelector("#stageWork").classList.contains("hidden")');
+  await mouseClick("#stageWorkBtn");
+  await waitFor(`!document.querySelector("#stageWork").classList.contains("hidden") && !!document.querySelector(${JSON.stringify(field)})`);
+  check(
+    "切去浏览器再返回仍在第二张工作表",
+    await evalJs(
+      `document.querySelector(${JSON.stringify(tab)})?.classList.contains("active") && document.querySelector(${JSON.stringify(field)}).getClientRects().length > 0`
+    )
+  );
+  await evalJs('document.querySelector("[data-work-edit]").click(); true');
+  await waitFor('!document.querySelector("[data-office-field]")');
+}
 
 check("全程没有页面异常", await evalJs(`window.__yanExceptions.length === 0`), await evalJs(`JSON.stringify(window.__yanExceptions)`));
 close();

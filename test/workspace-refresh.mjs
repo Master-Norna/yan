@@ -171,8 +171,16 @@ await waitFor(
   `/这一答的改动/.test(document.querySelector("#fileViewerName")?.textContent || "") && !!document.querySelector("#fileViewerStage .change-diff")`,
   8000
 );
+await waitFor(`${stepNotes} === 1`, 8000);
 check("diff 先显示这一答的第一笔", await evalJs(`${stepNotes} === 1`));
-await fetch("http://127.0.0.1:8798/work-refresh-release");
+// 第一笔已显示不等于假模型已收到下一轮；409 表示尚未挂起，只有成功放行才会发第二笔。
+const releaseSignal = AbortSignal.timeout(12000);
+for (;;) {
+  const release = await fetch("http://127.0.0.1:8798/work-refresh-release", { signal: releaseSignal });
+  if (release.ok) break;
+  if (release.status !== 409) throw Error(`第二笔编辑放行失败：HTTP ${release.status}`);
+  await sleep(120);
+}
 await waitFor(`${stepNotes} === 2`, 12000);
 check(
   "同答再次改同一件时，开着的 diff 自动跟着换新",
