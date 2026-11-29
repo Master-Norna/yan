@@ -31,7 +31,7 @@ function openStage() {
     void workRefresh();
   }
   // 浏览器早开着、看台却没连上的（桥接重启过、浏览器是别处起的）：开时再找一回
-  if (!stage.ws) void stageLocate();
+  void stageLocate();
   clearInterval(stage.poll);
   stage.poll = window.setInterval(() => {
     if (document.hidden) return;
@@ -110,9 +110,15 @@ function stageConfig() {
   return (
     configs[stageServer()] ||
     Object.values(configs).find(
-      config => config.stage || (config.args || []).some(arg => /playwright|^--(config|user-data-dir|cdp-endpoint)\b/.test(String(arg)))
+      config =>
+        !config.disabled && (config.stage || (config.args || []).some(arg => /playwright|^--(user-data-dir|cdp-endpoint)\b/.test(String(arg))))
     )
   );
+}
+// 配置身份与调试口一起认，不能把旧浏览器当成刚换的服务。
+function stageServiceKey() {
+  const config = stageConfig();
+  return config ? JSON.stringify([stageServer(), config]) : "";
 }
 // 问桥接时递的那个服务：游目自己的递几项选择（桥接拼成整条），别的递参数与目录
 function stageService() {
