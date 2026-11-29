@@ -60,3 +60,20 @@ test("复用结果时请示的答案跟着走，摘要不写成「用户未作�
   assert.match(f.TOOLS.get("ask_user").digest(reused), /清简/);
   assert.doesNotMatch(f.TOOLS.get("ask_user").digest(reused), /未作答/);
 });
+
+test("工具缓存也要核对这一轮的白名单与 MCP 身份", () => {
+  const f = load(["toolUnavailable", "toolCacheKey", "TOOLS"]);
+  const name = "test_cache";
+  const tool = { name, label: name, cache: true, mcpIdentity: "old", run: () => ({ ok: true, content: "", display: "" }) };
+  f.TOOLS.set(name, tool);
+  const step = { name, arguments: "{}" };
+  const ctx = { conversation: { id: "c" }, offered: new Set([name]), offeredMcp: new Map([[name, "old"]]) };
+  assert.equal(f.toolUnavailable(step, ctx), null);
+  const oldKey = f.toolCacheKey(step);
+  ctx.offered.clear();
+  assert.equal(f.toolUnavailable(step, ctx).display, "此处未提供");
+  ctx.offered.add(name);
+  tool.mcpIdentity = "new";
+  assert.equal(f.toolUnavailable(step, ctx).display, "工具已变");
+  assert.notEqual(f.toolCacheKey(step), oldKey);
+});
