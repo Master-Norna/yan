@@ -2,6 +2,8 @@
 // 只读不改，零依赖（用运行言的 Node 即可跑）。错——言认不出或会用错——退出码 1；提醒——未必错、值得看一眼——退出码 0
 import fs from "node:fs";
 import path from "node:path";
+import frontmatter from "./frontmatter.cjs";
+const { parseSkill, skillHead } = frontmatter;
 
 const dir = path.resolve(process.argv[2] || ".");
 const errors = [],
@@ -17,38 +19,9 @@ if (!fs.existsSync(main)) {
 }
 const text = fs.readFileSync(main, "utf8").replace(/^﻿/, "");
 
-// 头部：只认用得着的几种写法——key: 值、引号里的值、| 与 > 的块、缩进续行。用于检查常见写法，不是桥接解析器的完整复刻
-const head = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
-const meta = {};
-if (!head) errors.push("开头没有 --- 包起的头部（name、description）");
-else {
-  const lines = head[1].split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const kv = /^([A-Za-z][\w-]*):[ \t]*(.*)$/.exec(lines[i]);
-    if (!kv) continue;
-    let value = kv[2].trim();
-    // 行尾注释只在引号之外；双引号与单引号先各认自己的转义。
-    const double = /^("(?:\\.|[^"\\])*")(?:\s+#.*)?$/.exec(value),
-      single = /^'((?:''|[^'])*)'(?:\s+#.*)?$/.exec(value);
-    if (double) {
-      try {
-        value = JSON.parse(double[1]);
-      } catch {
-        value = double[1].slice(1, -1);
-      }
-    } else if (single) value = single[1].replace(/''/g, "'");
-    else {
-      value = value.replace(/(?:^|\s+)#.*$/, "").trim();
-      if (/^[|>][+-]?$/.test(value)) {
-        const block = [];
-        while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) block.push(lines[++i].trim());
-        value = value[0] === "|" ? block.join("\n") : block.join(" ");
-      } else while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) value += " " + lines[++i].trim();
-    }
-    meta[kv[1]] = String(value).trim();
-  }
-}
-const body = head ? text.slice(head[0].length) : text;
+// 头部：与桥接共用同一份简化解析器，拷出这一技能仍可独立检查。
+if (!skillHead(text)) errors.push("开头没有 --- 包起的头部（name、description）");
+const { meta, body } = parseSkill(text);
 
 // 名字
 const folder = path.basename(dir);
