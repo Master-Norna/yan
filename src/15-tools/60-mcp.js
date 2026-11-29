@@ -281,7 +281,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
     !step.granted &&
     !mcpReadOnly(spec, server) &&
     commandPolicyOf(ctx.conversation) === "ask" &&
-    !(config.autoApprove || []).includes(tool);
+    !(Array.isArray(config.autoApprove) && config.autoApprove.includes(tool));
   if (ask && !(await askApproval(step, ctx))) {
     step.skipped = true;
     return { ok: false, content: prompt("assistant.declined"), display: "" };
@@ -289,7 +289,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
   // 审而后行里的写操作：开了审查就交它判（见 03-review.js）；游目的浏览器只审可能把东西带出去的那几样。
   // 写操作带 kind（mcp:服务:工具）：同类外发前面审准做过几回，审查据此从严（见 reviewCase）
   if (reviewOn(ctx.conversation)) {
-    const stage = server === STAGE_SERVER ? stageReviewWhy(tool, args, ctx.conversation) : "",
+    const stage = server === STAGE_SERVER && config.stage ? stageReviewWhy(tool, args, ctx.conversation) : "",
       // 游目与别的路做同一件事时要记同一个 kind：跳长参网址与 fetch_page 同类，上传、跑代码各归各的
       stageKind =
         tool === "browser_navigate"
@@ -304,7 +304,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
           ? stage
             ? { why: stage, ...(stageKind || { kind: "", label: "" }) }
             : null
-          : !mcpReadOnly(spec, server) && !(config.autoApprove || []).includes(tool)
+          : !mcpReadOnly(spec, server) && !(Array.isArray(config.autoApprove) && config.autoApprove.includes(tool))
             ? { why: `调外部服务 ${server} 的写操作 ${tool}`, kind: `mcp:${server}:${tool}`, label: `${server} · ${tool}` }
             : null;
     const denied = flag && (await reviewGate(step, args, ctx, flag));
