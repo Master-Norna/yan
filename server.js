@@ -188,7 +188,8 @@ const WORK = require("./server/work/index.js")({
 // （YAN_BUILTIN_SKILLS 给空串即不带，测试桥接用）
 const SKILLS = require("./server/skills.js")({
   skillsHome: () => STORE.paths().skills,
-  bundled: process.env.YAN_BUILTIN_SKILLS ?? path.join(ROOT, "skills")
+  bundled: process.env.YAN_BUILTIN_SKILLS ?? path.join(ROOT, "skills"),
+  route: STORE.scopedRoute
 });
 const CHATS = require("./server/chats.js")({
   chatsHome: () => STORE.paths().chats,
