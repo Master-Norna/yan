@@ -93,8 +93,8 @@ async function compactContext(c, { auto = false, before = null, profile = active
 // 请模型把一段文字压成摘要：前文压缩与轮内压缩共用。不带系统提示；输出上限不另给，随平时的走；花的墨记在模型上
 /** @param {Profile} profile */
 async function summarize(profile, ask, signal, reasoning = "") {
-  const scope = bootstrap.store,
-    response = await requestPatiently(profile, [{ role: "user", content: ask }], signal, {
+  const scope = bootstrap.store;
+  const response = await requestPatiently(profile, [{ role: "user", content: ask }], signal, {
     systemPrompt: "",
     reasoning: reasoning ? "low" : ""
   });
