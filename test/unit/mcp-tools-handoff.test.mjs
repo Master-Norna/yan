@@ -303,3 +303,30 @@ test("已登记的 MCP 断线后仍可重连；清单失效的拒绝会提醒页
     restore();
   }
 });
+
+test("同名工具改变定义：旧授权不执行；刷新期间再收到通知不丢失", async () => {
+  const client = new McpClient({ name: "x", config: {}, version: "t", toolEnv: env => env });
+  const original = { name: "write", description: "old" },
+    changed = { name: "write", description: "new" };
+  client.tools = [original];
+  let lists = 0,
+    calls = 0;
+  client.request = async method => {
+    if (method === "tools/list") {
+      if (++lists === 1) {
+        client.receive({ method: "notifications/tools/list_changed" });
+        return { tools: [original] };
+      }
+      return { tools: [changed] };
+    }
+    calls++;
+    return { content: [] };
+  };
+  client.receive({ method: "notifications/tools/list_changed" });
+  const expected = JSON.stringify([original.name, undefined, original.description, undefined, undefined]);
+  const results = await Promise.allSettled([client.call("write", {}, { expected }), client.call("write", {}, { expected })]);
+  assert.equal(lists, 2, "并发调用复用刷新；刷新期间通知触发第二次拉取");
+  assert.equal(calls, 0);
+  assert.ok(results.every(result => result.status === "rejected" && result.reason.toolsChanged));
+  assert.equal(client.toolsChanged, true);
+});
