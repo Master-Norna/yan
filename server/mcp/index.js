@@ -173,5 +173,12 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
     for (const { client } of clients.values()) client.close();
   });
 
-  return { routes: { "POST /api/mcp/list": handleList, "POST /api/mcp/call": handleCall } };
+  // 换存储位置时把连接全收掉：服务的路径在准备时按当时的根拼死，连接复用也不以根为键。
+  // 收掉之后，下一次取工具清单会按新根重新 prepare（见 server.js 的 beforeMove）
+  function closeAll() {
+    for (const { client } of clients.values()) client.close();
+    clients.clear();
+  }
+
+  return { closeAll, routes: { "POST /api/mcp/list": handleList, "POST /api/mcp/call": handleCall } };
 };
