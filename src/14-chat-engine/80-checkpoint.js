@@ -45,7 +45,12 @@ function checkpointBefore({ conversation, assistant }) {
   if (!checkpointing.has(assistant.id))
     checkpointing.set(
       assistant.id,
-      storeBridge("/api/checkpoint/take", { root, conversation: conversation.id, answer: assistant.id }, AbortSignal.timeout(600000), "storeRoot")
+      storeBridge(
+        "/api/checkpoint/take",
+        { root, conversation: conversation.id, answer: assistant.id },
+        AbortSignal.timeout(600000),
+        "storeRoot"
+      )
         .then(done => {
           // 拍摄时这段对话已被删：册没有落下，别在消息上记一笔（日后退回会说「检查点已不在」）
           if (done.discarded) throw Error("对话已删除，不能继续执行后续文件操作");
