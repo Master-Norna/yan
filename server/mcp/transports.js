@@ -256,8 +256,11 @@ class HttpTransport {
   async send(message) {
     const abort = new AbortController();
     this.aborts.add(abort);
-    // 通知与服务端请求的回复不在客户端 pending 里：传输自己限时。
-    const timer = !message.method || message.id === undefined ? setTimeout(() => abort.abort(), CONTROL_POST_MS) : null;
+    // 通知与服务端请求的回复不在客户端 pending 里：传输自己限时（初始化已有握手时限）。
+    const timer =
+      !message.method || (message.id === undefined && message.method !== "notifications/initialized")
+        ? setTimeout(() => abort.abort(), CONTROL_POST_MS)
+        : null;
     timer?.unref?.();
     const release = () => {
       if (timer) clearTimeout(timer);
@@ -383,7 +386,10 @@ class SseTransport {
     this.connectionAbort.signal.throwIfAborted();
     const abort = new AbortController();
     this.posts.add(abort);
-    const timer = !message.method || message.id === undefined ? setTimeout(() => abort.abort(), CONTROL_POST_MS) : null;
+    const timer =
+      !message.method || (message.id === undefined && message.method !== "notifications/initialized")
+        ? setTimeout(() => abort.abort(), CONTROL_POST_MS)
+        : null;
     timer?.unref?.();
     if (message.method && message.id !== undefined) this.reads.set(message.id, abort);
     try {
