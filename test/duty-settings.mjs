@@ -42,7 +42,10 @@ check(
 
 // 审查：开了才铺开那几格；填够了记号转朱、收起那行写模型名
 await evalJs(`document.querySelector('[data-duty="review"] summary').click(); true`);
-check("关着时只有开关一格", (await evalJs(`document.querySelectorAll('[data-duty="review"] .profile-grid > :is(label, .profile-cell)').length`)) === 1);
+check(
+  "关着时只有开关一格",
+  (await evalJs(`document.querySelectorAll('[data-duty="review"] .profile-grid > :is(label, .profile-cell)').length`)) === 1
+);
 await evalJs(`document.querySelector('[data-duty-on="review"][data-value="true"]').click(); true`);
 await sleep(100);
 check(
