@@ -11,3 +11,5 @@ On macOS, the **System tools** card lists the versions and paths of Python, Node
 - When uv installs Python, it doesn't put entry points in `~\.local\bin` or register anything in the registry; all entry points are in `环境/bin`.
 - Executables shipped inside packages under irregular names (such as the ffmpeg in imageio-ffmpeg) get an entry point of the plain name in `环境/bin`.
 - **Clear** deletes the entire environment folder. Setup and clearing can't run at the same time, and the storage location can't change until the current job finishes. Moving storage doesn't copy the environment (virtual environments record absolute paths) or carry over the previous location's progress and logs.
+
+- An interrupted update leaves a repair record. The old manifest is no longer shown as ready; prepare again or clear the environment.
