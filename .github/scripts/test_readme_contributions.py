@@ -43,19 +43,25 @@ class ContributionTests(unittest.TestCase):
             return [first, standalone, unrelated, fork, own]
 
         def associated(repo, sha):
-            return [pr(1), pr(2)] if sha == first["sha"] else []
+            if sha != first["sha"]:
+                return []
+            return [
+                dict(pr(1), merge_commit_sha=sha),
+                dict(pr(2), head={"sha": sha}),
+                dict(pr(3), merge_commit_sha="f"*40, head={"sha": "0"*40}),
+            ]
 
         with patch.object(feed, "search", side_effect=search), \
                 patch.object(feed, "associated_pulls", side_effect=associated) as pulls:
             rows = feed.collect()
         self.assertEqual(pulls.call_count, 2)
-        self.assertEqual({feed.reference(p) for p in rows}, {"#1", "#2", "bbbbbbb"})
-        self.assertEqual(len(rows), 3)
+        self.assertEqual({feed.reference(p) for p in rows}, {"#1", "#2"})
+        self.assertEqual(len(rows), 2)
         svg = feed.render_svg(rows)
         ET.fromstring(svg)
-        self.assertIn("bbbbbbb", svg)
+        self.assertNotIn("bbbbbbb", svg)
         self.assertIn("Fix &amp; test", svg)
-        self.assertIn("bbbbbbb", feed.render_index(rows))
+        self.assertNotIn("bbbbbbb", feed.render_index(rows))
 
     def test_manual_include_and_exclude(self):
         item = pr(2)
@@ -68,6 +74,25 @@ class ContributionTests(unittest.TestCase):
         self.assertEqual(list(found), [item["html_url"]])
         with self.assertRaises(ValueError):
             feed.apply_overrides(found, {"include": ["https://example.org/pull/1"], "exclude": []})
+
+    def test_manual_direct_commit(self):
+        sha = "a"*40
+        url = f"https://github.com/upstream/project/commit/{sha}"
+        def api(path):
+            if path == "repos/upstream/project":
+                return {"full_name": "upstream/project", "private": False, "default_branch": "main"}
+            if path == f"repos/upstream/project/commits/{sha}":
+                return commit(sha=sha)
+            if path == f"repos/upstream/project/compare/{sha}...main":
+                return {"status": "ahead"}
+            self.fail(f"Unexpected API call: {path}")
+        found = {}
+        with patch.object(feed, "api", side_effect=api), patch.object(feed, "associated_pulls", return_value=[]):
+            feed.apply_overrides(found, {"include": [url], "exclude": []})
+        self.assertEqual(feed.reference(found[url]), sha[:7])
+        with patch.object(feed, "api", side_effect=api), patch.object(feed, "associated_pulls", return_value=[dict(pr(2), merge_commit_sha=sha)]):
+            with self.assertRaises(ValueError):
+                feed.apply_overrides({}, {"include": [url], "exclude": []})
 
     def test_three_horizontal_lanes(self):
         rows = [feed.pr_row(pr(i), "upstream/project") for i in range(1, 7)]
