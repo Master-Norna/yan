@@ -77,7 +77,8 @@ function dutyCardHtml(id, head, body) {
 function dutyFormHtml(id) {
   const d = dutyOf(id),
     onOff = `<div class="segmented"><button data-duty-on="${id}" data-value="true" class="${d.on ? "active" : ""}">${t(`开`)}</button><button data-duty-on="${id}" data-value="false" class="${d.on ? "" : "active"}">${t(`关`)}</button></div>`;
-  if (!d.on) return `<div class="profile-grid"><div class="profile-full profile-cell" role="group" aria-label="${t(`启用`)}">${t(`启用`)}${onOff}</div></div>`;
+  if (!d.on)
+    return `<div class="profile-grid"><div class="profile-full profile-cell" role="group" aria-label="${t(`启用`)}">${t(`启用`)}${onOff}</div></div>`;
   const apis = DUTIES[id].apis
       .map(api => `<button data-duty-api="${api}" class="${d.api === api ? "active" : ""}">${DUTY_API_LABEL[api]()}</button>`)
       .join(""),
