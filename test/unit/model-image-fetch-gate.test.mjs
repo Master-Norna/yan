@@ -89,3 +89,35 @@ test("上游在本机：它交回的本机图照常取（本地生图服务）",
     await close(image);
   }
 });
+
+test("长得像本机的公网域名（localhost.attacker.com / 127.evil.com）不得放行回环取图", async () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
+  const image = await listen((req, res) => {
+    res.setHeader("content-type", "image/png");
+    res.end(png);
+  });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    if (/^https:\/\/(?:localhost\.attacker\.com|127\.evil\.com)\//.test(String(url)))
+      return new Response(JSON.stringify({ data: [{ url: `http://127.0.0.1:${image.port}/secret.png` }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
+    return realFetch(url, options);
+  };
+  try {
+    const model = createModel({ home: () => "test/.tmp/model-image-fetch-gate" });
+    for (const baseUrl of ["https://localhost.attacker.com/v1", "https://127.evil.com/v1"]) {
+      const res = new Res();
+      await model.routes["POST /api/image"](
+        Readable.from([Buffer.from(JSON.stringify({ profile: { baseUrl, model: "img-x", apiKey: "sk-img" }, prompt: "猫" }))]),
+        res
+      );
+      assert.equal(res.status, 400, `${baseUrl} 不许取回本机回环图`);
+      assert.match(JSON.parse(res.text).error, /内网|本机/);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    await close(image);
+  }
+});

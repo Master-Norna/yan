@@ -561,6 +561,10 @@ test("isReadOnlyCommand：git 带 --output / --ext-diff 不算只读", () => {
   assert.equal(f.isReadOnlyCommand("git log --output=out.txt"), false);
   assert.equal(f.isReadOnlyCommand("git diff --ext-diff"), false);
 });
+test("isReadOnlyCommand：带圆括号子表达式的指令不算只读", () => {
+  assert.equal(f.isReadOnlyCommand("Get-ChildItem (New-Item pwn.txt -Value 1)"), false);
+  assert.equal(f.isReadOnlyCommand('cat (node -e "console.log(1)")'), false);
+});
 test("mergeConfig3：自己改过的取自己的，没改的取对方的；按 id 并增删，用量相加", () => {
   const base = {
     version: 5,

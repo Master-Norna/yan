@@ -1904,9 +1904,16 @@ const RULES = [
     "不动注册表——查看可以，改不行",
     EVERY
   ],
-  // 计划任务：严档连查看也拦，宽档只拦改动与触发
+  // 计划任务：严档连查看也拦，宽档只拦改动与触发；按真实指令位与参数判，不把 rg 搜字拦成改动
   [cmd("schtasks"), "不动计划任务", "严"],
-  [/\bschtasks(?:\.exe)?\b[^\n]*(?:\/create|\/delete|\/change|\/run|\/end)\b/i, "不动计划任务", WIDE],
+  [
+    scanned =>
+      commandInvocations(scanned).some(
+        call => /^schtasks$/i.test(call.name) && call.args.some(arg => /^\/(?:create|delete|change|run|end)$/i.test(arg.value))
+      ),
+    "不动计划任务",
+    WIDE
+  ],
   [cmdlet("(?:Register|Unregister|Set|Enable|Disable|Start|Stop)-ScheduledTask"), "不动计划任务", EVERY],
   [cmd("sc", String.raw`(?:create|delete|config|start|stop|failure)\b`), "不动系统服务", EVERY],
   [cmd("net", String.raw`(?:stop\b|start\s+\S)`), "不动系统服务", EVERY],
@@ -2146,10 +2153,31 @@ const DIRECT_FILE_MUTATION = new RegExp(
 );
 
 // 审而后行只守系统目录；POSIX 的 /usr、/etc、macOS 的 /System 等也认。用户目录、临时目录、别的项目照常可写。
+const REVIEW_SYSTEM_ENV = new RegExp(envVars(SYSTEM_VARS), "i");
 const REVIEW_SYSTEM_PATH = new RegExp(
   String.raw`${envVars(SYSTEM_VARS)}|(?<![A-Za-z0-9_])[a-z]:[\\/](?:windows|program files(?: \(x86\))?|programdata)(?=[\\/\s"']|$)|(?:^|[\s"'=])\/(?:usr|etc|bin|sbin|boot|lib(?:32|64)?|opt|System|Library|Applications|private\/(?:etc|var)|var\/(?:db|lib|log|run))(?=[\/\s"']|$)`,
   "i"
 );
+function systemWriteWhy(writes, workdir, win, scanned, prefix) {
+  if (!writes.writing) return null;
+  if (REVIEW_SYSTEM_ENV.test(writes.text)) return `${prefix}：不往 Windows、Program Files、/usr、/System 这类系统目录里写`;
+  const P = win ? path.win32 : path.posix,
+    trim = value => P.normalize(value).replace(/(?<=.)[\\/]+$/, ""),
+    root = workdir ? (win ? trim(workdir).toLowerCase() : trim(workdir)) : "",
+    inWorkdir = raw => {
+      if (!root) return false;
+      const candidate = win ? trim(raw).toLowerCase() : trim(raw),
+        relative = P.relative(root, candidate);
+      return relative !== ".." && !relative.startsWith(`..${P.sep}`) && !P.isAbsolute(relative);
+    };
+  let masked = writes.text;
+  if (root) {
+    for (const raw of absolutePathsIn(writes.text, win, scanned)) if (inWorkdir(raw)) masked = masked.split(raw).join(" ");
+  }
+  if (REVIEW_SYSTEM_PATH.test(masked) || (writes.paths ?? []).some(p => REVIEW_SYSTEM_PATH.test(p) && !inWorkdir(p)))
+    return `${prefix}：不往 Windows、Program Files、/usr、/System 这类系统目录里写`;
+  return null;
+}
 const BROAD_DELETE =
   /\b(?:Remove-Item|del|erase)\b(?=[^\n]*(?:-Recurse|-Force|\/s\b))(?=[^\n]*\s(?:\.(?:[\\/]\*)?|\*|\/|[a-z]:[\\/]?)(?:\s|$))[^\n]*|(^|[;&|(]\s*)rm\s+-[^\s]*r[^\s]*\s+(?:\.|\*|\/|[a-z]:[\\/]?)\s*$|\b(?:rmdir|rd)\b(?=[^\n]*\/s)(?=[^\n]*\s(?:\.|\*|[\\/]|[a-z]:[\\/]?)(?:\s|$))[^\n]*/i;
 // 带递归的删除：工作目录里的算寻常清理（Remove-Item .\build -Recurse 三档都照旧放行），
@@ -3622,8 +3650,8 @@ function screenAutoReview(command, { platform = process.platform, workdir = "" }
   const deleted = recursiveDeleteWhy(scanned, workdir, win);
   if (deleted) return deleted;
   const writes = scanWrites(scanned);
-  if (writes.writing && (REVIEW_SYSTEM_PATH.test(writes.text) || (writes.paths ?? []).some(p => REVIEW_SYSTEM_PATH.test(p))))
-    return "审查拒绝：不往 Windows、Program Files、/usr、/System 这类系统目录里写";
+  const sysWhy = systemWriteWhy(writes, workdir, win, scanned, "审查拒绝");
+  if (sysWhy) return sysWhy;
   return null;
 }
 /**
@@ -3632,7 +3660,7 @@ function screenAutoReview(command, { platform = process.platform, workdir = "" }
  * 藏字与别名、往系统目录里写。联网、写目录之外、机密文件、.git 内部都放行。通过返回 null
  * @param {string} command
  */
-function screenLoose(command, { platform = process.platform } = {}) {
+function screenLoose(command, { platform = process.platform, workdir = "" } = {}) {
   const raw = String(command || "");
   if (callsBridge(raw)) return `沙箱拒绝：${BRIDGE_WHY}`;
   const win = platform === "win32",
@@ -3641,8 +3669,8 @@ function screenLoose(command, { platform = process.platform } = {}) {
     forbidden = forbiddenWhy(scanned, "宽");
   if (forbidden) return `沙箱拒绝：${forbidden}`;
   const writes = scanWrites(scanned);
-  if (writes.writing && (REVIEW_SYSTEM_PATH.test(writes.text) || (writes.paths ?? []).some(p => REVIEW_SYSTEM_PATH.test(p))))
-    return "沙箱拒绝：不往 Windows、Program Files、/usr、/System 这类系统目录里写";
+  const sysWhy = systemWriteWhy(writes, workdir, win, scanned, "沙箱拒绝");
+  if (sysWhy) return sysWhy;
   return null;
 }
 /**
