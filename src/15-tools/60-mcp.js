@@ -207,7 +207,7 @@ const MCP_LAZY_TOOLS = [
       if (ctx.lookup && !mcpReadOnly(spec, args.server))
         return { ok: false, content: t`旁注只查不改：${args.server} 的 ${args.tool} 不是只读的工具，此处不调`, display: "非只读" };
       // 外层只核了 server / tool；params 对着目标工具自己的参数表再理一遍
-      const { args: inner, problems } = normalizeArguments(spec.inputSchema, args.params);
+      const { args: inner, problems } = normalizeArguments(spec.inputSchema, args.params, true);
       if (problems.length)
         return {
           ok: false,
