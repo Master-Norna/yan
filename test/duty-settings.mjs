@@ -42,12 +42,15 @@ check(
 
 // 审查：开了才铺开那几格；填够了记号转朱、收起那行写模型名
 await evalJs(`document.querySelector('[data-duty="review"] summary').click(); true`);
-check("关着时只有开关一格", (await evalJs(`document.querySelectorAll('[data-duty="review"] .profile-grid > label').length`)) === 1);
+check(
+  "关着时只有开关一格",
+  (await evalJs(`document.querySelectorAll('[data-duty="review"] .profile-grid > :is(label, .profile-cell)').length`)) === 1
+);
 await evalJs(`document.querySelector('[data-duty-on="review"][data-value="true"]').click(); true`);
 await sleep(100);
 check(
   "开了铺开接口、地址、Key、模型，卡仍开着",
-  (await evalJs(`document.querySelectorAll('[data-duty="review"] .profile-grid > label').length`)) === 5 &&
+  (await evalJs(`document.querySelectorAll('[data-duty="review"] .profile-grid > :is(label, .profile-cell)').length`)) === 5 &&
     (await evalJs(`document.querySelector('[data-duty="review"]').open`))
 );
 check("开了没填完：空圈、悬停说未填完", (await evalJs(`document.querySelector('[data-duty="review"] .duty-mark').title`)) === "未填完");
@@ -76,6 +79,14 @@ check("换成清单内的审查模型，测试才报可用", /^可用 · \d+ ms$
 // 恢复独立配置，后续换接口、刷新仍应保留它，不靠给假接口添模型绕过缺席判据。
 await evalJs(
   `(i => { i.value = "fake-review"; i.dispatchEvent(new Event("input")); })(document.querySelector('[data-duty="review"] [data-duty-field="model"]')); true`
+);
+
+// 点击题头、空白和提示时，不应触发供应商按钮。
+check(
+  "点击审查接口栏空白不改接口或地址",
+  await evalJs(
+    `(() => { const b = document.querySelector('[data-duty="review"] [data-duty-api="siliconflow"]'); const before = JSON.stringify(__yanState().settings.dutyReview); b.parentElement.parentElement.click(); return before === JSON.stringify(__yanState().settings.dutyReview); })()`
+  )
 );
 
 // 审查可走 ChatGPT 订阅：账号一行代替地址与 Key，有模型即算配好；换回去，地址与 Key 还在

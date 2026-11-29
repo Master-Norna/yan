@@ -63,11 +63,11 @@ function mcpFormHtml(name) {
     (config.readOnlyTools || []).join(", "),
     t("仅填确认无副作用的工具名；不信任服务自报的只读")
   );
-  return `<div class="card editing" data-mcp-edit="${escapeHtml(name)}"><div class="profile-grid">${field(t("名称"), "name", name, t("如 github"), false)}<label>${t(`接法`)}<div class="segmented"><button type="button" data-mcp-kind="local" class="${local ? "active" : ""}">${t(`本机程序`)}</button><button type="button" data-mcp-kind="remote" class="${local ? "" : "active"}">${t(`远端地址`)}</button></div></label>${
+  return `<div class="card editing" data-mcp-edit="${escapeHtml(name)}"><div class="profile-grid">${field(t("名称"), "name", name, t("如 github"), false)}<div class="profile-cell" role="group" aria-label="${t(`接法`)}">${t(`接法`)}<div class="segmented"><button type="button" data-mcp-kind="local" class="${local ? "active" : ""}">${t(`本机程序`)}</button><button type="button" data-mcp-kind="remote" class="${local ? "" : "active"}">${t(`远端地址`)}</button></div></div>${
     local
       ? `${field(t("命令"), "command", config.command, t("npx、uvx、python，或程序的完整路径"))}${area(t("参数"), "args", (config.args || []).join("\n"), t("一行一个"))}${field(t("工作目录"), "cwd", config.cwd, t("可不填"))}${area(t("环境变量"), "env", pairs(config.env, "="), t("KEY=值，一行一个；令牌多放在这里"))}`
       : `${field(t("地址"), "url", config.url, "https://…/mcp")}${area(t("请求头"), "headers", pairs(config.headers, ": "), t("Authorization: Bearer …，一行一个"))}<label class="check profile-full"><input type="checkbox" data-f="sse"${/sse/i.test(config.type || "") ? " checked" : ""}>${t(`旧式 HTTP+SSE（未勾选时连接失败亦会自动回退）`)}</label>`
-  }${field(t("单次最多等（秒）"), "timeout", config.timeout, t("默认 600"), false)}<label>${t(`交给模型`)}<div class="segmented">${[
+  }${field(t("单次最多等（秒）"), "timeout", config.timeout, t("默认 600"), false)}<div class="profile-cell" role="group" aria-label="${t(`交给模型`)}">${t(`交给模型`)}<div class="segmented">${[
     ["auto", t("按多少定")],
     ["inline", t("逐件")],
     ["lazy", t("按需")]
@@ -75,7 +75,7 @@ function mcpFormHtml(name) {
     .map(([value, label]) => `<button type="button" data-mcp-load="${value}" class="${load === value ? "active" : ""}">${label}</button>`)
     .join(
       ""
-    )}</div></label>${field(t("免请示的工具"), "autoApprove", (config.autoApprove || []).join(", "), t("工具名，逗号分隔；要额外免请示的填这里（只读与否只认上一栏）"))}${trustedReadOnly}${area(t("给模型的话"), "note", config.note || "", t("随系统提示交给模型"))}</div><div class="card-form-foot"><button type="button" class="outline-btn" data-mcp-form="save">${t(`保存`)}</button><button type="button" class="outline-btn" data-mcp-form="cancel">${t(`取消`)}</button><button type="button" class="outline-btn" data-mcp-form="reveal">${mcpRevealed ? t("遮住密钥") : t("显示密钥")}</button><span class="card-error"></span>${name ? `<button type="button" class="danger-btn" data-mcp-form="delete">${t(`删除`)}</button>` : ""}</div></div>`;
+    )}</div></div>${field(t("免请示的工具"), "autoApprove", (config.autoApprove || []).join(", "), t("工具名，逗号分隔；要额外免请示的填这里（只读与否只认上一栏）"))}${trustedReadOnly}${area(t("给模型的话"), "note", config.note || "", t("随系统提示交给模型"))}</div><div class="card-form-foot"><button type="button" class="outline-btn" data-mcp-form="save">${t(`保存`)}</button><button type="button" class="outline-btn" data-mcp-form="cancel">${t(`取消`)}</button><button type="button" class="outline-btn" data-mcp-form="reveal">${mcpRevealed ? t("遮住密钥") : t("显示密钥")}</button><span class="card-error"></span>${name ? `<button type="button" class="danger-btn" data-mcp-form="delete">${t(`删除`)}</button>` : ""}</div></div>`;
 }
 /** @type {"local"|"remote"|null} 表单里切了接法、还没存时记在这里 */
 let mcpFormKind = null;

@@ -70,11 +70,11 @@ function presetFormHtml(preset) {
     ["review", t("审而后行")],
     ["auto", t("径行")]
   ];
-  return `<div class="card editing" data-preset-card="${escapeHtml(preset.id)}"><div class="profile-grid"><label class="profile-full">${t(`名称`)}<input class="field wide" data-preset-field="name" value="${escapeHtml(preset.name)}" maxlength="24"></label><label class="profile-full">${t(`提示词`)}<textarea class="field wide field-area preset-prompt" data-preset-field="prompt" placeholder="${t(`所任何职、所司何事、答以何种风格；列于系统提示之首`)}" spellcheck="false">${escapeHtml(preset.prompt)}</textarea></label><label>${t(`模型`)}<select class="field wide select" data-preset-field="profileId"><option value="">${t(`沿用当前模型`)}</option>${profiles()
+  return `<div class="card editing" data-preset-card="${escapeHtml(preset.id)}"><div class="profile-grid"><label class="profile-full">${t(`名称`)}<input class="field wide" data-preset-field="name" value="${escapeHtml(preset.name)}" maxlength="24"></label><label class="profile-full">${t(`提示词`)}<textarea class="field wide field-area preset-prompt" data-preset-field="prompt" placeholder="${t(`所任何职、所司何事、答以何种风格；列于系统提示之首`)}" spellcheck="false">${escapeHtml(preset.prompt)}</textarea></label><div class="profile-cell">${t(`模型`)}<select class="field wide select" data-preset-field="profileId" aria-label="${t(`模型`)}"><option value="">${t(`沿用当前模型`)}</option>${profiles()
     .map(p => `<option value="${escapeHtml(p.id)}"${p.id === preset.profileId ? " selected" : ""}>${escapeHtml(p.name)}</option>`)
     .join(
       ""
-    )}</select></label><label>${t(`指令权限`)}<div class="segmented">${policies.map(([value, label]) => `<button type="button" data-preset-policy="${value}" class="${preset.policy === value ? "active" : ""}">${label}</button>`).join("")}</div></label><div class="profile-full"><span class="preset-label">${t(`工具`)}</span>${checks("tool", Object.entries(TOOL_GROUPS), preset.tools)}</div>${
+    )}</select></div><div class="profile-cell" role="group" aria-label="${t(`指令权限`)}">${t(`指令权限`)}<div class="segmented">${policies.map(([value, label]) => `<button type="button" data-preset-policy="${value}" class="${preset.policy === value ? "active" : ""}">${label}</button>`).join("")}</div></div><div class="profile-full"><span class="preset-label">${t(`工具`)}</span>${checks("tool", Object.entries(TOOL_GROUPS), preset.tools)}</div>${
     servers.length
       ? `<div class="profile-full"><span class="preset-label">${t(`MCP 服务`)}</span>${checks(
           "mcp",
