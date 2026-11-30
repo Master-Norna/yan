@@ -26,7 +26,8 @@ test("翻技能参考不枚举其它技能的附件目录", async t => {
   });
   const req = Readable.from([Buffer.from(JSON.stringify({ dir: first, path: "ref.md" }))]);
   let status, data;
-  await createSkills({ skillsHome: () => home }).routes["POST /api/skills/read"](req, {
+  const read = createSkills({ skillsHome: () => home }).routes["POST /api/skills/read"];
+  await read(req, {
     headersSent: false,
     writableEnded: false,
     destroyed: false,
