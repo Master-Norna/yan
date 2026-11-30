@@ -184,8 +184,9 @@ function mcpUnmask(name, config, previous) {
     if (!hidden) continue;
     const original = previous?.[key],
       expected = key === "url" ? mcpReportUrl(original) : Array.isArray(original) ? mcpReportArgs(original) : null;
-    if (JSON.stringify(value) !== JSON.stringify(expected))
+    if (JSON.stringify(value) !== JSON.stringify(expected)) {
       throw Error(t`「${name}」的 ${key} 仍是遮蔽占位，原值已不可寻，请重填`);
+    }
     config[key] = original;
   }
   for (const part of ["env", "headers"])
