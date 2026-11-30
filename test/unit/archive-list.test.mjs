@@ -50,11 +50,10 @@ test("卷宗列表仅在 scratch 为 false 时不遍历草稿，其他字段不�
   assert.deepEqual(scratch, { count: 1, files: 1, bytes: 3, truncated: false });
   assert.ok(scanned.includes(scratchDir));
   assert.equal(visible.archive, root);
-  assert.deepEqual(
-    visible.entries.map(file => file.path),
-    ["report/fig.png", "fig.png"]
-  );
-  assert.deepEqual(visible.dirs.map(dir => dir.path).sort(), ["empty", "report", "report/nested"]);
+  const expectedEntries = ["fig.png", "node_modules/fig.png", "report/fig.png"];
+  assert.deepEqual(visible.entries.map(file => file.path).sort(), expectedEntries);
+  const expectedDirs = ["empty", "node_modules", "report", "report/nested", "report/node_modules"];
+  assert.deepEqual(visible.dirs.map(dir => dir.path).sort(), expectedDirs);
   assert.equal(visible.truncated, false);
 
   const skipped = await list({ scratch: false });
@@ -67,26 +66,27 @@ test("卷宗列表仅在 scratch 为 false 时不遍历草稿，其他字段不�
   for (const value of [true, null, 0, "false"]) assert.deepEqual(await list({ scratch: value }), { ...visible, scratch });
 
   const shallow = await list({ depth: 1, scratch: false });
-  assert.deepEqual(scanned.sort(), [root, path.join(root, "empty"), path.join(root, "report")].sort(), "只数直属项，不继续下钻");
+  const expectedScanned = [root, path.join(root, "empty"), path.join(root, "node_modules"), path.join(root, "report")].sort();
+  assert.deepEqual(scanned.sort(), expectedScanned, "只数直属项，不继续下钻");
   assert.deepEqual(
     shallow.dirs.map(dir => dir.path),
-    ["empty", "report"]
+    ["empty", "node_modules", "report"]
   );
   assert.equal(shallow.dirs[0].files, 0);
   assert.equal(shallow.dirs[0].folders, 0);
-  assert.equal(shallow.dirs[1].files, 1);
-  assert.equal(shallow.dirs[1].folders, 1);
+  assert.equal(shallow.dirs[2].files, 1);
+  assert.equal(shallow.dirs[2].folders, 2);
   assert.ok(shallow.dirs[0].modifiedAt);
-  assert.equal(shallow.dirs[1].modifiedAt, new Date(2000000).toISOString());
+  assert.equal(shallow.dirs[2].modifiedAt, new Date(2000000).toISOString());
   assert.deepEqual(
     shallow.entries.map(file => file.path),
     ["fig.png"]
   );
   denyReport = true;
   const unreadable = await list({ depth: 1, scratch: false });
-  assert.equal(unreadable.dirs[1].files, undefined);
-  assert.equal(unreadable.dirs[1].folders, undefined);
-  assert.equal(unreadable.dirs[1].modifiedAt, new Date(2000000).toISOString());
+  assert.equal(unreadable.dirs[2].files, undefined);
+  assert.equal(unreadable.dirs[2].folders, undefined);
+  assert.equal(unreadable.dirs[2].modifiedAt, new Date(2000000).toISOString());
   const empty = await list({ root: path.join(root, "empty"), depth: 1, scratch: false });
   assert.deepEqual([empty.dirs, empty.entries], [[], []]);
   const missing = await request({ root: path.join(root, "missing"), depth: 1, scratch: false });
@@ -144,7 +144,7 @@ test("工作区显示项目点文件，卷宗仍略过；数量与可见项一�
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "yan-work-visible-")),
     route = createArchive({ archiveHome: () => root })["POST /api/archive/list"];
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const dir of [".github", ".git", ".yan", SCRATCH_DIR, "src"]) fs.mkdirSync(path.join(root, dir));
+  for (const dir of [".github", ".git", ".yan", SCRATCH_DIR, "src", "dist"]) fs.mkdirSync(path.join(root, dir));
   for (const file of [".gitignore", "src/.config", "src/main.js"]) fs.writeFileSync(path.join(root, file), "x");
   const list = async workspace => {
     let data;
@@ -164,8 +164,8 @@ test("工作区显示项目点文件，卷宗仍略过；数量与可见项一�
   const archive = await list(false);
   assert.deepEqual(archive.entries, []);
   const archiveDirs = archive.dirs.map(dir => dir.name);
-  assert.deepEqual(archiveDirs, ["src"]);
-  assert.equal(archive.dirs[0].files, 1);
+  assert.deepEqual(archiveDirs, ["dist", "src"]);
+  assert.equal(archive.dirs[1].files, 1);
 });
 
 test("子夹数量统计迟迟不返回时，工作区仍能展示目录", async t => {
