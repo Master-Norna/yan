@@ -180,7 +180,12 @@ function availableDocuments(conversation) {
   const docs = [],
     seen = new Set();
   const messages = conversation?.messages || [],
-    current = messages.slice(Math.max(0, messages.findLastIndex(message => message.role === "user"))),
+    current = messages.slice(
+      Math.max(
+        0,
+        messages.findLastIndex(message => message.role === "user")
+      )
+    ),
     namedNotes = current.flatMap(message =>
       (message.steps || [])
         .filter(step => step.name === "user_note" && step.status === "done")
