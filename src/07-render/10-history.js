@@ -60,6 +60,7 @@ function renderHistory() {
   // 正改着名时侧栏也可能重画（别的对话拟好了题、后台一答收尾）：改到一半的字与光标得留住，不能被原标题冲掉
   // 改组名同理：「集」与「工」两处都认侧栏里那一段的键，同 collapsedRepos
   const editing = $("#history .history-rename"),
+    editingFocused = !!editing && document.activeElement === editing,
     keyOf = el => {
       if (!el) return "";
       // 组首的输入框：先认外层那一段的键（对话条目也在 data-group 里，故先看 group-rename）
@@ -102,9 +103,11 @@ function renderHistory() {
       sig: renaming ? `rename:${c.id}:${c.title}` : html,
       html: () => html,
       paint: (el, created) => {
-        if (created || renaming) return;
+        if (created || (renaming && el.firstElementChild?.classList.contains("history-rename"))) return;
         const fresh = elementFrom(html);
         el.className = fresh.className;
+        if (renaming) el.removeAttribute("draggable");
+        else el.setAttribute("draggable", "true");
         if (el.innerHTML !== fresh.innerHTML) el.innerHTML = fresh.innerHTML;
       }
     };
@@ -202,7 +205,6 @@ function renderHistory() {
     );
     // 正改名的那一段这一回没画出来（被删、被搜掉、换进新版）：这次改名作罢。不然状态一直留着，
     // 该段再出现时组名处凭空是个输入框，双击改名也被挡（见 24-groups.js 的 startSideRename）
-    // 正改名的那一段这一回没画出来（被删、被搜掉、换进新版）：这次改名作罢
     if (renamingKey && !$("#history .history-rename")) {
       renamingKey = null;
       renamingTyped = false;
@@ -215,6 +217,11 @@ function renderHistory() {
       input.focus();
       if (typed) input.setSelectionRange(typed.start, typed.end);
       else input.select();
+    } else if (input && editingFocused && document.activeElement !== input) {
+      // 移动组或条目会令原输入框失焦，即使它没被替换。只恢复这一次重排夺走的焦点。
+      const { selectionStart, selectionEnd, selectionDirection } = input;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
     }
   } finally {
     renderingHistory = false;

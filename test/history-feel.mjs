@@ -1,6 +1,11 @@
 // 侧栏的两处手感：目录组的「＋」新建过之后，翻页不再粘着那个目录；删了组里最新的一段，组仍停在原处，不随余下几段的时刻往下挪
 import { connect, check, sleep, PAGE, WORK } from "./lib.mjs";
-const at = minutes => new Date(Date.now() - minutes * 60000).toISOString();
+// 同一天的固定时刻，避免减分钟后跨过午夜、落到不同日期桶。
+const at = minutes => {
+  const date = new Date();
+  date.setHours(12, 30 - minutes, 0, 0);
+  return date.toISOString();
+};
 const conversation = (id, title, updatedAt, workdir = "") => ({
   id,
   title,
@@ -60,6 +65,42 @@ check(
   "a new page after that is no longer bound",
   (await evalJs(`(__yanState().settings.pendingWorkdir || "") + "|" + document.querySelector("#welcomeMode").textContent`)) === "|对谈"
 );
+
+// 后台推进组内对话时把正在改名的组向上挪；键盘要仍能提交，而非仅看见草稿还在。
+const repo = `document.querySelector("#history [data-repo]")`;
+const loose = `document.querySelector('#history [data-conversation="loose"]')`;
+const editor = `${repo}?.querySelector(".group-rename")`;
+const paintAt = async stamp =>
+  evalJs(`(() => {
+    __yanState().conversations.find(c => c.id === "w-new").updatedAt = ${JSON.stringify(stamp)};
+    const search = document.querySelector("#historySearch");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  })()`);
+await paintAt(at(15));
+await waitFor(`${loose}.nextElementSibling === ${repo}`, 5000);
+await evalJs(`document.querySelector("#history [data-repo-menu]").click(); true`);
+await waitFor(`!!document.querySelector('.chip-pop [data-menu="rename"]')`, 5000);
+await evalJs(`document.querySelector('.chip-pop [data-menu="rename"]').click(); true`);
+await waitFor(`!!${editor} && document.activeElement === ${editor}`, 5000);
+await send("Input.insertText", { text: "重排之后仍能提交" });
+await evalJs(`(${editor}).setSelectionRange(1, 3); true`);
+await paintAt(at(1));
+await waitFor(`${repo}.nextElementSibling === ${loose}`, 5000);
+check(
+  "moving the directory group keeps the focused editor, draft and selection",
+  await evalJs(
+    `(i => i === document.activeElement && i.value === "重排之后仍能提交" && i.selectionStart === 1 && i.selectionEnd === 3)(${editor})`
+  )
+);
+const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+await send("Input.dispatchKeyEvent", { type: "keyDown", ...enter, text: "\r" });
+await send("Input.dispatchKeyEvent", { type: "keyUp", ...enter });
+check(
+  "pressing Enter after the move commits the group name",
+  await evalJs(`!${editor} && __yanState().settings.workdirNames?.[${JSON.stringify(WORK)}] === "重排之后仍能提交"`)
+);
+await paintAt(at(5));
 
 // 删组里最新的一段：组仍在散着的那段之上
 await evalJs(`document.querySelector('[data-conversation="w-new"] [data-history-action="menu"]').click(); true`);
