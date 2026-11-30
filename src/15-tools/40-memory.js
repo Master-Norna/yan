@@ -2,6 +2,14 @@
 // remember 只给主模型：记忆一类一份，写的是那一类改后的全文；按本答读到的版本核对（见 11-memory.js）。
 // 查旧谈、读旧谈常给：翻的是自己的对话，与记忆开不开无关
 const CONVERSATION_MESSAGE_CHARS = 1500; // read_conversation 每条消息最多给这么多字
+// 同工具结果截断口径：不能把交给模型的半份正文当作整类已读。
+function memoryReadReceipt(category, item, content, updates) {
+  if (content.length <= TOOL_RESULT_CHARS) {
+    updates?.set(category, memoryStamp(item));
+    return content;
+  }
+  return "此类正文超过单次工具结果上限，以下只给开头；可以按标题翻阅，整类改写前请在设置中拆分此类。\n\n" + content;
+}
 defineTool({
   name: "remember",
   group: "memory",
@@ -17,10 +25,11 @@ defineTool({
     const item = memoryOf(category),
       stamp = memoryStamp(item);
     if ((memory.get(category) || "") !== stamp) {
-      memoryUpdates?.set(category, stamp);
+      const reason = item && !memory.has(category) ? "本答尚未完整读取" : "在本答读入后已变化",
+        content = `「${category}」${reason}，没有写入。以下是最新内容：\n${item ? item.text : "（此类已删去）"}`;
       return {
         ok: false,
-        content: `「${category}」在本答读入后已变化，没有写入。请以以下最新内容为基础重新修改：\n${item ? item.text : "（此类已删去）"}`,
+        content: memoryReadReceipt(category, item, content, memoryUpdates),
         display: "记忆已变化"
       };
     }
@@ -39,11 +48,13 @@ defineTool({
       flushed = await flushConfig();
       const clash = takeMemoryClash(category);
       if (clash !== null) {
-        memoryUpdates?.set(category, memoryStamp(memoryOf(category)));
+        const current = memoryOf(category),
+          content = `「${category}」在别处改过，没有写入。请以以下最新内容为基础重新修改：\n${current?.text || "（此类已删去）"}`;
+        memoryUpdates?.delete(category);
         refreshMemorySettings();
         return {
           ok: false,
-          content: `「${category}」在别处改过，没有写入。请以以下最新内容为基础重新修改：\n${clash || "（此类已删去）"}`,
+          content: memoryReadReceipt(category, current, content, memoryUpdates),
           display: "记忆已变化"
         };
       }
@@ -88,8 +99,8 @@ defineTool({
     step.title = title ? category + " · " + title : category;
     if (!item) return { ok: false, content: "没有这类记忆。", display: "未找到" };
     if (!title) {
-      memoryUpdates?.set(category, memoryStamp(item));
-      return { ok: true, content: "「" + category + "」\n" + item.text, display: "" };
+      const content = "「" + category + "」\n" + item.text;
+      return { ok: true, content: memoryReadReceipt(category, item, content, memoryUpdates), display: "" };
     }
     const hits = memoryEntries(item.text).filter(entry => entry.title === title);
     return hits.length
