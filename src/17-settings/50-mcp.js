@@ -27,7 +27,7 @@ function mcpCardHtml(name) {
       : state.ok
         ? [
             "ok",
-            t`${state.tools.length} 件工具 · ${mcp.lazy.includes(name) ? t("按需给") : t("逐件给")}${state.server?.version ? ` · v${state.server.version}` : ""}`
+            t`${state.tools.length} 件工具 · ${mcp.overflow.includes(name) ? t("超限按需") : mcp.lazy.includes(name) ? t("按需给") : t("逐件给")}${state.server?.version ? ` · v${state.server.version}` : ""}`
           ]
         : ["err", t`连接失败：${state.error}`];
   const masked = mcpReportMask(config),
