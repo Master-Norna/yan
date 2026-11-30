@@ -18,7 +18,7 @@ const {
 const fs = require("node:fs");
 const path = require("node:path");
 
-module.exports = function createFiles({ filesHome, playable, route = jsonRoute }) {
+module.exports = function createFiles({ filesHome, playable, route = jsonRoute, referenced = () => new Set() }) {
   const ID = /^[A-Za-z0-9_-]{1,80}$/,
     EXTENSION = /^\.[A-Za-z0-9]{1,10}$/,
     // 页面那头单件上限 256 MB（见 src/13-files/00-ingest.js），与收入卷宗同
@@ -212,28 +212,34 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute }
   );
   const handleDelete = route(
     async body => {
-      const dir = home();
+      const dir = home(),
+        keep = referenced(),
+        kept = [];
       let removed = 0;
       for (const value of Array.isArray(body.ids) ? body.ids : [body.id]) {
         if (!ID.test(String(value || ""))) continue;
-        const id = String(value),
-          raw = rawFileOf(dir, id, readMeta(dir, id));
+        const id = String(value);
+        if (keep.has(id)) {
+          kept.push(id);
+          continue;
+        }
+        const raw = rawFileOf(dir, id, readMeta(dir, id));
         if (raw) fs.rmSync(path.join(dir, raw), { force: true });
         if (fs.existsSync(path.join(dir, `${id}.json`))) {
           fs.rmSync(path.join(dir, `${id}.json`), { force: true });
           removed += 1;
         }
       }
-      return { removed };
+      return { removed, ...(kept.length ? { kept } : {}) };
     },
     error => `附件未能删除：${errorText(error, 200)}`
   );
-  // 按页面给的 keep 清理，不由桥接重扫引用：清单含各段对话及版本、旁注、行迹、草稿与待发保留项。
+  // 页面清单保护本地待发保留项；桥接再合并磁盘上的引用，不能由一个旧页面决定其他页面的附件存亡。
   // 不在 keep 的条目按各自的修改时间清理；旧 .tmp 单独处理，不计入 removed / bytes。显式删除不等一天。
   const handleClean = route(
     async body => {
       if (!Array.isArray(body.keep)) throw Error("缺少仍在用的附件清单");
-      const keep = new Set(body.keep.map(String)),
+      const keep = new Set([...body.keep.map(String), ...referenced()]),
         dir = home(),
         cutoff = Date.now() - CLEAN_GRACE_MS;
       let removed = 0,

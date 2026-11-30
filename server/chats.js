@@ -398,8 +398,28 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       return false;
     }
   }
+  // 清理附件时用当前磁盘上的引用；任一对话读不出来就不做破坏性清理。
+  function attachmentRefs() {
+    const ids = new Set(),
+      home = ensureDir();
+    for (const name of fs.readdirSync(home)) {
+      if (!name.endsWith(".json") || name === META_FILE || name === TOMBSTONE_FILE) continue;
+      const { conversation } = readConversationFile(home, name);
+      if (!Array.isArray(conversation.messages)) throw Error("对话目录未读全");
+      const pending = [conversation];
+      while (pending.length) {
+        const item = pending.pop();
+        if (!item || typeof item !== "object") continue;
+        for (const list of [item.attachments, item.cold?.files])
+          if (Array.isArray(list)) for (const attachment of list) if (attachment?.id) ids.add(String(attachment.id));
+        for (const child of Object.values(item)) if (child && typeof child === "object") pending.push(child);
+      }
+    }
+    return ids;
+  }
   return {
     working,
+    attachmentRefs,
     exists,
     // 检查点认同一份删除记录；恢复保存会清掉它，不另设过期窗口。
     deleted: id => Boolean(readTombstones(chatsHome())[id]),
