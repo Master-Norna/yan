@@ -919,6 +919,8 @@ var YAN_EN = {
   尚未接入任何服务: "No servers yet",
   已停用: "Disabled",
   按需给: "on demand",
+  超限按需: "on demand (tool limit)",
+  "工具件数上限 128：{0} 改为按需给，所有工具仍可调用": "128-tool limit: {0} switched to on demand; all tools remain callable",
   逐件给: "all listed",
   "{0} 件工具 · {1}{2}": "{0} {0|tool|tools} · {1}{2}",
   "连接失败：{0}": "Connection failed: {0}",
