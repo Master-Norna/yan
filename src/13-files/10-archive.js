@@ -21,16 +21,31 @@ function parentDir(path) {
   const at = String(path).lastIndexOf("/");
   return at < 0 ? "" : path.slice(0, at);
 }
+function resetArchiveState() {
+  archiveEntries = archiveScratch = archiveLoading = archiveQueued = null;
+  archiveDirs = [];
+  libraryDir = libraryRenaming = "";
+}
 async function refreshArchive() {
+  const scope = bootstrap.store,
+    root = archiveDir(),
+    sameRoot = () => scope === bootstrap.store && root === archiveDir();
   // 正取着的那一趟可能早于刚才的改动（新建夹、改名、收入）：复用它就拿回改动前的列表，重画时冲掉新夹与改名框。
-  // 排一趟在它后面再取，几处同时要的并成这一趟
-  if (archiveLoading)
-    return (archiveQueued ||= archiveLoading.then(() => {
-      archiveQueued = null;
-      return refreshArchive();
-    }));
-  archiveLoading = bridge("/api/archive/list", { root: archiveDir() }, AbortSignal.timeout(8000))
+  // 排一趟在它后面再取，几处同时要的并成这一趟；换根后旧请求不再接手新请求的状态。
+  if (archiveLoading) {
+    if (!archiveQueued) {
+      const queued = archiveLoading.then(() => {
+        if (archiveQueued !== queued || !sameRoot()) return;
+        archiveQueued = null;
+        return refreshArchive();
+      });
+      archiveQueued = queued;
+    }
+    return archiveQueued;
+  }
+  const loading = bridge("/api/archive/list", { root }, AbortSignal.timeout(8000))
     .then(data => {
+      if (!sameRoot()) return;
       archiveEntries = data.entries || [];
       archiveDirs = data.dirs || [];
       archiveScratch = data.scratch || null;
@@ -38,16 +53,19 @@ async function refreshArchive() {
       if (libraryDir && !archiveDirs.some(dir => dir.path === libraryDir)) libraryDir = "";
     })
     .catch(error => {
-      if (archiveEntries === null) toast(t`卷宗目录不可用：${String(error.message || error).slice(0, 80)}`);
+      if (sameRoot() && archiveEntries === null) toast(t`卷宗目录不可用：${String(error.message || error).slice(0, 80)}`);
     })
     .finally(() => {
+      if (archiveLoading !== loading) return;
       archiveLoading = null;
+      if (!sameRoot()) return;
       renderLibraryCount();
       if (view === "library") renderLibrary();
       // 答末的成品条：卷宗里删掉的那几件标成「已移出卷宗」
       syncDeliverables();
     });
-  return archiveLoading;
+  archiveLoading = loading;
+  return loading;
 }
 
 // ---------- 件图：每一件画成一张右上折角的小纸，纸面上的记号分出是什么；夹与分组是一只布面小函 ----------
@@ -255,8 +273,11 @@ async function commitLibraryRename(value) {
   libraryRenaming = "";
   const name = String(value || "").trim();
   if (!path || !name || name === path.split("/").pop()) return renderLibrary();
+  const scope = bootstrap.store,
+    root = archiveDir();
   try {
-    const moved = await bridge("/api/archive/move", { root: archiveDir(), path, name }, AbortSignal.timeout(20000));
+    const moved = await bridge("/api/archive/move", { root, path, name }, AbortSignal.timeout(20000));
+    if (scope !== bootstrap.store || root !== archiveDir()) return;
     rebaseDeliverables(path, moved.path);
   } catch (error) {
     toast(t`改名失败：${String(error.message || error).slice(0, 80)}`);
@@ -269,8 +290,11 @@ function cancelLibraryRename() {
 }
 // 新建夹：落在此刻这一层，建好即就地起名。正在查找时先收起，不然新夹不在眼前
 async function newArchiveFolder() {
+  const scope = bootstrap.store,
+    root = archiveDir();
   try {
-    const made = await bridge("/api/archive/mkdir", { root: archiveDir(), dir: libraryDir, name: t("新建夹") }, AbortSignal.timeout(8000));
+    const made = await bridge("/api/archive/mkdir", { root, dir: libraryDir, name: t("新建夹") }, AbortSignal.timeout(8000));
+    if (scope !== bootstrap.store || root !== archiveDir()) return;
     libraryQuery = "";
     /** @type {HTMLInputElement} */ ($("#librarySearch")).value = "";
     libraryRenaming = made.path;
@@ -300,9 +324,12 @@ function rebaseDeliverables(from, to) {
 async function moveArchiveItem(path, dir) {
   if (parentDir(path) === dir || dir === path) return;
   if (dir.startsWith(`${path}/`)) return toast(t("夹不能移入其自身"));
+  const scope = bootstrap.store,
+    root = archiveDir();
   try {
-    const moved = await bridge("/api/archive/move", { root: archiveDir(), path, dir }, AbortSignal.timeout(20000)),
+    const moved = await bridge("/api/archive/move", { root, path, dir }, AbortSignal.timeout(20000)),
       renamed = moved.name !== path.split("/").pop();
+    if (scope !== bootstrap.store || root !== archiveDir()) return;
     rebaseDeliverables(path, moved.path);
     toast(t`已移入「${dir ? dir.split("/").pop() : t("卷宗")}」${renamed ? t`，同名已有，改作 ${moved.name}` : ""}`);
   } catch (error) {
