@@ -157,3 +157,24 @@ test("核心文件被占用时不暴露半份新根，重试复制当前版本",
     assert.equal(fs.readFileSync(path.join(next, "卷宗", "busy.txt"), "utf8"), "新");
   });
 });
+
+test("未保存配置的空壳根可往返，环境原地保留", async () => {
+  await withStore(async ({ store, base, home, post }) => {
+    fs.unlinkSync(path.join(home, "配置.json"));
+    const a = path.join(base, "A", ".yan"),
+      b = path.join(base, "B", ".yan");
+    assert.equal((await post("/api/store/move", { parent: a })).status, 200);
+    const env = path.join(a, "环境");
+    fs.mkdirSync(env);
+    fs.writeFileSync(path.join(env, "local.txt"), "keep");
+    assert.equal((await post("/api/store/move", { parent: b })).status, 200);
+    assert.equal(fs.existsSync(path.join(b, "环境")), false);
+    assert.equal((await post("/api/store/move", { parent: a })).status, 200);
+    assert.equal(store.describe().root, a);
+    assert.equal(fs.readFileSync(path.join(env, "local.txt"), "utf8"), "keep");
+    fs.writeFileSync(path.join(b, "卷宗", "data.txt"), "original");
+    assert.equal((await post("/api/store/move", { parent: b })).status, 400);
+    assert.equal(store.describe().root, a);
+    assert.equal(fs.readFileSync(path.join(b, "卷宗", "data.txt"), "utf8"), "original");
+  });
+});
