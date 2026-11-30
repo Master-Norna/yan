@@ -175,7 +175,12 @@ const STORE = require("./server/store.js")({
   }
 });
 // Windows 接存储根里的 环境/；macOS 接探到的系统工具目录。两路都给指令与本机 MCP 进程用
-const ENV = require("./server/env/index.js")({ envHome: () => STORE.paths().env, route: STORE.scopedRoute });
+const ENV = require("./server/env/index.js")({
+  envHome: () => STORE.paths().env,
+  route: STORE.scopedRoute,
+  // 后台指令同样咬住环境里的程序；本机 MCP（含游目）不在这里拦——它是常用路径，且换环境时由桥接自己断开重连。
+  inUse: () => WORK.shellRunning() || WORK.backgroundRunning() || VIDEO.busy()
+});
 // 视频换壳：浏览器认不得的封装（如扩展名写作 mp4 的 MPEG-TS），预览时借环境入口或 macOS 探到的 ffmpeg 换进 MP4（见 server/video.js）
 const VIDEO = require("./server/video.js")({
   cacheHome: () => path.join(STORE.paths().env, "cache", "视频"),

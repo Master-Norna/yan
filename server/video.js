@@ -86,5 +86,5 @@ module.exports = function createVideo({ cacheHome, ffmpeg }) {
       return file;
     }
   }
-  return { playable };
+  return { playable, busy: () => running.size > 0 };
 };

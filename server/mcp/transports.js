@@ -19,7 +19,6 @@ const STDERR_KEEP = 4000,
 // 保留方法与正文，而这样发过去的请求没有 Origin、没有 Sec-Fetch-Site，桥接自己分不出来——
 // 标记是唯一挡得住的一道（模型上游经 server/model/upstream.js，带的是同一个）。
 const OUTBOUND = { [OUTBOUND_MARK]: "1" };
-
 class StdioTransport {
   constructor({ command, args = [], cwd, env = {} }, toolEnv = base => base) {
     this.toolEnv = toolEnv;

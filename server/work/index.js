@@ -38,6 +38,7 @@ module.exports = function createWork({ archiveHome, workHome, storeRoot = () => 
       discardBackground,
       checkBackground,
       watchBackground,
+      shellRunning,
       backgroundRunning
     } = createShell({
       toolEnv
@@ -259,6 +260,7 @@ module.exports = function createWork({ archiveHome, workHome, storeRoot = () => 
     workHome,
     SCRATCH_DIR,
     WORK_SHELL,
+    shellRunning,
     backgroundRunning,
     // 碰本机磁盘或进程：由 server.js 登记为受信路由
     routes: {
