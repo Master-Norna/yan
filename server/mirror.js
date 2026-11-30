@@ -5,16 +5,23 @@
 const { execFile } = require("node:child_process");
 const { curlProbe } = require("./platform.js");
 
+// 即使 curl 到时退出，已取得 200/206 响应的速度仍有效；错误页、代理错误、重定向未完成不算。
+function probeSpeed(output) {
+  const [status, raw] = String(output).trim().split(/\s+/),
+    speed = Number(raw);
+  return (status === "200" || status === "206") && Number.isFinite(speed) && speed > 0 ? speed : 0;
+}
+
 /** 请求 url 开头 2 MiB，取 curl 在 6 秒内量出的速度（字节/秒）；没读数算 0 @param {string} url @returns {Promise<number>} */
 function speedOf(url) {
   const { command, output } = curlProbe();
   return new Promise(resolve =>
     execFile(
       command,
-      ["-sL", "-o", output, "-r", "0-2097151", "-m", "6", "-w", "%{speed_download}", url],
+      ["-sL", "-o", output, "-r", "0-2097151", "-m", "6", "-w", "%{http_code} %{speed_download}", url],
       { windowsHide: true, timeout: 15000 },
       // 到了时限 curl 退出码不为 0，量出的速度照样写在输出里
-      (_error, stdout) => resolve(Number(stdout) || 0)
+      (_error, stdout) => resolve(probeSpeed(stdout))
     )
   );
 }
@@ -37,4 +44,4 @@ async function pickSource() {
   return side;
 }
 
-module.exports = { fasterSide, pickSource };
+module.exports = { fasterSide, pickSource, probeSpeed };

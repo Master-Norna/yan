@@ -79,9 +79,9 @@ async function rewindAnswer(c, message) {
   if (workdirLocked(c) || rootBusyElsewhere(point.root, c.id)) return toast(t("作答中，稍后再退"));
   const key = { root: point.root, conversation: c.id, answer: message.id };
   /** @type {{ path: string, kind: "changed"|"removed"|"added" }[]} */
-  let changes;
+  let changes, version;
   try {
-    ({ changes } = await storeBridge("/api/checkpoint/diff", key, AbortSignal.timeout(300000), "storeRoot"));
+    ({ changes, version } = await storeBridge("/api/checkpoint/diff", key, AbortSignal.timeout(300000), "storeRoot"));
   } catch (error) {
     return toast(t`检查点读不出：${bridgeErrorText(String(error.message || error)).slice(0, 80)}`);
   }
@@ -102,7 +102,7 @@ async function rewindAnswer(c, message) {
     if (!(await claimConversation(c.id, point.root, true))) return toast(t("作答中，稍后再退"));
     if (scope !== bootstrap.store) return;
     if (rootBusyElsewhere(point.root, c.id)) return toast(t("作答中，稍后再退"));
-    const done = await storeBridge("/api/checkpoint/restore", key, AbortSignal.timeout(600000), "storeRoot");
+    const done = await storeBridge("/api/checkpoint/restore", { ...key, version }, AbortSignal.timeout(600000), "storeRoot");
     message.rewound = [
       ...(message.rewound || []),
       { at: now(), restored: done.restored, removed: done.removed, failed: done.failed.length }

@@ -2177,10 +2177,10 @@ http
           return say(
             `OFF|body:${sys.includes("你跨对话的记忆") ? "yes" : "no"}|memtools:${names.filter(x => ["remember", "recall", "forget"].includes(x)).length}|talks:${names.filter(x => ["search_conversations", "read_conversation"].includes(x)).length}`
           );
-        if (n === 0) return sse(res, call("remember", { category: "偏好", text: "用户偏好中文交流\n用户偏好 PowerShell" }));
-        if (n === 1) return sse(res, call("remember", { category: "杂记", text: "临时一条" }));
+        if (n === 0) return sse(res, call("remember", { category: "偏好", text: "【交流】用户偏好中文交流\n用户偏好 PowerShell" }));
+        if (n === 1) return sse(res, call("remember", { category: "杂记", text: "【临时】临时一条" }));
         if (n === 2) return sse(res, call("remember", { category: "杂记", text: "" }));
-        if (n === 3) return sse(res, call("remember", { category: "工作", text: "用户在做言的记忆模块" }));
+        if (n === 3) return sse(res, call("remember", { category: "工作", text: "【项目】用户在做言的记忆模块" }));
         if (n === 4) return sse(res, call("search_conversations", { query: "术语" }));
         if (n === 5) {
           const id = result(4).match(/\[([0-9a-f-]{20,})\]/)?.[1];
@@ -2192,9 +2192,9 @@ http
           [
             "MEM",
             `body:${flag(sys.includes("你跨对话的记忆") && sys.includes("「偏好」\n用户偏好中文交流") && !sys.includes("[m"))}`,
-            `forget:${flag(names.includes("forget") || names.includes("recall"))}`,
-            `rewrote:${flag(result(0) === "已写入「偏好」\n用户偏好中文交流\n用户偏好 PowerShell")}`,
-            `added:${flag(result(1) === "已写入「杂记」\n临时一条")}`,
+            `forget:${flag(names.includes("forget"))}`,
+            `rewrote:${flag(result(0) === "已写入「偏好」\n【交流】用户偏好中文交流\n用户偏好 PowerShell")}`,
+            `added:${flag(result(1) === "已写入「杂记」\n【临时】临时一条")}`,
             `dropped:${flag(result(2) === "已删去「杂记」")}`,
             `search:${flag(result(4).includes("「旧谈一则」共 2 条"))}`,
             `read:${flag(result(5).includes("OLDSECRET"))}`,

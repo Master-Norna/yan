@@ -204,6 +204,9 @@ function stageInkEnd(e) {
     padX = Math.max(0, (32 - box.w) / 2),
     padY = Math.max(0, (32 - box.h) / 2);
   stageNotes.push(note);
+  const session = stage.session,
+    tab = stage.current,
+    nav = stage.tabs.get(tab)?.nav;
   stageInkRender();
   const view =
     note.kind === "dot"
@@ -216,7 +219,10 @@ function stageInkEnd(e) {
   )
     .then(({ result }) => (note.text = String(result?.value || "")))
     .catch(() => {})
-    .finally(() => void stageQuote());
+    .finally(() => {
+      if (session === stage.session && tab === stage.current && nav === stage.tabs.get(tab)?.nav && stageNotes.includes(note))
+        void stageQuote();
+    });
   return true;
 }
 // 圈点各处此刻在视口里的位置（引文给模型写的、附图画的都按这一刻）
