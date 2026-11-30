@@ -373,7 +373,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
     mcpReadOnly(current, server) !== readOnlyAtStart
   )
     return { ok: false, content: t("MCP 工具定义或配置已变，请刷新后重试。"), display: "工具已变" };
-  const expected = JSON.stringify([spec.name, spec.title, spec.description, spec.inputSchema, spec.annotations]);
+  const expected = JSON.stringify([spec.name, spec.inputSchema]);
   const data = await bridge("/api/mcp/call", { server, config, tool, arguments: args, timeout: config.timeout, expected }, ctx.signal)
     .catch(error => {
       // 桥接按当前清单拒绝了旧工具：让下一问重新拉清单，不持续展示过期工具。

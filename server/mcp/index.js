@@ -117,8 +117,21 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
           try {
             const revision = await client.refreshTools();
             client.toolsChanged = client.toolsRevision !== revision;
-          } catch (error) {
-            out[name] = { ok: false, error: String(error.message || error) };
+          } catch {
+            // 拉不到就留着旧表与标记，下一回再试（与主干同口径）；一次抖动不该把整台服务摘掉。
+            out[name] = {
+              ok: true,
+              server: client.server,
+              instructions: client.instructions,
+              tools: client.tools.map(({ name, title, description, inputSchema, annotations }) => ({
+                name,
+                title,
+                description,
+                inputSchema,
+                annotations
+              }))
+            };
+            client.toolsChanged = true;
             continue;
           }
         }
