@@ -432,6 +432,7 @@ var YAN_EN = {
   模型查阅后未返回正文: "The model looked things up but returned no text",
   模型未返回正文: "The model returned no text",
   已止: "Stopped",
+  "操作结果未知，请先核实": "Operation outcome unknown; verify before retrying",
 
   // ---- 记忆 ----
   "每一问带上最新的整份记忆，模型自行决定记入、更新与忘记。记忆一类一份，要记便把那一类整份改过，行迹里写作「记入」。":
