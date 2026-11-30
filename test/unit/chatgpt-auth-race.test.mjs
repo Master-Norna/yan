@@ -62,6 +62,21 @@ async function fixture(run) {
   }
 }
 
+test("授权失败落地页只显示错误文字，不解释为 HTML", async () =>
+  fixture(async ({ call }) => {
+    const { url } = await call("login");
+    const query = new URL(url).searchParams;
+    const callback = new URL(query.get("redirect_uri"));
+    callback.searchParams.set("state", query.get("state"));
+    callback.searchParams.set("error_description", '<img src=x onerror="alert(1)">&');
+    const response = await realFetch(callback);
+    assert.equal(response.status, 400);
+    assert.match(response.headers.get("content-security-policy"), /default-src 'none'/);
+    const html = await response.text();
+    assert.doesNotMatch(html, /<img/);
+    assert.match(html, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;&amp;/);
+  }));
+
 test("同根、同凭证的并发换新只发一回", async () =>
   fixture(async ({ provider }) => {
     const reply = deferred();
