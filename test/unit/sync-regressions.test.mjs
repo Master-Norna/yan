@@ -165,7 +165,6 @@ test("外部服务迟迟不响应时，发送消息只等短窗口", async () =>
   finish({ servers: { slow: { ok: true, tools: [] } } });
 });
 
-
 test("MCP 件数上限：恰好 128 不折叠，超过才保全目录", () => {
   const { mcpOverflowServers } = load(["mcpOverflowServers"]);
   const inline = [
