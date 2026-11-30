@@ -251,7 +251,6 @@ for (const at of ["回执", "打开 IndexedDB"]) {
   });
 }
 
-
 test("文本附件保留 GBK 与 UTF-16 原字节，正文仍可读，备份可原样恢复", async t => {
   const { bridge, bridgeUpload, raw } = await serveAttachments(t),
     f = load(["attachmentBlob"]);
