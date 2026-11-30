@@ -75,7 +75,12 @@ test("认证字段即使短也送审，审查副本只保留字段名与目的�
   assert.equal(masked.headers.Accept, args.headers.Accept);
   assert.match(args.url, /dummy123/);
   assert.match(args.headers.Authorization, /dummy456/);
-  const form = { fields: [{ name: "Password", type: "textbox", value: "dummy789" }, { name: "Title", value: "周报" }] };
+  const form = {
+    fields: [
+      { name: "Password", type: "textbox", value: "dummy789" },
+      { name: "Title", value: "周报" }
+    ]
+  };
   assert.match(stageReviewWhy("browser_fill_form", form, conversation), /认证/);
   assert.doesNotMatch(JSON.stringify(maskedEgressArgs(form, "browser_fill_form")), /dummy789/);
   assert.equal(form.fields[0].value, "dummy789");
