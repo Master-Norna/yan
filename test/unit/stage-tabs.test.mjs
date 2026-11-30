@@ -45,3 +45,13 @@ test("游目仍保留 browser_ui 类型的浏览器设置页", () => {
   assert.equal(f.stage.tabs.get("bubble").url, info.url);
   assert.equal(f.stage.current, "bubble");
 });
+
+test("游目轮询发现新网址时递增导航代数，空网址不覆盖旧址", async () => {
+  for (const url of ["https://example.com/new", ""]) {
+    const f = fixture({ type: "page", title: "新页", url });
+    f.stage.tabs.set("bubble", { title: "旧页", url: "https://example.com/old", nav: 4 });
+    await f.stageRefreshTabs();
+    assert.equal(f.stage.tabs.get("bubble").nav, url ? 5 : 4);
+    assert.equal(f.stage.tabs.get("bubble").url, url || "https://example.com/old");
+  }
+});

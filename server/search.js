@@ -3,7 +3,7 @@
 // 必应对直接请求时好时坏：一阵齐发、或 IP 一时被它看低，便只认第一个词、其余丢掉，照样回满十条（搜「王羲之 兰亭集序」出来 Steam）。
 // 这种答非所问不报错，只能从结果上认：后面的词在哪条里都对不上，就当这家被拦了，换下一家
 "use strict";
-const { jsonRoute } = require("./http.js");
+const { jsonRoute, requestSignal } = require("./http.js");
 const { decodeEntities, stripTags, fetchText, assertPublicUrl } = require("./web.js");
 const browser = require("./headless.js");
 
@@ -81,8 +81,8 @@ async function searchBing(query, count) {
     return parseBing(text, count);
   });
 }
-async function searchBingBrowser(query, count) {
-  const page = await browser.render(bingUrl(query), { gate: assertPublicUrl, waitFor: "#b_results .b_algo", timeout: 12000 });
+async function searchBingBrowser(query, count, signal) {
+  const page = await browser.render(bingUrl(query), { gate: assertPublicUrl, waitFor: "#b_results .b_algo", timeout: 12000, signal });
   return parseBing(page.html, count);
 }
 async function searchDuckDuckGo(query, count) {
@@ -101,7 +101,7 @@ async function searchDuckDuckGo(query, count) {
   return results;
 }
 
-/** @type {{ label: string, run: (query: string, count: number) => Promise<{title: string, url: string, snippet: string}[]>, usable?: () => boolean }[]} */
+/** @type {{ label: string, run: (query: string, count: number, signal?: AbortSignal) => Promise<{title: string, url: string, snippet: string}[]>, usable?: () => boolean }[]} */
 const SOURCES = [
   { label: "必应", run: searchBing },
   { label: "必应（浏览器）", run: searchBingBrowser, usable: browser.available },
@@ -132,7 +132,8 @@ function offTopic(query, results) {
   });
 }
 
-const handleSearch = jsonRoute(async body => {
+const handleSearch = jsonRoute(async (body, _req, res) => {
+  const signal = requestSignal(res);
   const query = String(body.query || "")
       .trim()
       .slice(0, 300),
@@ -141,9 +142,10 @@ const handleSearch = jsonRoute(async body => {
   const errors = [];
   let stray = null;
   for (const source of SOURCES) {
+    signal.throwIfAborted();
     if (source.usable && !source.usable()) continue;
     try {
-      const results = await source.run(query, count);
+      const results = await source.run(query, count, signal);
       if (!results.length) continue;
       if (!offTopic(query, results)) return { query, results, source: source.label };
       stray ||= { query, results, source: source.label, offTopic: true };
