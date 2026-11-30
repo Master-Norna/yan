@@ -168,7 +168,9 @@ function availableDocuments(conversation) {
   }
   // 只凭点名的技能不参加自动匹配；这一问点名后才可继续翻它的参考。
   const named = new Set(
-    [...current.flatMap(message => message.attachments || []), ...namedNotes].filter(file => file.skill).map(file => file.skill.toLowerCase())
+    [...current.flatMap(message => message.attachments || []), ...namedNotes]
+      .filter(file => file.skill)
+      .map(file => file.skill.toLowerCase())
   );
   for (const doc of skillDocuments())
     if ((!doc.manual || named.has(doc.skill.toLowerCase())) && !seen.has(`skill:${doc.name}`)) {
