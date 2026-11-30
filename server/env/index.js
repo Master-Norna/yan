@@ -213,9 +213,15 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       step(`装 Node 工具 ${npmPackages.length} 个`);
       await run(process.execPath, [npmCli(), "install", "-g", "--no-fund", "--no-audit", ...npmPackages], npmEnv, say);
     }
-    // 自己下载的工具链：已有就不重下；装到一半出错的整个删掉，免得下回当成已装
-    for (const pack of chosen.filter(pack => pack.fetch && !fs.existsSync(path.join(d.home, pack.dir)))) {
+    // 自己下载的工具链：要有入口才算装好，不能只认目录。
+    for (const pack of chosen.filter(pack => pack.fetch)) {
+      const target = path.join(d.home, pack.dir),
+        ready = () => pack.ready.every(file => fs.existsSync(path.join(d.home, file)));
+      if (ready()) continue;
+      const existed = fs.existsSync(target);
       step(`装 ${pack.name}`);
+      // Go 与 JDK 都是整个解压的发行物；Rust 由 rustup 原地修复，保留 cargo 自装的工具。
+      if (pack.id !== "rust") fs.rmSync(target, { recursive: true, force: true });
       try {
         await pack.fetch({
           home: d.home,
@@ -225,8 +231,9 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
           unpack: (file, to) => unpack(file, to),
           run: (command, args, runEnv) => run(command, args, runEnv, say)
         });
+        if (!ready()) throw Error(`${pack.name} 缺少工具入口`);
       } catch (error) {
-        fs.rmSync(path.join(d.home, pack.dir), { recursive: true, force: true });
+        if (pack.id !== "rust" || !existed) fs.rmSync(target, { recursive: true, force: true });
         throw error;
       }
     }
@@ -240,7 +247,12 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
   async function ensureUv(mirror, say) {
     const { bin, cache } = dirs(),
       uv = path.join(bin, "uv.exe");
-    if (fs.existsSync(uv)) return uv;
+    if (fs.existsSync(uv) && fs.existsSync(path.join(bin, "uvx.exe"))) {
+      try {
+        execFileSync(uv, ["--version"], { timeout: 5000, windowsHide: true, stdio: "ignore" });
+        return uv;
+      } catch {}
+    }
     const index = `${mirror.pypi}/uv/`;
     const list = /** @type {any} */ (
       await (await fetch(index, { headers: { Accept: "application/vnd.pypi.simple.v1+json" }, signal: AbortSignal.timeout(60000) })).json()
@@ -253,11 +265,11 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
     if (!wheel) throw Error("下载源里没找到 uv");
     say(`uv ${wheel.version.join(".")}`);
     const unpacked = path.join(cache, "uv-wheel");
+    fs.rmSync(unpacked, { recursive: true, force: true });
     await unpack(await download(new URL(wheel.url, index).href, path.join(cache, "uv.whl"), say), unpacked);
-    for (const name of ["uv.exe", "uvx.exe"]) {
-      const found = findFile(unpacked, name);
-      if (found) fs.copyFileSync(found, path.join(bin, name));
-    }
+    const entries = ["uv.exe", "uvx.exe"].map(name => ({ name, found: findFile(unpacked, name) }));
+    if (entries.some(entry => !entry.found)) throw Error("uv 发行物缺少工具入口");
+    for (const { name, found } of entries) fs.copyFileSync(found, path.join(bin, name));
     fs.rmSync(unpacked, { recursive: true, force: true });
     return uv;
   }
@@ -275,7 +287,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
         "i"
       ),
       found = fs.existsSync(dir) && fs.readdirSync(dir).find(file => match.test(file));
-    if (!found) return say(`（没找到 ${name}，跳过）`);
+    if (!found) throw Error(`没找到工具入口 ${name}`);
     fs.writeFileSync(path.join(bin, `${name}.cmd`), `@"${path.join(dir, found)}"${fixed.map(arg => ` ${arg}`).join("")} %*\r\n`);
     say(`${name} → ${[found, ...fixed].join(" ")}`);
     // 包升级后原件换了，旧的硬链接还指着旧的：每回先拆再立；不同盘立不了硬链接就整份拷
