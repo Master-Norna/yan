@@ -74,3 +74,36 @@ test("恢复删除的对话写盘失败时，删除墓碑仍在，旧页面不�
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("删除记录写不成时，正文与行迹都保留", async () => {
+  const fs = createRequire(import.meta.url)("node:fs");
+  const home = mkdtempSync(path.join(tmpdir(), "yan-delete-commit-"));
+  const { routes } = createChats({ chatsHome: () => home });
+  const server = http.createServer((req, res) => routes[`POST ${req.url}`](req, res)).listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  const post = (route, body) =>
+    fetch(`http://127.0.0.1:${server.address().port}${route}`, { method: "POST", body: JSON.stringify(body) }).then(r => r.json());
+  const rename = fs.renameSync;
+  try {
+    await post("/api/chats/save", { savedAt: Date.now() - 1000, conversation: conversation("c1", "旧") });
+    await post("/api/chats/trail/put", { id: "c1", key: "piece", piece: { reasoning: "保留" } });
+    fs.renameSync = (src, dest) => {
+      if (path.basename(dest) === "删除记录.json") throw Object.assign(Error("disk unavailable"), { code: "EIO" });
+      return rename(src, dest);
+    };
+    const result = await post("/api/chats/delete", { id: "c1" });
+    assert.match(result.error, /对话未能删除/);
+    assert.equal(readdirSync(home).filter(name => name.includes("·")).length, 1);
+    assert.equal((await post("/api/chats/trail/get", { id: "c1", keys: ["piece"] })).pieces.piece.reasoning, "保留");
+    fs.renameSync = rename;
+    const marker = path.join(home, "删除记录.json");
+    fs.writeFileSync(marker, "{");
+    assert.match((await post("/api/chats/delete", { id: "c1" })).error, /对话未能删除/);
+    assert.equal(fs.readFileSync(marker, "utf8"), "{");
+    assert.equal(readdirSync(home).filter(name => name.includes("·")).length, 1);
+  } finally {
+    fs.renameSync = rename;
+    await new Promise(resolve => server.close(resolve));
+    rmSync(home, { recursive: true, force: true });
+  }
+});
