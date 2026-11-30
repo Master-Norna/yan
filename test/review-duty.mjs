@@ -108,11 +108,8 @@ await evalJs(`Object.assign(__yanState().settings.dutyReview, { on: true, baseUr
 await fresh();
 state = await ask();
 check(
-  "审查连不上：退回规则，指令照旧回绝、外发照旧放行（不标审）",
-  state.steps[0]?.status === "error" &&
-    state.steps[1]?.status === "error" &&
-    !state.steps[0].reviewed &&
-    !state.steps[1].reviewed,
+  "审查连不上：标疑的指令与外发均不执行（不标审）",
+  state.steps[0]?.status === "error" && state.steps[1]?.status === "error" && !state.steps[0].reviewed && !state.steps[1].reviewed,
   JSON.stringify({ steps: state.steps, reply: state.reply.slice(0, 200) })
 );
 const used = await usageOf("review");
