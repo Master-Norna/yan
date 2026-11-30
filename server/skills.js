@@ -60,7 +60,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
         entry => entry.isDirectory() && !given.has(entry.name)
       );
     if (!fresh.length) return;
-    const have = new Set((await listSkills(home)).map(skill => skill.name.toLowerCase()));
+    const have = new Set((await listSkills(home, false)).map(skill => skill.name.toLowerCase()));
     for (const entry of fresh) {
       const to = path.join(home, entry.name);
       if (!have.has(entry.name.toLowerCase()) && !(await fs.promises.stat(to).catch(() => null)))
@@ -97,7 +97,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
     }
   }
   // 同名的（隔层拷进来两份）按目录次序先到的为准
-  async function listSkills(home = skillsHome()) {
+  async function listSkills(home = skillsHome(), includeFiles = true) {
     const skills = [],
       seen = new Set(),
       dirs = [];
@@ -110,7 +110,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
       if (!name || seen.has(name.toLowerCase())) continue;
       seen.add(name.toLowerCase());
       const files = [];
-      await listFiles(skillDir, skillDir, files);
+      if (includeFiles) await listFiles(skillDir, skillDir, files);
       // 头上另认 Claude Code 的两项：disable-model-invocation 只凭人点名、不进模型的目录；user-invocable: false 不列进「＋」里供人点名
       skills.push({
         name,
@@ -140,7 +140,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
   });
   // 技能里的一项：dir 须是此刻列得出的某份技能，path 在它之内、不经链接出界（path 空即技能目录本身）
   async function skillItem(dir, raw) {
-    const skill = (await listSkills()).find(item => item.dir === String(dir || ""));
+    const skill = (await listSkills(skillsHome(), false)).find(item => item.dir === String(dir || ""));
     if (!skill) throw Error(`没有这份技能：${dir}`);
     const rel = String(raw || "").trim(),
       target = rel ? resolveInside(skill.dir, rel) : skill.dir,
@@ -206,7 +206,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
     await fs.promises.mkdir(root, { recursive: true });
     const home = await fs.promises.realpath(root),
       from = body.dir ? await ownSkillDir(body.dir, root) : "",
-      clash = (await listSkills(root)).find(skill => skill.name.toLowerCase() === name.toLowerCase());
+      clash = (await listSkills(root, false)).find(skill => skill.name.toLowerCase() === name.toLowerCase());
     if (clash && (await fs.promises.realpath(clash.dir)) !== from) throw Error(`已有一份叫「${name}」`);
     let dir = from || path.join(home, name);
     if (!from && (await fs.promises.stat(dir).catch(() => null))) throw Error(`目录已在：${dir}`);
