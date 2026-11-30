@@ -14,7 +14,12 @@ test("旁注增删只在认领且对象仍有效时修改", async () => {
     "open: id => { currentId = id; }",
     "move: () => { bootstrap.store = { root: 'other' }; }"
   ]);
-  f.setup(c, other, () => new Promise(done => (resolve = done)), () => saved++);
+  f.setup(
+    c,
+    other,
+    () => new Promise(done => (resolve = done)),
+    () => saved++
+  );
   let adding = f.createThread({ messageId: "m" });
   resolve(false);
   await adding;
