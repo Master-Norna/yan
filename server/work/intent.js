@@ -101,7 +101,7 @@ module.exports = function createIntent(work) {
           ? await hashFile(file).catch(error => {
               throw Error(describeFsError(error, file));
             })
-          : `${stat.size}:${stat.mtimeMs}`;
+          : `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
       hash.update(`${relPath(dir, file)}\u0000${content}\n`);
     }
     return hash.digest("hex");
