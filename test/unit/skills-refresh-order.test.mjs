@@ -12,5 +12,8 @@ test("同一存储根的旧技能目录回话不能盖掉新目录", async () =>
   await fresh;
   pending[0]({ home: "skills", skills: [{ name: "old" }] });
   await old;
-  assert.deepEqual(f.skillList().map(skill => skill.name), ["new"]);
+  assert.deepEqual(
+    f.skillList().map(skill => skill.name),
+    ["new"]
+  );
 });
