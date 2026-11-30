@@ -16,6 +16,8 @@ The three go from strict to loose: Full auto ≥ Auto-review ≥ Ask first, and 
 
 The web tools (reading pages, calling APIs, downloading) follow the same three levels for local and private addresses: Ask first avoids them, Auto-review sends them to the reviewer and connects only when approved, Full auto connects directly; calling APIs and downloading always allow 127.0.0.1 / localhost. Addresses are resolved and judged before connecting, so a refused first hop sends no bytes. Review approval applies only to the initial connection, not to redirects. If an address redirects a request to a local or private one, that first hop has already gone out: the redirect is not followed and the request is not replayed (so the same thing is not done twice) — the address it points at is handed back for the model to decide.
 
+With review enabled, explicit authentication headers, authentication fields in URLs, and browser password or one-time-code fields with identifiable names are also reviewed regardless of length. These values are masked in the review arguments; the actual request is unchanged. Ordinary search parameters and short input follow the existing rules.
+
 ## Sandbox
 
 In both modes, the bridge enforces sandbox rules for commands and file tools. They are on by default, with a single master switch in **Settings → Tools**. Command rules are static screening, not process isolation. The sandbox has two levels by permission.
