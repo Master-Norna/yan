@@ -14,10 +14,8 @@ test("卷宗换根：旧请求及排队请求都不能接手新根列表", async
       renderLibraryCount = () => {}; syncDeliverables = () => {}; renderLibrary = () => {};
     }`
   ]);
-  f.setup(
-    (route, body) => new Promise(resolve => requests.push({ root: body.root, resolve })),
-    () => root
-  );
+  const request = (route, body) => new Promise(resolve => requests.push({ root: body.root, resolve }));
+  f.setup(request, () => root);
   const old = f.refreshArchive(),
     queued = f.refreshArchive();
   root = "new";
