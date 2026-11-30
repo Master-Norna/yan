@@ -31,7 +31,7 @@ function openStage() {
     void workRefresh();
   }
   // 浏览器早开着、看台却没连上的（桥接重启过、浏览器是别处起的）：开时再找一回
-  if (!stage.ws) void stageLocate();
+  void stageLocate();
   clearInterval(stage.poll);
   stage.poll = window.setInterval(() => {
     if (document.hidden) return;
@@ -105,14 +105,27 @@ function stageServer() {
   );
 }
 // 那个服务的配置：调试口、配置目录都由桥接从它的参数里读。服务还没连上（刚开页）时，从配置里找像浏览器的那个
+/** @returns {[string, any] | undefined} */
+function stageConfigEntry() {
+  const configs = mcpConfigs(),
+    server = stageServer();
+  return server && configs[server]
+    ? [server, configs[server]]
+    : Object.entries(configs).find(
+        ([, config]) =>
+          !config.disabled &&
+          (config.stage ||
+            /playwright/i.test(String(config.command || "")) ||
+            (config.args || []).some(arg => /playwright|^--(user-data-dir|cdp-endpoint)\b/.test(String(arg))))
+      );
+}
 function stageConfig() {
-  const configs = mcpConfigs();
-  return (
-    configs[stageServer()] ||
-    Object.values(configs).find(
-      config => config.stage || (config.args || []).some(arg => /playwright|^--(config|user-data-dir|cdp-endpoint)\b/.test(String(arg)))
-    )
-  );
+  return stageConfigEntry()?.[1];
+}
+// 配置身份与调试口一起认，不能把旧浏览器当成刚换的服务。
+function stageServiceKey() {
+  const entry = stageConfigEntry();
+  return entry ? JSON.stringify(entry) : "";
 }
 // 问桥接时递的那个服务：游目自己的递几项选择（桥接拼成整条），别的递参数与目录
 function stageService() {
@@ -697,9 +710,10 @@ function stageRender() {
  * @param {string} tool
  * @param {Record<string, any>} [args]
  * @param {string} [conversationId] 哪段对话调的：那一答没收尾之前都算在用
+ * @param {string} [server] 浏览器服务
  */
-function stageWatch(tool, args = {}, conversationId = "") {
-  if (!/^browser_/.test(tool)) return () => {};
+function stageWatch(tool, args = {}, conversationId = "", server = stageServer()) {
+  if (!/^browser_/.test(tool) || server !== stageServer()) return () => {};
   stage.busy += 1;
   if (conversationId) stage.usedBy.add(conversationId);
   stage.trail = [...stage.trail, { text: stageActionText(tool, args), at: Date.now() }].slice(-6);

@@ -114,6 +114,7 @@ function registerMcpTools() {
   // 整张表重建后再同步，免得仍可用的工具闪成「跳过」。
   if (pendingApprovals.size) renderApprovalBar();
   // 接没接浏览器类的服务，定顶栏那枚看台小屏挂不挂
+  if (stage.ws && stage.connectionKey !== stageServiceKey()) stageDisconnect(stage.ws);
   stageSync();
 }
 // 服务自述的 readOnlyHint 不具备授权效力：外部服务只信用户亲自填的工具名（readOnlyTools）。
@@ -348,7 +349,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
       if (error.data?.toolsChanged) mcp.key = "";
       throw error;
     })
-    .finally(stageWatch(tool, args, ctx.conversation?.id));
+    .finally(stageWatch(tool, args, ctx.conversation?.id, server));
   // 服务说工具变了：下一问前重拉
   if (data.toolsChanged) mcp.key = "";
   const { names, images } = await mcpResultImages(step, data.result),
