@@ -134,6 +134,33 @@ test("英文界面：整句、带变量的句子、单复数、桥接的报错",
     // 变量本就是中文（查的关键词）：句式照换，关键词原样留着
     assert.equal(stepText("关键词「中文」"), 'Query "中文"');
     assert.equal(stepText("关键词「中文」 · 已写入"), 'Query "中文" · Written');
+    // 复合与较新工具的步骤摘要同样不留中文原文
+    assert.equal(stepText("自 100 字 · 500 字 · 截"), "from char 100 · 500 chars · truncated");
+    assert.equal(stepText("3 步 · 改 2 个文件 · 撮要 1 回 · 5 秒"), "3 steps · 2 files changed · Summary 1× · 5s");
+    assert.equal(stepText("2 个服务"), "2 servers");
+    for (const label of ["预设已改", "工具已变", "跳转未跟", "内网未连", "审查未成", "指令为空", "未读取", "未覆盖", "笔记为空"])
+      assert.doesNotMatch(stepText(label), /[一-鿿]/, label);
+  } finally {
+    delete globalThis.YAN_EN;
+  }
+});
+
+test("英文表：工具静态 display 字符串均有英文译文", () => {
+  globalThis.YAN_EN = EN;
+  try {
+    const { stepText } = load(["stepText"]);
+    const root = fileURLToPath(new URL("../../src/15-tools/", import.meta.url));
+    const missing = [];
+    for (const rel of readdirSync(root, { recursive: true })) {
+      const file = String(rel).replace(/\\/g, "/");
+      if (!file.endsWith(".js")) continue;
+      const src = readFileSync(root + file, "utf8");
+      for (const m of src.matchAll(/\bdisplay:\s*"([^"\n]*[一-鿿][^"\n]*)"(?!\s*\+)/g)) {
+        const text = m[1];
+        if (/[一-鿿]/.test(stepText(text))) missing.push(`${file}：${text}`);
+      }
+    }
+    assert.deepEqual([...new Set(missing)], []);
   } finally {
     delete globalThis.YAN_EN;
   }

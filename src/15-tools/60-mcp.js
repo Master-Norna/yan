@@ -556,7 +556,7 @@ defineTool({
     return {
       ok: true,
       content: [...notes, text].filter(Boolean).join("\n\n"),
-      display: t`${Object.keys(mcpUserConfigs()).length} 个服务`
+      display: `${Object.keys(mcpUserConfigs()).length} 个服务`
     };
   }
 });
