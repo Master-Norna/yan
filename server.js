@@ -228,9 +228,7 @@ const MCP = require("./server/mcp/index.js")({
     const file = STORE.paths().config;
     if (!fs.existsSync(file)) return {};
     const settings = require("./server/http.js").parseJsonText(fs.readFileSync(file, "utf8")).settings || {};
-    const servers = Object.fromEntries(
-      Object.entries(settings.mcpServers || {}).filter(([, config]) => config && !config.disabled)
-    );
+    const servers = Object.fromEntries(Object.entries(settings.mcpServers || {}).filter(([, config]) => config && !config.disabled));
     if (settings.stage?.enabled) servers["游目"] = { stage: { browser: settings.stage.browser || "msedge" } };
     return servers;
   },
