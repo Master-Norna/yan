@@ -56,6 +56,7 @@ var YAN_EN = {
     "Sandbox blocked: writing to system folders such as Windows, Program Files, /usr or /System is not allowed",
   // ---- 桥接与存储 ----
   "本机桥接已更新，请关闭桥接窗口后重新运行 start.cmd": "The local bridge was updated. Close the bridge window and run start.cmd again",
+  "页面脚本已更新，请刷新页面": "Page scripts have updated. Please reload the page",
   "请求失败（{0}）": "Request failed ({0})",
   访客: "Guest",
   未命名: "Untitled",

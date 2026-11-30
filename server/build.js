@@ -4,8 +4,8 @@
 // 桥接按请求即时拼（../server.js），改完刷新即生效；不落成文件——言离不开桥接，没有谁读一份落盘的产物，留着只会与源码对不上。
 // 单元测试（test/unit/harness.mjs）照同一份清单拼
 "use strict";
-const fs = require("fs");
-const path = require("path");
+const fs = require("node:fs");
+const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
 const SRC = path.join(ROOT, "src"),
@@ -73,6 +73,7 @@ module.exports = {
   // 独立文档页借一段无闭包依赖的页面脚本，不带整份 support.js。
   scriptAt: (/** @type {string} */ name) => fs.readFileSync(path.join(SRC, name), "utf8"),
   scriptParts: () => partsOf(SRC, ".js"),
+  scriptStamp: () => stampOf([...partsOf(PROMPTS, ".js"), ...partsOf(SRC, ".js")]),
   SCRIPT_HEAD,
   SCRIPT_TAIL
 };
