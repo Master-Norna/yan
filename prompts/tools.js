@@ -400,7 +400,7 @@
 
   read_document: {
     description:
-      "读对话附件（用户随问发来的文件就在附件里，不在工作目录）、卷宗里的文档（PDF、Office、文本）或技能的说明，全文或片段；长文档按页码或关键词只取片段。{{docs}}卷宗里有什么不清楚时，name 留空即列出。",
+      "读对话附件（用户随问发来的文件就在附件里，不在工作目录）、卷宗里的文档（PDF、Office、文本）或技能的说明，全文或片段。{{docs}}卷宗里有什么不清楚时，name 留空即列出。",
     parameters: {
       type: "object",
       properties: {
@@ -414,7 +414,7 @@
   // 设置 → MCP 那份配置也在模型手里：能看、能改、能删、能重连。写这一栏会让桥接起本机进程，按档位请示或送审
   mcp_config: {
     description:
-      "看和改设置里的 MCP 服务。不给参数即列出各服务与连接状态（密钥遮着，reveal 才露）。servers 添改（写法同 mcpServers：本机填 command / args，远端填 url / headers；只给要改的键，env / headers 按键合并、值给 null 即删），remove 删服务，改过会自动重连；连不上时看得到失败原因。",
+      "看和改设置里的 MCP 服务。不给参数即列出各服务与连接状态（密钥遮着，reveal 才露）。servers 添改（写法同 mcpServers：本机填 command / args，远端填 url / headers；只给要改的键，env / headers 按键合并、值给 null 即删），remove 删服务，改过会自动重连。",
     parameters: {
       type: "object",
       properties: {
