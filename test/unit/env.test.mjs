@@ -1,7 +1,7 @@
 // 沙箱环境的注入：环境备好了才接；PATH 照原来的键名（Windows 上常写作 Path）往前接，不另起一个；pip、uv、npm 都指向环境
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import fs, { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -55,6 +55,10 @@ test("环境变更中断：旧清单不得继续注入，重启后仍识别待�
   try {
     writeFileSync(path.join(root, "已备.json"), JSON.stringify({ packs: ["python"], pip: [], npm: [], mirror: "china" }));
     writeFileSync(path.join(root, "待修.json"), JSON.stringify({ packs: ["python", "go"], pip: [], npm: [] }));
+    // 让 toolPath 在修前真能取到入口，断言才不是空过。
+    fs.mkdirSync(path.join(root, "bin"));
+    writeFileSync(path.join(root, "ffmpeg.exe"), "");
+    writeFileSync(path.join(root, "bin", "ffmpeg.cmd"), '@"' + path.join(root, "ffmpeg.exe") + '"');
     const base = { Path: "C:\\Windows" };
     const reopened = createEnv({ envHome: () => root });
     assert.equal(reopened.apply(base), base);

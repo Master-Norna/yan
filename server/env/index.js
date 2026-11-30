@@ -87,7 +87,8 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
     };
   };
   const repairFile = () => path.join(envHome(), REPAIR_FILE),
-    needsRepair = () => fs.existsSync(repairFile()),
+    // 作业进行中仍按旧清单注入：工具还在，别让一次正常更新把整段时间的 PATH 断掉；失败后才算待修。
+    needsRepair = () => !job?.running && fs.existsSync(repairFile()),
     readManifest = () => readJsonFile(path.join(envHome(), STATE_FILE)),
     readState = () => (needsRepair() ? null : readManifest());
   function uvVars(mirror) {
