@@ -145,7 +145,7 @@ function writeZip(dir, zipFile, top) {
   for (const file of walk(dir)) {
     const name = Buffer.from(`${top}/${path.relative(dir, file).split(path.sep).join("/")}`, "utf8"),
       data = fs.readFileSync(file),
-      packed = zlib.deflateRawSync(data, { level: 9 }),
+      packed = zlib.deflateRawSync(data, { level: 6 }),
       stored = packed.length >= data.length,
       body = stored ? data : packed,
       crc = crc32(data),
