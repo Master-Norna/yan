@@ -8,7 +8,7 @@ const http = require("node:http");
 const https = require("node:https");
 const { Readable } = require("node:stream");
 const zlib = require("node:zlib");
-const { jsonRoute } = require("./http.js");
+const { jsonRoute, requestSignal } = require("./http.js");
 const browser = require("./headless.js");
 
 const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
@@ -435,7 +435,8 @@ const PAGE_CHARS = 24000,
   REFUSED = new Set([401, 403, 429, 503]);
 // 翻网页：先直接请求（轻）；被拒、或抽出的字寥寥而页里满是脚本（要跑脚本才出内容），再交给无头浏览器（server/headless.js）。
 // 长文按 offset 一段段读；PDF 原样交回页面，由页面那头的 pdf.js 抽字（与附件同一套）
-const handleFetch = jsonRoute(async body => {
+const handleFetch = jsonRoute(async (body, _req, res) => {
+  const signal = requestSignal(res);
   let url;
   try {
     url = new URL(String(body.url || "").trim());
@@ -470,7 +471,8 @@ const handleFetch = jsonRoute(async body => {
   if (!directOnly && (refused || (scripted && browser.available())))
     try {
       const shown = await browser.render(url.href, {
-          gate: allowPrivate ? target => assertPublicUrl(target, { allowPrivate: true }) : assertPublicUrl
+          gate: allowPrivate ? target => assertPublicUrl(target, { allowPrivate: true }) : assertPublicUrl,
+          signal
         }),
         text = htmlToText(shown.html);
       if (text.trim().length > full.trim().length) {

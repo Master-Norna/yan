@@ -36,15 +36,20 @@ cp.spawn = command => {
   assert.ok(fs.existsSync(command));
   const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
   queueMicrotask(() => {
-    child.stdout.end(`替身 uv: ${command}\n`);
+    child.stdout.write("替身 ");
+    child.stdout.end(`uv: ${command}\n`);
     child.stderr.end();
     child.emit("close", 0);
   });
   return child;
 };
 cp.execFileSync = (command, args) => {
-  assert.equal(path.basename(command), "python.exe");
   assert.deepEqual(args, ["--version"]);
+  if (path.basename(command) === "uv.exe") {
+    assert.ok(fs.existsSync(command));
+    return "uv 0.0.0 (替身)\n";
+  }
+  assert.equal(path.basename(command), "python.exe");
   assert.ok(fs.existsSync(command));
   return "Python 3.12.0 (替身)\n";
 };

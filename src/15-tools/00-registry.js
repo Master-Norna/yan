@@ -1,6 +1,10 @@
 // 言 · 工具注册表：一件工具一份登记，写明给谁用、什么性质、怎么执行、行迹怎么画、带给下一问怎么说
 // 本目录各段与 src/ 下其余各段一样，由桥接按路径顺序拼进同一个闭包；无需模块系统。
 const MIN_TOOL_STATUS_MS = 240;
+// 已进入工具而尚未记下结果的有副作用步骤；只需跟着步骤活，不另存一份作业状态。
+/** @type {WeakSet<Step>} */
+const unsettledEffects = new WeakSet();
+const TOOL_RESULT_CHARS = 60000;
 // 说给模型听的话（description 与参数）不在登记里，在 prompts/tools.js，按工具名对上；日后外来的工具（接口卡、MCP）自带 schema。
 // 交给模型的工具定义、执行、行迹卡片、摘要、出处都从这张表派生：加一件工具，只需在本目录加一份登记、在 prompts/tools.js 加一段说明
 /**
@@ -194,6 +198,7 @@ async function runTool(step, ctx) {
     ctx.signal.throwIfAborted();
     if (tool.mcpIdentity && TOOLS.get(step.name)?.mcpIdentity !== tool.mcpIdentity)
       return { ok: false, content: t("MCP 工具定义已变，请重新发送这一问以刷新清单。"), display: "工具已变" };
+    if (step.effect) unsettledEffects.add(step);
     const outcome = await tool.run(step, args, ctx);
     return step.reviewed?.ok ? { ...outcome, display: [outcome.display, "审准"].filter(Boolean).join(" · ") } : outcome;
   } catch (error) {
@@ -295,7 +300,8 @@ async function runSteps(
     // 帮手快，上面凑够显示时长的那一会儿里就已交差：它收尾时记的结果不能被这句盖掉
     if (!outcome.background) step.status = step.skipped ? "skipped" : outcome.ok ? "done" : "error";
     if (!outcome.background || step.status === "running") step.result = outcome.display;
-    outcomes.set(step.id, clipForModel(outcome.content, 60000, { hint: t("要看后面的请缩小范围分次取") }));
+    unsettledEffects.delete(step);
+    outcomes.set(step.id, clipForModel(outcome.content, TOOL_RESULT_CHARS, { hint: t("要看后面的请缩小范围分次取") }));
     if (outcome.images) images.push(...outcome.images);
     refreshSteps(assistant);
     saveStore();
@@ -334,8 +340,11 @@ function settleStepList(steps, note) {
   for (const step of steps)
     if (step.status === "running" || step.status === "pending") {
       pendingApprovals.delete(step.id);
+      const uncertain = step.status === "running" && unsettledEffects.has(step);
       step.status = step.status === "pending" ? "skipped" : "error";
-      step.result = note;
+      // 停止等候不等于撤销外部操作；保留旧的状态，摘要会把这句话带给续写的模型。
+      step.result = uncertain ? "操作结果未知，请先核实" : note;
+      unsettledEffects.delete(step);
     }
 }
 // 一答里的全部步骤，含帮手在差遣卡片里跑的那些（只嵌一层：帮手不再差遣）

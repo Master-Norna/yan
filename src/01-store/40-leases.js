@@ -18,6 +18,13 @@ function noteRemoteLeases(busy) {
   for (const id of busy) {
     remoteBusy.add(id);
     leaseReleased.delete(id);
+    // 休眠或断线后续租失败：止住本页仍在运行的作业，不再与接手的一页并写。
+    if (leaseHold.has(id)) {
+      leaseHold.delete(id);
+      leaseScopes.delete(id);
+      for (const [key, job] of [...requestJobs]) if ((job.conversationId || key) === id) haltJob(key, job);
+      stopCrew(id);
+    }
   }
   if (currentId && remoteBusy.has(currentId)) renderSendButtons();
 }
@@ -30,14 +37,15 @@ function resetChatLeases() {
   leasePosting = leaseFollowing = null;
 }
 function syncLeases() {
-  if (!chatsOnline()) return Promise.resolve();
+  if (!chatsOnline()) return Promise.resolve(false);
   // 认领本身会报上全部持有的对话；它回话前还没有生成任务，不能以「没在跑」把这段报没了。
-  if (leaseClaims.size) return Promise.all([...leaseClaims.values()]);
+  if (leaseClaims.size) return Promise.all([...leaseClaims.values()]).then(() => false);
   if (leasePosting) return leasePosting;
   // 正作答的都算上（旁注的作业按它所在的对话记），后台还有帮手在做的也算；作答完了、最后一次存盘也落了地的松手
   const activeJobs = [...requestJobs].map(([key, job]) => job.conversationId || key),
     running = new Set([...activeJobs, ...crews.keys(), ...rewinding].filter(Boolean));
   for (const id of running) {
+    if (remoteBusy.has(id)) continue;
     leaseHold.add(id);
     if (!leaseScopes.has(id)) {
       const conversation = store.conversations.find(c => c.id === id);
@@ -73,13 +81,13 @@ function syncLeases() {
     .finally(() => {
       if (bootstrap.store === scope) leasePosting = null;
     });
-  return leasePosting.then(posted => {
-    if (bootstrap.store !== scope) return;
-    if (!posted || leaseFollowing) return leaseFollowing;
+  return leasePosting.then(async posted => {
+    if (bootstrap.store !== scope || !posted) return false;
+    if (leaseFollowing) return true;
     // 跟读可以比租约还慢；不占住下一次报到。期间松手的对话，留给下一次成功的报到续读。
     const follow = [...remoteBusy].filter(id => store.conversations.some(c => c.id === id)),
       released = new Map([...leaseReleased].filter(([id]) => follow.includes(id)));
-    if (!follow.length) return;
+    if (!follow.length) return true;
     leaseFollowing = followConversations(follow, [...released.keys()], id => {
       if (leaseReleased.get(id) !== released.get(id)) return false;
       leaseReleased.delete(id);
@@ -91,7 +99,8 @@ function syncLeases() {
       .finally(() => {
         if (bootstrap.store === scope) leaseFollowing = null;
       });
-    return leaseFollowing;
+    await leaseFollowing;
+    return bootstrap.store === scope;
   });
 }
 // 开工前认领：报到每隔几秒才一次，两页几乎同时点发送时都以为没人在写。认领就是一次带上这段的报到，
@@ -202,5 +211,5 @@ async function followConversations(ids, released, finishRelease = _id => true) {
 }
 /** 这边跟着看、别处正作答：只看不动 */
 function runningElsewhere(id = currentId) {
-  return !!id && remoteBusy.has(id) && !conversationRunning(id);
+  return !!id && remoteBusy.has(id);
 }

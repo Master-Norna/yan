@@ -432,6 +432,7 @@ var YAN_EN = {
   模型查阅后未返回正文: "The model looked things up but returned no text",
   模型未返回正文: "The model returned no text",
   已止: "Stopped",
+  "操作结果未知，请先核实": "Operation outcome unknown; verify before retrying",
 
   // ---- 记忆 ----
   "每一问带上最新的整份记忆，模型自行决定记入、更新与忘记。记忆一类一份，要记便把那一类整份改过，行迹里写作「记入」。":
@@ -448,7 +449,7 @@ var YAN_EN = {
   尚无记忆: "No memory yet",
   "这一类的记忆将被移除，无法撤销；对话不受影响。": "This category will be removed. This can't be undone; chats are not affected.",
   "{0}没成，{1}：{2}": "{0} failed; {1}: {2}",
-  这一步照规则办: "this step follows the rules",
+  这一步未执行: "this step was not executed",
   超时: "timed out",
   审查模型没给出准或驳: "the review model gave neither approve nor deny",
   "{0} 类 · {1} 字": "{0} {0|category|categories} · {1} characters",
@@ -693,6 +694,7 @@ var YAN_EN = {
   "查找 Skill": "Search skills",
   "没有匹配的 Skill": "No matching skills",
   "尚无 Skill，可在设置 → Skill 里写一份": "No skills yet. Write one in Settings → Skills",
+  "点名的 Skill 太长，须启用翻阅文档": "The selected Skill is too long; enable Read documents.",
   新建一份: "New skill",
   尚无一份: "None yet",
   名字: "Name",
@@ -815,6 +817,7 @@ var YAN_EN = {
   "备份已导出（含 {0} 件附件原件{1}）；不含 API Key": "Backup exported (with {0} {0|attachment|attachments}{1}); API keys are not included",
   "，{0} 件未能取到：{1}{2}": ", {0} could not be read: {1}{2}",
   "备份已导出；不含 API Key": "Backup exported; API keys are not included",
+  备份文件格式不正确: "The backup file has an invalid format",
   "备份文件不完整，尾部在复制或下载时断掉了": "The backup is incomplete: it was cut short while being copied or downloaded",
   "有 {0} 答另存的行迹没能取回，备份里缺它们的思绪与帮手经过":
     "{0} {0|reply's|replies'} stored trail could not be loaded; the backup lacks their reasoning and helper runs",
@@ -915,6 +918,8 @@ var YAN_EN = {
   尚未接入任何服务: "No servers yet",
   已停用: "Disabled",
   按需给: "on demand",
+  超限按需: "on demand (tool limit)",
+  "工具件数上限 128：{0} 改为按需给，所有工具仍可调用": "128-tool limit: {0} switched to on demand; all tools remain callable",
   逐件给: "all listed",
   "{0} 件工具 · {1}{2}": "{0} {0|tool|tools} · {1}{2}",
   "连接失败：{0}": "Connection failed: {0}",
@@ -1737,6 +1742,7 @@ var YAN_EN = {
   "{0} 超时（{1} 秒没有回音）": "{0} timed out (no response in {1}s)",
   服务端出错: "Server error",
   "言不支持 {0}": "Yan doesn't support {0}",
+  启动失败: "Failed to start",
   "启动失败：{0}": "Failed to start: {0}",
   "进程已退出（退出码 {0}）{1}": "Process exited (exit code {0}){1}",
   会话已过期: "Session expired",

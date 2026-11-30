@@ -177,7 +177,7 @@ function keepAnchors(intent, closed) {
 }
 // 守的钩子：写了 on 的守，有副作用的一步（指令、写文件、调接口……帮手做的也算）对得上它，动手前（请示之前）先跑它挂的测试，
 // 将要做的经环境变量交给测试：YAN_TOOL 是工具名，YAN_TARGET 是指令原文、路径或网址（别的工具即整份参数）。不过即不做这一步，测试的输出作这一步的结果回给模型。
-// 跟探针一样随档位：问而后行里只自动跑明确只读的，别的不跑——那一步本就要人批。跑不成的这回不拦。改图不过钩子：写宽了的 on 不能连撤它的那一步也拦下。
+// 问而后行只自动跑明确只读的测试；审而后行开启审查时，标疑的测试不自动跑。测试未能验证时也不放行。改图不过钩子。
 // 没挂测试的即禁令，对上就不做；标了 ask 的是关口：测试过了（或没挂）还要请用户批，不论档位——径行也问，批了这一步不再另问。
 // 对上的几条先过禁令、再跑测试，都过了才请人批：批完又被另一条的测试拦下，那回准许就白费了，改好重来还得再批一回
 /** @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx @returns {Promise<ToolOutcome|null>} 拦下即交回这一步的结果 */
@@ -185,17 +185,21 @@ async function keepHook(step, args, ctx) {
   const held = intents.get(ctx.conversation.id);
   if (step.name === "update_intent" || !sideEffectOf(TOOLS.get(step.name), args)) return null;
   // 守是目录共用的：每一步动手前从盘上取最新的约束，不沿用开工时的图。
-  // 只更新本步的判据，不覆盖这一答的指纹、收尾与已了结快照；读不到仍沿用旧图。
+  // 只更新本步的判据，不覆盖这一答的指纹、收尾与已了结快照；读取失败不能用过期的守放行。
   let intent = held?.intent;
   if (isWork(ctx.conversation))
     try {
       intent = (await readIntent(ctx.conversation, ctx.signal)).intent;
     } catch (error) {
       if (error.name === "AbortError") throw error;
+      return {
+        ok: false,
+        content: "未能读取目录最新的守，没有执行这一步：" + String(error.message || error),
+        display: "守拦下"
+      };
     }
   if (!intent) return null;
   const target = String(args.command ?? args.path ?? args.url ?? JSON.stringify(args)),
-    policy = commandPolicyOf(ctx.conversation),
     hit = intentKeeps(intent, answerClosed(ctx.conversation, intent))
       .map(id => ({ id, node: intent.nodes[id] }))
       .filter(({ node }) => {
@@ -208,20 +212,29 @@ async function keepHook(step, args, ctx) {
       return { ok: false, content: prompt("work.keepBan", { id, claim: node.claim }).trim(), display: `守拦下 · ${id}` };
   for (const { id, tests } of hit)
     for (const key of tests) {
-      const command = anchorParts(key)[1];
-      if (policy === "ask" && !isReadOnlyCommand(command)) continue;
+      const command = anchorParts(key)[1],
+        scope = workScope(ctx.conversation),
+        unavailable = reason => ({
+          ok: false,
+          content: prompt("work.keepBan", { id, claim: anchorLabel(key) + "未能验证：" + reason }).trim(),
+          display: `守拦下 · ${id}`
+        });
+      if (commandPolicyOf(ctx.conversation) === "ask" && !isReadOnlyCommand(command)) {
+        return unavailable("问而后行不自动执行非只读测试");
+      }
       let data;
       try {
-        data = await bridge(
-          "/api/work/run",
-          { ...workScope(ctx.conversation), command, timeout: 300, hook: { tool: step.name, target } },
-          ctx.signal
-        );
+        // 钩子不是独立授权，不自动执行本来要交审查模型定夺的测试。
+        if (reviewOn(ctx.conversation)) {
+          const screened = await bridge("/api/work/screen", { ...scope, command }, ctx.signal);
+          if (!screened || screened.why || screened.hard) return unavailable(screened?.why || "未取得筛查结果");
+        }
+        data = await bridge("/api/work/run", { ...scope, command, timeout: 300, hook: { tool: step.name, target } }, ctx.signal);
       } catch (error) {
         if (error.name === "AbortError") throw error;
-        continue;
+        return unavailable(String(error.message || error));
       }
-      if (data.exitCode === 0) continue;
+      if (data.exitCode === 0 && !data.timedOut && !data.aborted) continue;
       const output = [data.stdout, data.stderr].filter(text => String(text || "").trim()).join("\n");
       return {
         ok: false,

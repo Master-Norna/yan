@@ -1,5 +1,5 @@
 // 言 · 审查：审而后行里，规则标疑的那一步交「专司」里另配的审查模型照用户的原话再判（学 Claude Code 的 auto 模式）。
-// 没开审查、或档位不是审而后行，一切照旧（规则拦的回绝，没拦的照做）；审查出错也退回这样，最坏不比没开差。
+// 没开审查、或档位不是审而后行，一切照旧；已送审的步骤若审查出错，不把未知当成准许。
 // 标疑的几类：指令被宽的沙箱或审查规则拦下的；指令本身把东西送出去（HTTP 上传、git push、gh 的写、远程复制、
 // 发布包、写网络共享——见 server/sandbox.js 的 egressOf）；往外发、网址里带着一长串用户没给过的参数，或带着内容 POST 出去的；
 // 要连本机与内网地址的（桥接先拒，见 bridgePrivate）；改 MCP 配置的（那一栏写的是命令与参数，往后会起本机进程）；
@@ -55,7 +55,8 @@ async function reviewFlag(step, args, ctx) {
     return {
       why,
       kind: upload ? "http-upload" : "http-get",
-      label: upload ? "带内容往外发" : "网址里带长参数往外发"
+      label: upload ? "带内容往外发" : "网址参数或认证头往外发",
+      args: maskedEgressArgs(args)
     };
   }
   if (["write_file", "edit_file"].includes(step.name) && insideSkills(String(args.path || ""), conversation))
@@ -70,10 +71,48 @@ async function reviewFlag(step, args, ctx) {
     };
   return null;
 }
-/** 往外发的：带着内容 POST 出去，或网址里有一长串用户没给过、也不是检索与网页交回的参数 */
+// 明确的认证字段不以长度论；不把普通的 key、code、author 等搜索参数一概当成机密。
+function sensitiveEgressKey(key) {
+  return /^(?:authorization|proxyauthorization|cookie|setcookie|xapikey|apikey|accesstoken|refreshtoken|idtoken|token|clientsecret|secret|password|passwd|passcode|otp|sessionid|credential|credentials|密码|验证码|令牌|密钥)$/i.test(
+    String(key || "").replace(/[\s_-]/g, "")
+  );
+}
+function sensitiveFormField(field) {
+  return [field?.name, field?.type, field?.element].some(value =>
+    /(?:\b(?:password|passcode|otp|one.time.code|api.key|access.token|secret)\b|密码|验证码|令牌|密钥)/i.test(String(value || ""))
+  );
+}
+// 只遮新增规则能明确认出的认证值，保留目的地、字段名与实际执行参数。送审不必再送一份密钥。
+function maskedEgressArgs(args, tool = "") {
+  const masked = { ...args };
+  if (args.headers && typeof args.headers === "object") {
+    masked.headers = Object.fromEntries(
+      Object.entries(args.headers).map(([key, value]) => [key, sensitiveEgressKey(key) ? SECRET_MASK : value])
+    );
+  }
+  if (args.url) {
+    try {
+      const url = new URL(String(args.url));
+      if (url.password || [...url.searchParams.keys()].some(sensitiveEgressKey)) {
+        if (url.password) url.password = SECRET_MASK;
+        const params = [...url.searchParams].map(([key, value]) => [key, sensitiveEgressKey(key) ? SECRET_MASK : value]);
+        url.search = new URLSearchParams(params).toString();
+        masked.url = url.href;
+      }
+    } catch {}
+  }
+  if (tool === "browser_fill_form" && Array.isArray(args.fields))
+    masked.fields = args.fields.map(field => (sensitiveFormField(field) ? { ...field, value: SECRET_MASK } : field));
+  if (STAGE_TYPING.includes(tool) && sensitiveFormField(args)) masked.text = SECRET_MASK;
+  return masked;
+}
+/** 往外发的：带着内容 POST 出去、明确的认证字段，或网址里有一长串用户没给过、也不是检索与网页交回的参数 */
 function egressWhy(name, args, conversation) {
   const method = String(args.method || "GET").toUpperCase();
   if (name === "http_request" && !["GET", "HEAD"].includes(method) && args.body) return `带着内容向外发送（${method}）`;
+  if (name === "http_request" && Object.entries(args.headers || {}).some(([key, value]) => value && sensitiveEgressKey(key))) {
+    return "往外发送认证请求头";
+  }
   let url;
   try {
     url = new URL(String(args.url || ""));
@@ -82,6 +121,7 @@ function egressWhy(name, args, conversation) {
   }
   const said = userSaid(conversation);
   if (said.includes(url.href)) return "";
+  if (url.password || [...url.searchParams].some(([key, value]) => value && sensitiveEgressKey(key))) return "网址里带有认证字段";
   const seen = conversation.messages.some(m =>
     allSteps(m).some(s => s.results?.some(r => r.url === url.href) || (s.url === url.href && s.status === "done"))
   );
@@ -149,6 +189,10 @@ function stageReviewWhy(tool, args, conversation) {
   if (tool === "browser_navigate") return egressWhy("fetch_page", args, conversation);
   if (tool === "browser_file_upload") return "往网页上传本机文件";
   if (STAGE_CODE.includes(tool)) return "在网页里跑代码";
+  if (tool === "browser_fill_form" && Array.isArray(args.fields) && args.fields.some(field => field?.value && sensitiveFormField(field))) {
+    return "往网页里填写认证字段";
+  }
+  if (STAGE_TYPING.includes(tool) && args.text && sensitiveFormField(args)) return "往网页里填写认证字段";
   const typed =
     tool === "browser_fill_form"
       ? (Array.isArray(args.fields) ? args.fields : []).map(field => field?.value)
@@ -176,7 +220,7 @@ function insideSkills(raw, conversation) {
   return `${normalizeWorkPath(full).toLowerCase()}/`.startsWith(`${normalizeWorkPath(skills).toLowerCase()}/`);
 }
 
-/** 交审查模型判：准即返回 null 照做（step.reviewed 记下，带 kind 供同类外发计数），驳即交回结果。出错退回没开审查时的样子 @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx @param {{ why: string, kind?: string, label?: string }} flag */
+/** 交审查模型判：准即返回 null 照做（step.reviewed 记下，带 kind 供同类外发计数），驳即交回结果。出错不执行标疑的步骤 @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx @param {{ why: string, kind?: string, label?: string }} flag */
 async function reviewGate(step, args, ctx, flag) {
   const key = `${ctx.assistant.id}|${step.scope || ""}`,
     tally = reviewTally.get(key) || { streak: 0, total: 0 };
@@ -188,9 +232,13 @@ async function reviewGate(step, args, ctx, flag) {
     verdict = await askReviewer(step, args, ctx, flag);
   } catch (error) {
     if (error.name === "AbortError" && ctx.signal.aborted) throw error;
-    // 审查实际没在把关：弹一句，人才知道这一步是照规则过的
+    // 审查实际没在把关：不能把未取得裁决当作准许，尤其是没有桥接二次筛查的外发。
     dutyFailed("review", error);
-    return null;
+    return {
+      ok: false,
+      content: prompt("review.denied", { why: "审查暂不可用，未执行标疑的操作" }),
+      display: "审查未准"
+    };
   }
   dutyOk("review");
   if (verdict.ok) {
@@ -258,7 +306,7 @@ async function bridgePrivate(path, payload, step, args, ctx) {
     // 只复用明确审过内网的定夺；若此次审查失败，不可拿旧的外发定夺当通行证。
     if (step.reviewed?.ok && step.reviewed.kind === "private-address") return retry();
     if (!reviewOn(ctx.conversation)) throw error;
-    const denied = await reviewGate(step, args, ctx, {
+    const denied = await reviewGate(step, maskedEgressArgs(args), ctx, {
       why: `要连本机或内网地址（${hostOfUrl(args.url)}）`,
       kind: "private-address",
       label: "连本机或内网"
@@ -297,7 +345,7 @@ async function askReviewer(step, args, ctx, flag) {
       ).trim();
   if (reviewWord(await ask(prompt("review.quick"), 1500)).startsWith("准")) return { ok: true, why: "" };
   const said = reviewWord(await ask(prompt("review.reason"), 3000));
-  // 首字既不是准也不是驳（写空了、答非所问）：当审查出错，退回照规则，不拿它当驳
+  // 首字既不是准也不是驳（写空了、答非所问）：当审查出错，不拿它当准或驳
   if (!/^[准驳]/.test(said)) throw Error("审查模型没给出准或驳");
   return { ok: said.startsWith("准"), why: said.replace(/^[准驳][\s*_`"'：:，,。.、」』”’】\])）]*/, "").slice(0, 120) };
 }
