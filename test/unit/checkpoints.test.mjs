@@ -786,8 +786,11 @@ test("损坏的检查点文件对象不会覆盖正常文件", async () => {
     const code = fs.readdirSync(home)[0];
     fs.writeFileSync(path.join(home, code, "对象", hash.slice(0, 2), hash.slice(2)), "corrupt");
     write(root, "a.txt", "current");
+    write(root, "new.txt", "new");
     const done = await restore(post, key);
     assert.equal(done.restored, 0);
+    assert.equal(done.removed, 0);
+    assert.equal(fs.readFileSync(path.join(root, "new.txt"), "utf8"), "new");
     assert.equal(done.failed.length, 1);
     assert.equal(fs.readFileSync(path.join(root, "a.txt"), "utf8"), "current");
   } finally {
