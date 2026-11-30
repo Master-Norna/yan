@@ -8,7 +8,6 @@ const { sendJson, readJson, jsonRoute, requestSignal, errorText } = require("../
 const fs = require("node:fs");
 const path = require("node:path");
 const { McpClient } = require("./client.js");
-const { localRunning } = require("./transports.js");
 
 // stage：游目自己的浏览器只递几项选择，由桥接拼成整条（见 server/stage.js 的 prepareMcp）
 const CONNECTION_KEYS = ["command", "args", "cwd", "env", "url", "headers", "type", "transport", "stage"];
@@ -195,5 +194,5 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
     clients.clear();
   }
 
-  return { closeAll, localRunning, routes: { "POST /api/mcp/list": handleList, "POST /api/mcp/call": handleCall } };
+  return { closeAll, routes: { "POST /api/mcp/list": handleList, "POST /api/mcp/call": handleCall } };
 };

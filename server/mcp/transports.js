@@ -19,9 +19,6 @@ const STDERR_KEEP = 4000,
 // 保留方法与正文，而这样发过去的请求没有 Origin、没有 Sec-Fetch-Site，桥接自己分不出来——
 // 标记是唯一挡得住的一道（模型上游经 server/model/upstream.js，带的是同一个）。
 const OUTBOUND = { [OUTBOUND_MARK]: "1" };
-// 已从服务池摘除的进程也要等真正退出，才不再占用环境。
-const localProcesses = new Set();
-
 class StdioTransport {
   constructor({ command, args = [], cwd, env = {} }, toolEnv = base => base) {
     this.toolEnv = toolEnv;
@@ -48,11 +45,6 @@ class StdioTransport {
       ...OWN_GROUP,
       shell
     });
-    const child = this.child;
-    localProcesses.add(child);
-    const forget = () => localProcesses.delete(child);
-    child.once("close", forget);
-    child.once("error", forget);
     this.child.stdout.setEncoding("utf8");
     this.child.stderr.setEncoding("utf8");
     let buffer = "",
@@ -436,4 +428,4 @@ function createTransport(config, toolEnv) {
   throw Error("配置里既没有 command 也没有 url");
 }
 
-module.exports = { createTransport, SseTransport, readEvents, readLimitedText, localRunning: () => localProcesses.size > 0 };
+module.exports = { createTransport, SseTransport, readEvents, readLimitedText };
