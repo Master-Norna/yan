@@ -31,6 +31,7 @@ const seed = {
       big: {
         command: process.execPath,
         args: [FAKE, "--many"],
+        load: "lazy",
         readOnlyTools: ["echo", ...Array.from({ length: 40 }, (_, i) => `tool_${String(i).padStart(2, "0")}`)]
       },
       web: { url: `http://127.0.0.1:${HTTP_PORT}/mcp`, note: "USER-NOTE-WEB", readOnlyTools: ["echo"] }
