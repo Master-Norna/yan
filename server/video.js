@@ -73,14 +73,14 @@ module.exports = function createVideo({ cacheHome, ffmpeg }) {
         fs.utimesSync(out, now, now);
         return out;
       }
-      if (!running.has(key)) {
-        fs.mkdirSync(cacheHome(), { recursive: true });
+      if (!running.has(out)) {
+        fs.mkdirSync(path.dirname(out), { recursive: true });
         running.set(
-          key,
-          convert(file, out, exe).finally(() => running.delete(key))
+          out,
+          convert(file, out, exe).finally(() => running.delete(out))
         );
       }
-      await running.get(key);
+      await running.get(out);
       return out;
     } catch {
       return file;

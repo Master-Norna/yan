@@ -31,6 +31,7 @@ const seed = {
       big: {
         command: process.execPath,
         args: [FAKE, "--many"],
+        load: "lazy",
         readOnlyTools: ["echo", ...Array.from({ length: 40 }, (_, i) => `tool_${String(i).padStart(2, "0")}`)]
       },
       web: { url: `http://127.0.0.1:${HTTP_PORT}/mcp`, note: "USER-NOTE-WEB", readOnlyTools: ["echo"] }
@@ -100,7 +101,10 @@ check(
 await evalJs(`${lastAssistant}.querySelector('[data-action="note"]').click(); true`);
 await waitFor(`!!document.querySelector("#sideMessages [data-side-new]")`, 5000);
 await evalJs(`getSelection().removeAllRanges(); document.querySelector("#sideMessages [data-side-new]").click(); true`);
-await waitFor(`!!document.querySelector(".side-empty")`, 5000);
+await waitFor(
+  `document.querySelector("#sidePanel").dataset.mode === "thread" && !!document.querySelector('#sideMessages [data-message="__empty"]')`,
+  5000
+);
 await evalJs(`document.querySelector("#sideInput").value = "SIDEMCP 看看"; document.querySelector("#sideSend").click(); true`);
 await waitFor(`[...document.querySelectorAll('#sideMessages .message.assistant')].at(-1)?.dataset.status === "complete"`, 60000);
 const side = await evalJs(`[...document.querySelectorAll('#sideMessages .message.assistant .markdown')].at(-1).textContent.trim()`);

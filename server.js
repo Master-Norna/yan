@@ -189,7 +189,8 @@ const WORK = require("./server/work/index.js")({
   workHome: () => STORE.paths().work,
   storeRoot: () => STORE.paths().root,
   toolEnv: ENV.apply,
-  playable: VIDEO.playable
+  playable: VIDEO.playable,
+  scratchBusy: () => CHATS.working() > 0 || WORK.backgroundRunning()
 });
 // 技能：照 Claude Code 的 SKILL.md 写法，只认存储根/技能一处（见 server/skills.js）；随言带来的几份在 skills/，头一回列技能时拷进去
 // （YAN_BUILTIN_SKILLS 给空串即不带，测试桥接用）
@@ -218,7 +219,12 @@ const TIMERS = require("./server/timers.js")({
   known: CHATS.exists,
   route: STORE.scopedRoute
 });
-const FILES = require("./server/files.js")({ filesHome: () => STORE.paths().files, playable: VIDEO.playable, route: STORE.scopedRoute });
+const FILES = require("./server/files.js")({
+  filesHome: () => STORE.paths().files,
+  playable: VIDEO.playable,
+  route: STORE.scopedRoute,
+  referenced: () => new Set([...CHATS.attachmentRefs(), ...STORE.draftAttachmentRefs()])
+});
 const STAGE_LIB = require("./server/stage.js");
 // 检索与翻网页用的无头浏览器（直接请求被拦、网页要跑脚本时才起，见 server/headless.js）：配置目录只是 Cookie 与缓存，不算用户的东西，
 // 放系统临时目录、不进存储根（也不进 环境/：清空环境时它若开着，删到一半就卡住）；按端口各一份，测试的桥接不与常开的那个共用
@@ -227,6 +233,15 @@ require("./server/headless.js").configure({ home: () => path.join(os.tmpdir(), `
 const MCP = require("./server/mcp/index.js")({
   version: APP_VERSION,
   toolEnv: ENV.apply,
+  // 已落盘的设置是共享服务池的正本。旧页提交的工具清单不得替换它。
+  configured: () => {
+    const file = STORE.paths().config;
+    if (!fs.existsSync(file)) return {};
+    const settings = require("./server/http.js").parseJsonText(fs.readFileSync(file, "utf8")).settings || {};
+    const servers = Object.fromEntries(Object.entries(settings.mcpServers || {}).filter(([, config]) => config && !config.disabled));
+    if (settings.stage?.enabled) servers["游目"] = { stage: { browser: settings.stage.browser || "msedge" } };
+    return servers;
+  },
   // 游目自己的浏览器拼成整条；起 Playwright 的 MCP 时补齐游目要的接法（调试口、放行来源、窗口挪到屏幕外，并不占任务栏），见 server/stage.js
   prepare: config => STAGE_LIB.prepareMcp(config, { root: STORE.paths().root, bridgePort: PORT, offscreen: hideFromTaskbar })
 });
@@ -243,7 +258,7 @@ const BUS = require("./server/bus.js")({
     clearInterval(leaving);
     if (!count)
       leaving = setInterval(() => {
-        if (WORK.backgroundRunning()) return;
+        if (WORK.backgroundRunning() || ENV.busy()) return;
         console.log(`${stamp()} 页面都已关闭，桥接退出`);
         process.exit(0);
       }, 30000);

@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const STDERR_KEEP = 4000,
-  CANCEL_POST_MS = 5000;
+  CONTROL_POST_MS = 5000;
 // 出站请求一律带上「这是言自己转出去的」标记，桥接见到它就 403（见 server.js）。
 // MCP 服务是外来的：它能把回应 307 到 127.0.0.1 的受信接口，Node 的 fetch 默认会跟着跳、
 // 保留方法与正文，而这样发过去的请求没有 Origin、没有 Sec-Fetch-Site，桥接自己分不出来——
@@ -263,8 +263,11 @@ class HttpTransport {
   async send(message) {
     const abort = new AbortController();
     this.aborts.add(abort);
-    // 取消通知没有请求编号：自己限时，不能让超时的工具换来一个永久挂起的 POST。
-    const timer = message.method === "notifications/cancelled" ? setTimeout(() => abort.abort(), CANCEL_POST_MS) : null;
+    // 通知与服务端请求的回复不在客户端 pending 里：传输自己限时（初始化已有握手时限）。
+    const timer =
+      !message.method || (message.id === undefined && message.method !== "notifications/initialized")
+        ? setTimeout(() => abort.abort(), CONTROL_POST_MS)
+        : null;
     timer?.unref?.();
     const release = () => {
       if (timer) clearTimeout(timer);
@@ -340,7 +343,7 @@ class HttpTransport {
     // 关闭可能由配置变更、断线清理和进程退出重复触发；同一会话只发一次 DELETE。
     this.session = "";
     // 远端不回音也不能为已废弃的会话永久保留连接；回执的正文不使用，立即取消。
-    void fetch(this.url, { method: "DELETE", headers, redirect: "error", signal: AbortSignal.timeout(CANCEL_POST_MS) })
+    void fetch(this.url, { method: "DELETE", headers, redirect: "error", signal: AbortSignal.timeout(CONTROL_POST_MS) })
       .then(response => response.body?.cancel())
       .catch(() => {});
   }
@@ -390,7 +393,10 @@ class SseTransport {
     this.connectionAbort.signal.throwIfAborted();
     const abort = new AbortController();
     this.posts.add(abort);
-    const timer = message.method === "notifications/cancelled" ? setTimeout(() => abort.abort(), CANCEL_POST_MS) : null;
+    const timer =
+      !message.method || (message.id === undefined && message.method !== "notifications/initialized")
+        ? setTimeout(() => abort.abort(), CONTROL_POST_MS)
+        : null;
     timer?.unref?.();
     if (message.method && message.id !== undefined) this.reads.set(message.id, abort);
     try {
