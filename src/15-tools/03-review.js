@@ -85,14 +85,18 @@ function sensitiveFormField(field) {
 // 只遮新增规则能明确认出的认证值，保留目的地、字段名与实际执行参数。送审不必再送一份密钥。
 function maskedEgressArgs(args, tool = "") {
   const masked = { ...args };
-  if (args.headers && typeof args.headers === "object")
-    masked.headers = Object.fromEntries(Object.entries(args.headers).map(([key, value]) => [key, sensitiveEgressKey(key) ? SECRET_MASK : value]));
+  if (args.headers && typeof args.headers === "object") {
+    masked.headers = Object.fromEntries(
+      Object.entries(args.headers).map(([key, value]) => [key, sensitiveEgressKey(key) ? SECRET_MASK : value])
+    );
+  }
   if (args.url) {
     try {
       const url = new URL(String(args.url));
       if (url.password || [...url.searchParams.keys()].some(sensitiveEgressKey)) {
         if (url.password) url.password = SECRET_MASK;
-        url.search = new URLSearchParams([...url.searchParams].map(([key, value]) => [key, sensitiveEgressKey(key) ? SECRET_MASK : value])).toString();
+        const params = [...url.searchParams].map(([key, value]) => [key, sensitiveEgressKey(key) ? SECRET_MASK : value]);
+        url.search = new URLSearchParams(params).toString();
         masked.url = url.href;
       }
     } catch {}
@@ -106,8 +110,9 @@ function maskedEgressArgs(args, tool = "") {
 function egressWhy(name, args, conversation) {
   const method = String(args.method || "GET").toUpperCase();
   if (name === "http_request" && !["GET", "HEAD"].includes(method) && args.body) return `带着内容向外发送（${method}）`;
-  if (name === "http_request" && Object.entries(args.headers || {}).some(([key, value]) => value && sensitiveEgressKey(key)))
+  if (name === "http_request" && Object.entries(args.headers || {}).some(([key, value]) => value && sensitiveEgressKey(key))) {
     return "往外发送认证请求头";
+  }
   let url;
   try {
     url = new URL(String(args.url || ""));
@@ -184,8 +189,9 @@ function stageReviewWhy(tool, args, conversation) {
   if (tool === "browser_navigate") return egressWhy("fetch_page", args, conversation);
   if (tool === "browser_file_upload") return "往网页上传本机文件";
   if (STAGE_CODE.includes(tool)) return "在网页里跑代码";
-  if (tool === "browser_fill_form" && Array.isArray(args.fields) && args.fields.some(field => field?.value && sensitiveFormField(field)))
+  if (tool === "browser_fill_form" && Array.isArray(args.fields) && args.fields.some(field => field?.value && sensitiveFormField(field))) {
     return "往网页里填写认证字段";
+  }
   if (STAGE_TYPING.includes(tool) && args.text && sensitiveFormField(args)) return "往网页里填写认证字段";
   const typed =
     tool === "browser_fill_form"
