@@ -19,13 +19,14 @@ const { expandHome, pathIsInside } = require("./work/paths.js");
 
 const MAC = process.platform === "darwin";
 
-/** @param {{ working?: () => number, background?: () => boolean, environment?: () => boolean, beforeMove?: () => void, onMove?: () => void }} [options] */
+/** @param {{ working?: () => number, background?: () => boolean, environment?: () => boolean, beforeMove?: () => void, onMove?: () => void, acquire?: (root: string) => () => void }} [options] */
 module.exports = function createStore({
   working = () => 0,
   background = () => false,
   environment = () => false,
   beforeMove = () => {},
-  onMove = () => {}
+  onMove = () => {},
+  acquire = () => () => {}
 } = {}) {
   const HOME_ROOT = path.join(os.homedir(), ".yan"),
     POINTER_DIR = MAC
@@ -85,6 +86,23 @@ module.exports = function createStore({
   }
   let root = initialRoot(),
     revision = 0;
+  let release = () => {};
+  function sameRoot(other) {
+    if (typeof other !== "string" || !path.isAbsolute(other)) return false;
+    try {
+      const a = physicalPath(root),
+        b = physicalPath(other);
+      return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+    } catch {
+      return false;
+    }
+  }
+  function claimRoot() {
+    release = acquire(root);
+  }
+  function releaseRoot() {
+    release();
+  }
   // 归当前存储根的请求：收请求体也要等，不能等完才问「现在在哪」；往返切回同一路也已是新一回。
   // root 由页面在发起时带来，旧页尚未得知换根的也不能把内容写进新处。不带 root 的本机脚本仍可用。
   function scopedRoute(handle, describe = errorText, rootKey = "root") {
@@ -223,7 +241,7 @@ module.exports = function createStore({
       const parent = path.resolve(expandHome(body.parent));
       if (!body.parent || !path.isAbsolute(expandHome(body.parent))) throw Error("存储位置需填写完整的绝对路径");
       const next = path.basename(parent).toLowerCase() === ".yan" ? parent : path.join(parent, ".yan");
-      if (next.toLowerCase() === root.toLowerCase()) return { ...describe(), moved: false };
+      if (sameRoot(next)) return { ...describe(), moved: false };
       if (inside(root, next)) throw Error("新存储位置不能位于当前存储目录内");
       // 有对话正作答（哪一页都算）：拷到一半它还往旧处写，搬过去的就缺了这一截；等答完再换
       const busy = working();
@@ -232,38 +250,44 @@ module.exports = function createStore({
       // 而旧处是叫人自行删去的，删了它就没处落笔了。等它结束再换（见 server/work/shell.js 的 backgroundRunning）
       if (background()) throw Error("有后台指令还在跑，等它结束再换");
       if (environment()) throw Error("有环境作业还在跑，等它结束再换");
-      // 把已接收、尚未落盘的用量等批次先交代在旧根；后面拷贝与切换全程同步。
-      beforeMove();
-      // 接用已有根前先读稳配置，并将同一份交给页面；不能切根后把读取失败当作空配置。
-      const adoptedConfig = readConfig(path.join(next, CONFIG_FILE)),
-        existing = adoptedConfig.config !== null;
-      let locked = [];
-      const emptyShells = !existing && fs.existsSync(next) && freshShell(root) && freshShell(next);
-      if (!existing && !emptyShells) {
-        // 不把尚未拷全的配置暴露在目标路径。空目标可接用；非空而无配置的目录不贸然覆盖。
-        if (fs.existsSync(next) && fs.readdirSync(next).length) throw Error("目标存储目录非空且没有配置，请选空目录");
-        fs.mkdirSync(path.dirname(next), { recursive: true });
-        const stage = fs.mkdtempSync(path.join(path.dirname(next), ".yan-move-"));
-        try {
-          // 环境不拷：虚拟环境里记着绝对路径，搬过去就坏了；到新处重新准备
-          ({ busy: locked } = copyInto(root, stage, new Set(["位置.json", "环境"])));
-          if (fs.existsSync(next)) fs.rmdirSync(next);
-          fs.renameSync(stage, next);
-        } finally {
-          fs.rmSync(stage, { recursive: true, force: true });
-        }
-      }
-      const previous = root;
+      // 先认领新处，失败时旧处的锁与运行状态均不动。
+      const nextRelease = acquire(next),
+        previous = root;
+      let existing = false,
+        locked = [],
+        adoptedConfig = null;
       try {
+        // 把已接收、尚未落盘的用量等批次先交代在旧根；后面拷贝与切换全程同步。
+        beforeMove();
+        // 接用已有根前先读稳配置，并将同一份交给页面；不能切根后把读取失败当作空配置。
+        adoptedConfig = readConfig(path.join(next, CONFIG_FILE));
+        existing = adoptedConfig.config !== null;
+        const emptyShells = !existing && fs.existsSync(next) && freshShell(root) && freshShell(next);
+        if (!existing && !emptyShells) {
+          // 不把尚未拷全的配置暴露在目标路径。空目标可接用；非空而无配置的目录不贸然覆盖。
+          if (fs.existsSync(next) && fs.readdirSync(next).length) throw Error("目标存储目录非空且没有配置，请选空目录");
+          fs.mkdirSync(path.dirname(next), { recursive: true });
+          const stage = fs.mkdtempSync(path.join(path.dirname(next), ".yan-move-"));
+          try {
+            // 环境不拷：虚拟环境里记着绝对路径，搬过去就坏了；到新处重新准备
+            ({ busy: locked } = copyInto(root, stage, new Set(["位置.json", "环境"])));
+            if (fs.existsSync(next)) fs.rmdirSync(next);
+            fs.renameSync(stage, next);
+          } finally {
+            fs.rmSync(stage, { recursive: true, force: true });
+          }
+        }
         root = next;
         ensureRoot();
         if (!process.env.YAN_HOME) writePointer(root);
       } catch (error) {
-        // 建目录或写位置条子失败：把根退回去，这一段会话里配置、对话、卷宗才不会一个在新处一个在旧处。
-        // 新处已拷进去的那份留着；若配置已拷到，重试时会直接接用
+        // 建目录、读配置或写位置条子失败：把根退回去，这一段会话里配置、对话、卷宗才不会一个在新处一个在旧处。
         root = previous;
+        nextRelease();
         throw error;
       }
+      release();
+      release = nextRelease;
       revision += 1;
       onMove();
       return {
@@ -296,6 +320,9 @@ module.exports = function createStore({
   return {
     paths,
     draftAttachmentRefs,
+    sameRoot,
+    claimRoot,
+    releaseRoot,
     describe,
     ensureRoot,
     scopedRoute,

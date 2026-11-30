@@ -54,7 +54,7 @@ Yan must be opened through the local bridge: run `start.cmd` (or `npm start`) an
 
 ## Environment variables
 
-- `YAN_PORT`: change the bridge port; default `8787`
+- `YAN_PORT`: change the bridge port; default `8787`. Bridges on different ports must use distinct storage roots. Reopening on the same port and version also requires the same storage location.
 - `YAN_HOME`: set the storage folder directly (chats, Files and settings all live in it); default `~/.yan/`. When set, the file that remembers the storage location in the system data directory is neither read nor written (used by tests)
 - `YAN_DEBUG=1`: print every request and every abnormally closed connection to the console. Use it when the page reports "Failed to fetch" or that the local bridge has stopped, to see whether the request reached the bridge at all
 
