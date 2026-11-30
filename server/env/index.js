@@ -18,6 +18,7 @@ const { pipeline } = require("node:stream/promises");
 const { spawn, execFileSync } = require("node:child_process");
 const PACKS = require("./packs.js");
 const { managedEnv } = require("./variables.js");
+const { droppedPackages } = require("./package-names.js");
 const { pickSource } = require("../mirror.js");
 const { OWN_GROUP, killTree, killTreeSync } = require("../platform.js");
 
@@ -175,8 +176,8 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
     const pipPackages = unique([...chosen.flatMap(pack => pack.pip || []), ...pip]),
       npmPackages = unique([...chosen.flatMap(pack => pack.npm || []), ...npm]),
       // 上回装了、这回不要的：去掉仍被别组或「另装」用着的
-      pipDrop = unique([...dropped.flatMap(pack => pack.pip || []), ...(before?.pip || [])]).filter(name => !pipPackages.includes(name)),
-      npmDrop = unique([...dropped.flatMap(pack => pack.npm || []), ...(before?.npm || [])]).filter(name => !npmPackages.includes(name)),
+      pipDrop = droppedPackages([...dropped.flatMap(pack => pack.pip || []), ...(before?.pip || [])], pipPackages, "pip"),
+      npmDrop = droppedPackages([...dropped.flatMap(pack => pack.npm || []), ...(before?.npm || [])], npmPackages, "npm"),
       env = managedEnv(process.env, uvVars(m)),
       npmEnv = managedEnv(process.env, {
         npm_config_prefix: d.node,
