@@ -54,6 +54,9 @@ function stepArgsTitle(step) {
   const parsed = parseToolArguments(step.arguments);
   return parsed.ok ? String(parsed.args.query || parsed.args.url || parsed.args.name || "") : "";
 }
+// 生图备注是发给模型的提示词，不是程序拼成的摘要；旧行迹也按工具名识别。
+/** @param {Step} step */
+const stepNoteText = step => (step.name === "generate_image" ? step.note || "" : stepText(step.note));
 // 代码（或请求）在上、输出在下，与指令输出同一套折叠与「展开全部」；没有输出的列命中、网址或一句备注。
 // 默认折起：一答里几十次检索，命中全摊开要占一整屏；标题行有关键词与结果数，点开才看
 /** @param {Step} step */
@@ -83,7 +86,7 @@ function plainStepHtml(step, title) {
       : step.url
         ? `<div class="tool-note">${link(step.url, escapeHtml(safeWebUrl(step.url) || step.url))}</div>`
         : step.note
-          ? `<div class="tool-note">${escapeHtml(stepText(step.note))}</div>`
+          ? `<div class="tool-note">${escapeHtml(stepNoteText(step))}</div>`
           : "");
   const status = step.status || "done",
     shots = stepShotsHtml(step),
@@ -255,7 +258,7 @@ function workStepHtml(step, title) {
     body = `<pre class="tool-output">${escapeHtml(out.text)}</pre>`;
     if (out.clipped) more = t`展开全部 · ${out.total} 行`;
     else if (step.full && out.total > STEP_SHOW_LINES) more = t`只看前 ${STEP_SHOW_LINES} 行`;
-  } else if (step.note && !command) body = `<div class="tool-note">${escapeHtml(stepText(step.note))}</div>`;
+  } else if (step.note && !command) body = `<div class="tool-note">${escapeHtml(stepNoteText(step))}</div>`;
   if (gist && title && status !== "pending") body = `<pre class="tool-output tool-code">${escapeHtml(title)}</pre>${body}`;
   if (more)
     body += diffCount

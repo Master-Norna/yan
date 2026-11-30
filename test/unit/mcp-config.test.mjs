@@ -3,6 +3,7 @@
 // 遮着的密钥原样送回来即沿用原值（见 17-settings/50-mcp.js 的 mcpUnmask）：看完照着改，不会把密钥弄丢
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { load } from "./harness.mjs";
 
 function setup(initial) {
@@ -44,6 +45,37 @@ test("看：列服务与状态，密钥遮着", async () => {
   assert.match(out.content, /【gh】远端 · 未连/);
   assert.match(out.content, /已隐藏/);
   assert.ok(!out.content.includes("sk-live"), "密钥不露出来");
+});
+
+test("英文界面运行 mcp_config：生产的步骤摘要仍以中文原文入档", async () => {
+  const EN = createRequire(import.meta.url)("../../i18n/en.js");
+  globalThis.YAN_EN = EN;
+  const keep = setTimeout(() => {}, 1000); // runSteps 的显示等待用的是 unref 定时器
+  try {
+    const f = load([
+      "runSteps",
+      "stepHtml",
+      `setup: capture => {
+        store.settings.mcpServers = { a: { url: "https://a" }, b: { url: "https://b" } };
+        refreshSteps = () => {};
+        saveStore = capture;
+      }`
+    ]);
+    const step = { id: "s1", name: "mcp_config", arguments: "{}", status: "running" };
+    let archived;
+    f.setup(() => {
+      archived = JSON.parse(JSON.stringify(step));
+    });
+    await f.runSteps([step], ctx.conversation, { ...ctx.assistant, steps: [step] }, ctx.signal, new Map(), new Set([step.name]));
+    assert.equal(archived?.status, "done");
+    assert.equal(archived.result, "2 个服务");
+    assert.match(f.stepHtml(archived), /class="tool-meta" title="">2 servers<\/span>/);
+    delete globalThis.YAN_EN;
+    assert.match(load(["stepHtml"]).stepHtml(archived), /class="tool-meta" title="">2 个服务<\/span>/);
+  } finally {
+    clearTimeout(keep);
+    delete globalThis.YAN_EN;
+  }
 });
 
 test("mcp_config 归入指令与文件组，预设不勾这一组就不给", () => {
