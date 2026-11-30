@@ -31,7 +31,9 @@ module.exports = function acquireRoot(root) {
       const match = /^(\d+)-[0-9a-f-]{36}$/.exec(entry);
       if (!match) continue;
       if (alive(Number(match[1])))
-        throw Error(`存储位置已有桥接在使用：${root}（PID ${match[1]}）。请先退出旧桥接。\nStorage location is already in use. Quit the other bridge first.`);
+        throw Error(
+          `存储位置已有桥接在使用：${root}（PID ${match[1]}）。请先退出旧桥接。\nStorage location is already in use. Quit the other bridge first.`
+        );
       fs.rmSync(path.join(dir, entry), { force: true });
     }
     return release;
