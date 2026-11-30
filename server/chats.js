@@ -403,21 +403,15 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
     for (const name of fs.readdirSync(home)) {
       if (!name.endsWith(".json") || name === META_FILE || name === TOMBSTONE_FILE) continue;
       const { conversation } = readConversationFile(home, name);
-      const lists = [conversation.messages, ...(conversation.forks || []).map(item => item.messages), ...(conversation.threads || []).map(item => item.messages)];
-      const add = files => {
-        for (const file of files || []) if (file?.id) ids.add(String(file.id));
-      };
-      for (const list of lists)
-        for (const message of list || []) {
-          add(message.attachments);
-          add(message.cold?.files);
-          const steps = [...(message.steps || [])];
-          while (steps.length) {
-            const step = steps.pop();
-            add(step?.attachments);
-            steps.push(...(step?.sub?.steps || []));
-          }
-        }
+      if (!Array.isArray(conversation.messages)) throw Error("对话目录未读全");
+      const pending = [conversation];
+      while (pending.length) {
+        const item = pending.pop();
+        if (!item || typeof item !== "object") continue;
+        for (const list of [item.attachments, item.cold?.files])
+          if (Array.isArray(list)) for (const attachment of list) if (attachment?.id) ids.add(String(attachment.id));
+        for (const child of Object.values(item)) if (child && typeof child === "object") pending.push(child);
+      }
     }
     return ids;
   }
