@@ -143,10 +143,10 @@ function coerceToolValue(value, rule) {
   return value;
 }
 function normalizeToolArguments(name, raw) {
-  return normalizeArguments(toolSpec(name)?.parameters, raw);
+  return normalizeArguments(toolSpec(name)?.parameters, raw, !!TOOLS.get(name)?.mcp && !!TOOLS.get(name)?.schema);
 }
 // 对着一份 JSON Schema 理顺：内置工具用自己的 parameters，mcp_call 用目标工具的 inputSchema
-function normalizeArguments(spec, raw) {
+function normalizeArguments(spec, raw, external = false) {
   const args = raw && typeof raw === "object" && !Array.isArray(raw) ? { ...raw } : {};
   if (!spec?.properties) return { args, problems: [] };
   const known = new Set(Object.keys(spec.properties));
@@ -174,6 +174,35 @@ function normalizeArguments(spec, raw) {
     // 带默认值的也被列成必填（Playwright MCP 由 zod 导出的参数表即此：截图的 scale、控制台的 level），没给就照默认填
     if (spec.properties[key]?.default !== undefined) args[key] = spec.properties[key].default;
     else problems.push(t`缺少必填参数 ${key}`);
+  }
+  for (const [key, rule] of Object.entries(spec.properties)) {
+    const value = args[key];
+    if (value === undefined || value === null) continue;
+    // 内置工具仍照各自的约定收数组里的简写、截取范围和随模型变化的枚举；这里只挡理顺后仍不合的顶层类型。
+    const type = rule?.type,
+      matches =
+        type === "array"
+          ? Array.isArray(value)
+          : type === "object"
+            ? typeof value === "object" && !Array.isArray(value)
+            : type === "integer"
+              ? Number.isInteger(value)
+              : type === "number"
+                ? Number.isFinite(value)
+                : type === "string" || type === "boolean"
+                  ? typeof value === type
+                  : true;
+    if (!matches) problems.push(t`参数 ${key} 应为 ${type}`);
+    else if (external) {
+      // 外部 schema 的显式约束才用来拒绝；不假装实现完整 JSON Schema。
+      if (Array.isArray(rule.enum) && rule.enum.every(item => item === null || typeof item !== "object") && !rule.enum.includes(value))
+        problems.push(t`参数 ${key} 不在允许的取值中`);
+      if (
+        typeof value === "number" &&
+        ((typeof rule.minimum === "number" && value < rule.minimum) || (typeof rule.maximum === "number" && value > rule.maximum))
+      )
+        problems.push(t`参数 ${key} 超出取值范围`);
+    }
   }
   return { args, problems };
 }
