@@ -17,7 +17,7 @@ const bail = () => {
   } catch {}
   process.exit(1);
 };
-// 浏览器的配置目录与收藏：配置里一个停用的「浏览器」服务只为带出 --user-data-dir（真的 playwright 这里不起）
+// 浏览器的配置目录与收藏：配置里一个启用的测试服务只为带出 --user-data-dir（不启动真的 playwright）
 const PROFILE = `${TMP}/stage-profile`;
 const markPage = "data:text/html;charset=utf-8," + encodeURIComponent("<title>收藏页</title>");
 mkdirSync(`${PROFILE}/Default`, { recursive: true });
@@ -35,7 +35,7 @@ const CONFIG = `${TMP}/stage.json`;
 const writeConfig = port =>
   writeFileSync(CONFIG, JSON.stringify({ browser: { launchOptions: { args: [`--remote-debugging-port=${port}`] } } }));
 writeConfig(1);
-const mcpServers = { 浏览器: { command: "node", args: ["cli.js", "--config", CONFIG, "--user-data-dir", PROFILE], disabled: true } };
+const mcpServers = { 浏览器: { command: "node", args: ["-e", "process.exit(0)", "--", "--config", CONFIG, "--user-data-dir", PROFILE] } };
 await send("Page.navigate", { url: PAGE + "preview.html" });
 await sleep(600);
 await evalJs(
@@ -89,7 +89,8 @@ writeConfig(new URL(MODEL_DEBUG).port);
 await evalJs(`__yanStage.locate().then(() => true)`);
 await waitFor(`!document.querySelector("#stagePin").classList.contains("hidden")`, 8000);
 check("pin appears once the browser is found", true);
-check("tabs mirror the browser", await evalJs(`[...__yanStage.state.tabs.values()].some(t => t.title === "看台测试")`));
+await waitFor(`__yanStage.state.tabs.get(${JSON.stringify(targetId)})?.title === "看台测试"`, 8000);
+check("tabs mirror the browser", await evalJs(`__yanStage.state.tabs.get(${JSON.stringify(targetId)})?.title === "看台测试"`));
 
 // 点入口开看台
 await evalJs(`document.querySelector("#stagePin").click(); true`);

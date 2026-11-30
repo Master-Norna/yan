@@ -6,7 +6,7 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const { jsonRoute, requestSignal } = require("../http.js");
 const { fetchPublicResponse, readLimitedBytes } = require("../web.js");
-const { describeFsError, clampNumber } = require("./paths.js");
+const { describeFsError, clampNumber, canonicalPath } = require("./paths.js");
 const { decodeText, encodeText, countLines, splitLines, changeHunks, nearestPassage } = require("./text.js");
 const writeTextAtomic = require("./atomic.js");
 const { readOffice, patchOffice } = require("./office.js");
@@ -28,6 +28,24 @@ const fingerprint = buffer => crypto.createHash("sha1").update(buffer).digest("h
 
 module.exports = function createFiles(work) {
   const { failed, resolveWorkdir, targetOf, missingHint, shownPath, strictBox, lockFile } = work;
+  // 锁按实际目标认。排队期间链接或父目录改了，旧的门禁与锁不再代表当前目标。
+  async function lockTarget(workdir, body, file, signal) {
+    const original = await canonicalPath(file);
+    const release = await lockFile(original, signal);
+    const verify = async () => {
+      signal.throwIfAborted();
+      const checked = await targetOf(workdir, { ...body, path: file }, { write: true });
+      if (checked !== file || (await canonicalPath(file)) !== original) throw Error("写入目标在等待期间已改变");
+      signal.throwIfAborted();
+    };
+    try {
+      await verify();
+      return { release, verify };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
   const handleWorkWrite = jsonRoute(async (body, req, res) => {
     // 页面停了就别再动文件：排队等锁时停下，锁到手也不写（见 locks.js）
     const signal = requestSignal(res);
@@ -42,7 +60,7 @@ module.exports = function createFiles(work) {
     )
       throw Error("编辑保存须带原文件指纹及完整正文（不超过 20 万字）");
     if (Buffer.byteLength(content) > 32 * 1024 * 1024) throw Error("单个文件不超过 32 MB");
-    const release = await lockFile(file, signal);
+    const { release, verify } = await lockTarget(workdir, body, file, signal);
     try {
       const existing = await fs.promises.stat(file).catch(error => {
         if (error.code === "ENOENT") return null;
@@ -58,6 +76,7 @@ module.exports = function createFiles(work) {
       // 这么大的文件本来就算「没读过」
       if (body.unseen === true && existing?.size)
         throw Error(`${body.path} 已存在（${existing.size} 字节），整份覆盖前请先 read_file 看过`);
+      await verify();
       await fs.promises.mkdir(path.dirname(file), { recursive: true }).catch(error => {
         throw Error(describeFsError(error, path.dirname(String(body.path))));
       });
@@ -73,6 +92,7 @@ module.exports = function createFiles(work) {
       const expected = typeof body.seen === "string" && body.seen ? body.seen : "";
       const commit = async buffer => {
         try {
+          await verify();
           await writeTextAtomic(
             file,
             buffer,
@@ -185,7 +205,7 @@ module.exports = function createFiles(work) {
     if (file === workdir) throw Error("请给出文件名");
     if (!oldText) throw Error("old 不能为空；新建文件请用 write_file");
     if (oldText === newText) throw Error("old 与 new 相同，无需修改");
-    const release = await lockFile(file, signal);
+    const { release, verify } = await lockTarget(workdir, body, file, signal);
     try {
       const stat = await fs.promises.stat(file).catch(() => null);
       if (!stat) throw Error(`文件不存在：${body.path}${await missingHint(workdir, file, strictBox(body))}`);
@@ -227,6 +247,7 @@ module.exports = function createFiles(work) {
       // 按原来的编码写回：UTF-16 的还是 UTF-16，带 BOM 的还带 BOM
       const output = encodeText(result, decoded.encoding);
       if (output.length > maxBytes) throw Error("单个文件不超过 32 MB");
+      await verify();
       await writeTextAtomic(file, output, signal).catch(error => {
         throw Error(describeFsError(error, String(body.path)));
       });
@@ -299,7 +320,7 @@ module.exports = function createFiles(work) {
     }
     const { buffer, truncated } = await readLimitedBytes(response, DOWNLOAD_LIMIT);
     if (truncated) throw Error(`文件超过 ${DOWNLOAD_LIMIT / 1048576} MB`);
-    const release = await lockFile(target, signal);
+    const { release } = await lockTarget(workdir, body, target, signal);
     try {
       await fs.promises.mkdir(path.dirname(target), { recursive: true });
       const extension = path.extname(target),

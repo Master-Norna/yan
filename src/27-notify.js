@@ -9,17 +9,25 @@ function notifyReady() {
 }
 /** @param {Conversation} conversation @param {string} body */
 function notifyDesktop(conversation, body) {
-  if (!notifyReady()) return;
-  const note = new Notification(conversation.title || t("新对话"), {
-    body: body.replace(/\s+/g, " ").trim().slice(0, 120),
-    tag: conversation.id,
-    icon: BRAND_ICON
-  });
-  note.onclick = () => {
-    window.focus();
-    if (store.conversations.includes(conversation) && (conversation.id !== currentId || view !== "chat")) openConversation(conversation.id);
-    note.close();
-  };
+  // 系统通知只是辅助，浏览器拒绝构造时不能中断请示或主答的收尾。
+  try {
+    if (!notifyReady()) return;
+    const scope = bootstrap.store,
+      id = conversation.id,
+      note = new Notification(conversation.title || t("新对话"), {
+        body: body.replace(/\s+/g, " ").trim().slice(0, 120),
+        tag: id,
+        icon: BRAND_ICON
+      });
+    note.onclick = () => {
+      window.focus();
+      if (scope === bootstrap.store && store.conversations.some(c => c.id === id) && (id !== currentId || view !== "chat"))
+        openConversation(id);
+      note.close();
+    };
+  } catch {
+    // 不让系统通知的失败影响对话。
+  }
 }
 // 一答收尾：补言另起了一问、帮手还在做的，这段对话还没歇，等它真歇了再报（帮手回报另起的那一答收尾时）。人按停的不报
 /** @param {Conversation} conversation @param {Message} assistant */
