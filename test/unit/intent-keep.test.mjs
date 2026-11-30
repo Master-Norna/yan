@@ -122,7 +122,16 @@ for (const change of ["同一对话换新图", "同目录另一对话换新图",
   });
 
 // 守的钩子：写了 on 的守，对得上的那一步动手前先跑它挂的测试；平时不取它的指纹，收尾时也不重查
-function hookRuntime({ policy = "auto", exitCode = 1, keep = {}, grant = true, before = [], failure = false, flagged = false, readFailure = false } = {}) {
+function hookRuntime({
+  policy = "auto",
+  exitCode = 1,
+  keep = {},
+  grant = true,
+  before = [],
+  failure = false,
+  flagged = false,
+  readFailure = false
+} = {}) {
   const f = load([
     "asIntent",
     "applyIntentOps",
