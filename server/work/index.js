@@ -16,7 +16,7 @@ const createFiles = require("./files.js");
 const createFind = require("./find.js");
 const createIntent = require("./intent.js");
 
-module.exports = function createWork({ archiveHome, workHome, storeRoot = () => "", toolEnv, playable }) {
+module.exports = function createWork({ archiveHome, workHome, storeRoot = () => "", toolEnv, playable, scratchBusy = () => false }) {
   // ---- 执事模式：给模型一个工作目录，能跑指令、读写文件 ----
   // 指令用本机 shell 在工作目录内起跑；结构化文件工具默认只及目录内，可否访问目录外由权限档位与 roam 一同决定。
   // 请求带 sandbox: true 时做静态筛查并过滤指令环境；macOS 严档在系统有 sandbox-exec 时还限制子进程写盘（见 shell.js）。
@@ -119,10 +119,24 @@ module.exports = function createWork({ archiveHome, workHome, storeRoot = () => 
         throw Error(describeFsError(error, workdir));
       });
     // 目录记忆原名账本：旧目录里的 .yan/账本.md 改名为 记忆.md，往后只认这一个名字（见 src/15-tools/21-files.js 的 LEDGER_PATH）。
-    // 新名已有就不动——rename 在 Windows 上会盖掉目标
+    // 新名已有就不动。沿用文件写锁；外部程序不拿锁，目标也必须以不覆盖的方式建立。
     const yan = path.join(workdir, ".yan"),
-      renamed = path.join(yan, "记忆.md");
-    if (!fs.existsSync(renamed)) await fs.promises.rename(path.join(yan, "账本.md"), renamed).catch(() => {});
+      renamed = path.join(yan, "记忆.md"),
+      legacy = path.join(yan, "账本.md");
+    const release = await lockFile(renamed);
+    try {
+      if (!fs.existsSync(renamed) && fs.existsSync(legacy)) {
+        try {
+          await fs.promises.link(legacy, renamed).catch(error => {
+            if (!["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS"].includes(error.code)) throw error;
+            return fs.promises.copyFile(legacy, renamed, fs.constants.COPYFILE_EXCL);
+          });
+          await fs.promises.unlink(legacy);
+        } catch {}
+      }
+    } finally {
+      release();
+    }
     const entries = await fs.promises.readdir(workdir).catch(() => []);
     return {
       workdir,
@@ -259,7 +273,7 @@ module.exports = function createWork({ archiveHome, workHome, storeRoot = () => 
       ...createFiles(work),
       ...createFind(work),
       ...createIntent(work),
-      ...createArchive({ archiveHome, playable, lockFile })
+      ...createArchive({ archiveHome, playable, lockFile, scratchBusy })
     }
   };
 };

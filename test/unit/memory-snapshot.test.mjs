@@ -25,3 +25,19 @@ test("refreshMemorySettings：输入框里正打着字时不重画设置页", ()
   f.refreshMemorySettings();
   assert.equal(counts.renders, 1);
 });
+
+test("跨端删除后，继续编辑才重新接回草稿对象，不凭空恢复其他分类", () => {
+  const f = load(["attachMemoryEdit", "memoryOf", "store"]);
+  const draft = { id: "m1", category: "偏好", text: "草稿", updatedAt: "2026-01-01" };
+  const unrelated = { id: "m2", category: "计划", text: "另一类", updatedAt: "2026-01-01" };
+  f.store.memory.items = [unrelated];
+  assert.equal(f.memoryOf("偏好"), null, "别处删除后不自动复活");
+  f.attachMemoryEdit(draft);
+  draft.text = "用户继续输入";
+  assert.equal(f.memoryOf("偏好").text, "用户继续输入");
+  assert.equal(f.memoryOf("计划"), unrelated);
+  f.store.memory.items = [unrelated, { ...draft, id: "m3", text: "别处新建" }];
+  f.attachMemoryEdit(draft);
+  assert.equal(f.memoryOf("偏好"), draft);
+  assert.equal(f.store.memory.items.length, 2, "不能制造同名重复类别");
+});

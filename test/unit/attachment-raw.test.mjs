@@ -14,11 +14,11 @@ import { load } from "./harness.mjs";
 const require = createRequire(import.meta.url);
 const createFiles = require("../../server/files.js");
 
-async function serveAttachments(t, playable = (_req, file) => file) {
+async function serveAttachments(t, playable = (_req, file) => file, referenced = () => new Set()) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-attachment-raw-")),
     filesHome = path.join(base, "files");
   fs.mkdirSync(filesHome);
-  const { routes } = createFiles({ filesHome: () => filesHome, playable });
+  const { routes } = createFiles({ filesHome: () => filesHome, playable, referenced });
   const server = http.createServer((req, res) => routes[`${req.method} ${req.url.split("?")[0]}`](req, res)).listen(0, "127.0.0.1");
   t.after(async () => {
     server.closeAllConnections();
@@ -250,3 +250,102 @@ for (const at of ["回执", "打开 IndexedDB"]) {
     assert.deepEqual(removed, []);
   });
 }
+
+test("旧页面的清扫和删除不能移除其他页面已落盘引用的附件", async t => {
+  const keep = new Set(["kept"]),
+    { filesHome, bridge, bridgeUpload, raw } = await serveAttachments(t, undefined, () => keep);
+  for (const id of ["kept", "orphan"]) {
+    await bridgeUpload("/api/files/put", { record: { id, kind: "text", name: id + ".txt" } }, new Blob([id]));
+  }
+  const old = new Date(Date.now() - 2 * 86400000);
+  for (const name of fs.readdirSync(filesHome)) fs.utimesSync(path.join(filesHome, name), old, old);
+  assert.deepEqual(await bridge("/api/files/delete", { ids: ["kept"] }), { removed: 0, kept: ["kept"] });
+  assert.deepEqual(await bridge("/api/files/clean", { keep: [] }), { removed: 1, bytes: 6 });
+  assert.equal(await (await raw("kept")).text(), "kept");
+  keep.clear();
+  assert.deepEqual(await bridge("/api/files/delete", { ids: ["kept"] }), { removed: 1 });
+});
+
+for (const reply of [null, { removed: 0, kept: ["kept"] }]) {
+  test(`删除回执为 ${reply ? "仍引用" : "失败"} 时保留浏览器暂存`, async () => {
+    const removed = [],
+      f = load([
+        "deleteAttachment",
+        `setup: (post, browser) => {
+          bridge = post;
+          fileStoreRequest = browser;
+          bootstrap.store = { root: "old" };
+        }`
+      ]);
+    f.setup(
+      async () => {
+        if (!reply) throw Error("桥接不在");
+        return reply;
+      },
+      async (_mode, action) => action({ delete: key => removed.push(key) })
+    );
+    await f.deleteAttachment("kept");
+    assert.deepEqual(removed, []);
+  });
+}
+
+test("真实磁盘对话、冷行迹及草稿共同保护附件，任一正本读不全则不清", async t => {
+  let store, chats;
+  const { base, filesHome, bridge, disk } = await serveAttachments(
+    t,
+    undefined,
+    () => new Set([...chats.attachmentRefs(), ...store.draftAttachmentRefs()])
+  );
+  const previous = process.env.YAN_HOME;
+  try {
+    process.env.YAN_HOME = base;
+    store = require("../../server/store.js")();
+  } finally {
+    if (previous === undefined) delete process.env.YAN_HOME;
+    else process.env.YAN_HOME = previous;
+  }
+  const paths = store.paths();
+  chats = require("../../server/chats.js")({ chatsHome: () => paths.chats });
+  fs.mkdirSync(paths.chats);
+  const chat = path.join(paths.chats, "chat.json"),
+    text = JSON.stringify({
+      conversation: {
+        id: "c",
+        messages: [{ attachments: [{ id: "used" }], cold: { files: [{ id: "cold" }] } }],
+        threads: [{ messages: [{ steps: [{ sub: { steps: [{ attachments: [{ id: "nested" }] }] } }] }] }]
+      }
+    });
+  fs.writeFileSync(chat, text);
+  fs.writeFileSync(paths.config, JSON.stringify({ drafts: { c: { attachments: [{ id: "draft" }] } } }));
+  const old = new Date(Date.now() - 2 * 86400000),
+    kept = ["used", "cold", "nested", "draft"];
+  for (const id of [...kept, "unused"]) {
+    disk.meta(id, `${id}.txt`);
+    disk.file(`${id}.txt`, id);
+    for (const name of [`${id}.json`, `${id}.txt`]) fs.utimesSync(path.join(filesHome, name), old, old);
+  }
+  assert.deepEqual((await bridge("/api/files/delete", { ids: kept })).kept, kept);
+  fs.writeFileSync(chat, "{");
+  await assert.rejects(bridge("/api/files/clean", { keep: [] }));
+  assert.ok(fs.existsSync(path.join(filesHome, "unused.txt")));
+  fs.writeFileSync(chat, text);
+  await bridge("/api/files/clean", { keep: [] });
+  assert.equal(fs.existsSync(path.join(filesHome, "unused.txt")), false);
+  for (const id of kept) assert.ok(fs.existsSync(path.join(filesHome, `${id}.txt`)));
+});
+
+test("同 id 再传时元数据写入失败，旧原件和旧元数据都还在", async t => {
+  const { filesHome, bridgeUpload, raw } = await serveAttachments(t);
+  const record = { id: "replace", kind: "text", name: "old.txt" };
+  await bridgeUpload("/api/files/put", { record }, new Blob(["old"]));
+  const rename = fs.renameSync;
+  const mock = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === path.join(filesHome, "replace.json")) throw Object.assign(Error("模拟提交失败"), { code: "EACCES" });
+    return rename(from, to);
+  });
+  await assert.rejects(bridgeUpload("/api/files/put", { record }, new Blob(["new"])), /附件未能落盘/);
+  mock.mock.restore();
+  assert.equal(await (await raw("replace")).text(), "old");
+  await bridgeUpload("/api/files/put", { record }, new Blob(["new"]));
+  assert.equal(await (await raw("replace")).text(), "new");
+});

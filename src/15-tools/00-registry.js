@@ -4,6 +4,7 @@ const MIN_TOOL_STATUS_MS = 240;
 // 已进入工具而尚未记下结果的有副作用步骤；只需跟着步骤活，不另存一份作业状态。
 /** @type {WeakSet<Step>} */
 const unsettledEffects = new WeakSet();
+const TOOL_RESULT_CHARS = 60000;
 // 说给模型听的话（description 与参数）不在登记里，在 prompts/tools.js，按工具名对上；日后外来的工具（接口卡、MCP）自带 schema。
 // 交给模型的工具定义、执行、行迹卡片、摘要、出处都从这张表派生：加一件工具，只需在本目录加一份登记、在 prompts/tools.js 加一段说明
 /**
@@ -300,7 +301,7 @@ async function runSteps(
     if (!outcome.background) step.status = step.skipped ? "skipped" : outcome.ok ? "done" : "error";
     if (!outcome.background || step.status === "running") step.result = outcome.display;
     unsettledEffects.delete(step);
-    outcomes.set(step.id, clipForModel(outcome.content, 60000, { hint: t("要看后面的请缩小范围分次取") }));
+    outcomes.set(step.id, clipForModel(outcome.content, TOOL_RESULT_CHARS, { hint: t("要看后面的请缩小范围分次取") }));
     if (outcome.images) images.push(...outcome.images);
     refreshSteps(assistant);
     saveStore();

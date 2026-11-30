@@ -3,6 +3,33 @@
 // ---------- 旁注：附在正文某条消息某一处的旁支小对话。它读得到正文（到所注消息为止），正文永远读不到它 ----------
 let sideThreadId = null; // 面板里正打开的旁注（内存态，刷新后收起，旁注本身仍在）
 let sideIndexFor = null; // 目录页是从哪条消息打开的：目录里「另起一条」落在它上面
+// 旁注草稿是页内状态，按对话与旁注归属；不混入正文的待发记录。
+const sideDrafts = new Map();
+let sideDraftScope = bootstrap.store,
+  sideDraftKey = "";
+/** @param {Conversation | null} c @param {Thread | null} thread */
+function switchSideDraft(c, thread) {
+  const input = $("#sideInput");
+  if (!input) return;
+  const key = c && thread ? JSON.stringify([c.id, thread.id]) : "";
+  if (sideDraftScope !== bootstrap.store) {
+    sideDrafts.clear();
+    sideDraftScope = bootstrap.store;
+    sideDraftKey = "";
+    input.value = "";
+  }
+  if (key === sideDraftKey) return;
+  if (sideDraftKey) {
+    const [id, tid] = JSON.parse(sideDraftKey);
+    if (input.value && store.conversations.some(item => item.id === id && threadsOf(item).some(t => t.id === tid)))
+      sideDrafts.set(sideDraftKey, input.value);
+    else sideDrafts.delete(sideDraftKey);
+  }
+  sideDraftKey = key;
+  input.value = sideDrafts.get(key) || "";
+  sideDrafts.delete(key);
+  grow(input);
+}
 const noteCounts = new Map(); // messageId → 旁注数；参与消息签名，数量变了那条才重画
 /** @param {Conversation} c */
 function threadsOf(c) {
@@ -64,7 +91,9 @@ function openSidePanel(threadId) {
   showNow($("#sidePanel"));
   renderSidePanel();
   syncActiveAnchor();
-  setTimeout(() => $("#sideInput")?.focus(), 0);
+  setTimeout(() => {
+    if (sidePanelOpen() && sideThreadId === threadId) $("#sideInput")?.focus();
+  }, 0);
 }
 // 目录页：这段对话里的旁注都列在这里，点哪条开哪条；从一条回复的「旁注」进来的，还能就那条回复另起一条
 function openSideIndex(messageId = null) {
@@ -79,6 +108,7 @@ function sidePanelOpen() {
   return !!panel && !panel.classList.contains("hidden") && !panel.classList.contains("leaving");
 }
 function closeSidePanel() {
+  switchSideDraft(null, null);
   sideThreadId = null;
   sideIndexFor = null;
   syncActiveAnchor();
@@ -208,6 +238,7 @@ function markAnchor(body, thread, ordinal) {
 function renderSidePanel() {
   const c = currentConversation(),
     thread = currentThread();
+  switchSideDraft(c, thread);
   if (!c) return closeSidePanel();
   if (!thread) return renderSideIndex(c);
   $("#sidePanel").dataset.mode = "thread";

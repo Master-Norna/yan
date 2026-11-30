@@ -80,9 +80,12 @@ async function stageBaseFrame(sessionId, want) {
 // 差一两个像素，整幅就被重采一回，字边发虚。窄过下限的只能按比例缩小。
 // 缩放即调窗：放大一档，窗按倍数收窄，网页照自己的断点重排、字在游目里大一档（浏览器自己的缩放经调试口调不动）
 const STAGE_FLOOR = { width: 960, height: 600 };
+let stageFitRevision = 0;
 async function stageFit() {
+  const revision = ++stageFitRevision;
   const session = stage.session,
-    target = stage.attached;
+    target = stage.attached,
+    ws = stage.ws;
   if (!session || !stageVisible()) return;
   const view = $("#stageView").getBoundingClientRect(),
     want = {
@@ -94,7 +97,7 @@ async function stageFit() {
       stageSend("Browser.getWindowForTarget", { targetId: target }),
       stageInner(session)
     ]);
-    if (!inner.width) return;
+    if (revision !== stageFitRevision || stage.ws !== ws || stage.session !== session || !stageVisible() || !inner.width) return;
     const edgeX = bounds.width - inner.width,
       edgeY = bounds.height - inner.height;
     // 网页的视口被定死了（执事 setViewportSize / browser_resize 过）：窗口管不着它，多出的边不是边，再照着调只会一回小一圈。
@@ -108,7 +111,7 @@ async function stageFit() {
     stage.fittedAt = Date.now();
     await stageSend("Browser.setWindowBounds", { windowId, bounds: { width, height } });
     // 静着的页调窗后可能不重绘：补一张垫底
-    await stageBaseFrame(session, want);
+    if (revision === stageFitRevision) await stageBaseFrame(session, want);
   } catch {}
 }
 /** @param {{ width: number, height: number } | null} size */
@@ -127,37 +130,71 @@ function stageRenderLetter() {
   if (size)
     letter.innerHTML = `${t(`执事把视口定在`)} <b>${size.width}×${size.height}</b>${stageFitOn() && stage.executorPinned ? t("，它歇手后铺满") : `<button type="button" data-stage-release>${t(`放开`)}</button>`}`;
 }
-// 执事调了 browser_resize 或 setViewportSize（见 60-mcp.js 的 stageResultNote）
+// 执事明确调了 browser_resize（见 60-mcp.js 的 stageResultNote）
 function stageMarkExecutorPinned() {
+  // 只在唯一且已接上的页上认领：多页或切换中不能凭全局标记关页。
+  if (stage.tabs.size !== 1 || stage.attached !== stage.current || !stage.session || stage.front !== stage.current) return;
   stage.executorPinned = true;
   stageRenderLetter();
 }
 // 放开定死的视口：执事那头（Playwright）记着那个尺寸，换页也会再钉回去，游目这头清不掉——只有新开一页最干净。
 // 经那个 MCP 服务的 browser_tabs 开新页，执事那边的标签账才对得上（新页即它的当前页）；旧页由游目按 targetId 关，它那头照关页事件销账。
-// 先开空页、随即关旧页、再去那个网址：同址新开要等载完（重的站十几秒，过了 30 秒还算失败），其间两页并排，人顺手关了旧页，
-// 按序号关就落到新页上——那是最后一页，浏览器随之退出。按 targetId 关，人先关了也只是扑空
-// 「适应页面」开着且确是执事定的：它歇手（没有在途的浏览器调用、也没有在答的对话）才放；其余只在人点「放开」时放
+// 先确认 MCP 确实新开一页，再按明确的 targetId 导航；失败或并发操作都保留旧页。
+let stageReleasing = false;
 /** @param {boolean} [now] 人点了「放开」 */
 async function stageRelease(now = false) {
   const server = stageServer(),
     old = stage.current,
-    url = stage.tabs.get(old)?.url || "";
-  if (!server || !stage.pinned || !url || /^(about|data|devtools|edge|chrome):/.test(url)) return;
+    tab = stage.tabs.get(old),
+    url = tab?.url || "",
+    ws = stage.ws,
+    revision = stage.frontRevision,
+    nav = tab?.nav,
+    activity = stage.lastAct,
+    touched = Math.max(stage.userAt, stage.keyAt, stage.goAt);
+  if (stageReleasing || !server || !ws || !stage.pinned || !/^(https?|file):\/\//i.test(url) || !stageIdle()) return;
   if (!now && stage.released.url === url && Date.now() - stage.released.at < 60000) return;
   stage.released = { url, at: Date.now() };
+  stageReleasing = true;
   const config = mcpConfigs()[server],
-    call = (/** @type {string} */ tool, /** @type {Record<string, any>} */ args, timeout = 30) =>
-      bridge("/api/mcp/call", { server, config, tool, arguments: args, timeout });
+    current = () =>
+      stage.ws === ws &&
+      stageServer() === server &&
+      JSON.stringify(mcpConfigs()[server]) === JSON.stringify(config) &&
+      stage.frontRevision === revision &&
+      stage.lastAct === activity &&
+      Math.max(stage.userAt, stage.keyAt, stage.goAt) === touched &&
+      stage.tabs.get(old)?.url === url &&
+      stage.tabs.get(old)?.nav === nav &&
+      stageIdle();
   try {
-    await call("browser_tabs", { action: "new" });
-    await stageSend("Target.closeTarget", { targetId: old }).catch(() => {});
-    stage.executorPinned = false;
+    const before = await stageSend("Target.getTargets");
+    if (!current()) return;
+    const { result } = await bridge("/api/mcp/call", { server, config, tool: "browser_tabs", arguments: { action: "new" }, timeout: 30 });
+    if (!result || result.isError) throw Error(mcpResultText(result || {}));
+    if (!current()) return;
+    const after = await stageSend("Target.getTargets");
+    if (!current()) return;
+    const known = new Set(before.targetInfos.map(info => info.targetId)),
+      fresh = after.targetInfos.filter(info => info.type === "page" && !known.has(info.targetId) && info.url === "about:blank");
+    if (fresh.length !== 1) return;
+    const targetId = fresh[0].targetId,
+      { sessionId } = await stageSend("Target.attachToTarget", { targetId, flatten: true });
+    try {
+      if (!current()) return;
+      const navigated = await stageSend("Page.navigate", { url }, sessionId);
+      if (!navigated || navigated.errorText || navigated.isDownload || !current()) return;
+      // 新页已有导航回执；旧页仍是原来的那一页，才允许关掉。
+      await stageSend("Target.closeTarget", { targetId: old });
+      stage.executorPinned = false;
+    } finally {
+      if (stage.ws === ws) void stageSend("Target.detachFromTarget", { sessionId }).catch(() => {});
+    }
   } catch (error) {
     if (now) toast(t`未能放开：${String(/** @type {any} */ (error).message || error).slice(0, 80)}`);
-    return;
+  } finally {
+    stageReleasing = false;
   }
-  // 载得慢、载不出都是那个网站的事，页已经换了
-  void call("browser_navigate", { url }, 600).catch(() => {});
 }
 // 执事歇手了吗：没有在途的浏览器调用、没有在答的对话与差遣
 function stageIdle() {

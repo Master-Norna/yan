@@ -50,3 +50,23 @@ test("持续占用时正本保留，临时文件清掉，错误仍交回", () =>
     clean(dir);
   }
 });
+
+test("关键提交先刷临时文件，刷盘失败不替换正本", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-atomic-")),
+    file = path.join(dir, "配置.json"),
+    write = fs.writeFileSync;
+  try {
+    fs.writeFileSync(file, "old");
+    fs.writeFileSync = (name, data, options) => {
+      assert.equal(options.flush, true);
+      write(name, data, options);
+      throw Object.assign(Error("flush failed"), { code: "EIO" });
+    };
+    assert.throws(() => writeAtomic(file, "new", true), { code: "EIO" });
+    assert.equal(fs.readFileSync(file, "utf8"), "old");
+    assert.deepEqual(fs.readdirSync(dir), ["配置.json"]);
+  } finally {
+    fs.writeFileSync = write;
+    clean(dir);
+  }
+});
