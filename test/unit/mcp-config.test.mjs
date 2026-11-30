@@ -46,6 +46,11 @@ test("看：列服务与状态，密钥遮着", async () => {
   assert.ok(!out.content.includes("sk-live"), "密钥不露出来");
 });
 
+test("mcp_config 归入指令与文件组，预设不勾这一组就不给", () => {
+  const { f } = setup({});
+  assert.equal(f.TOOLS.get("mcp_config").group, "work");
+});
+
 test("看：一个服务都没有时给出写法", async () => {
   const { f } = setup({});
   const out = await run(f, {});
@@ -95,13 +100,11 @@ test("落盘没成照实说：别把本页已改当成已经存住", async () =>
   assert.match(out.content, /还没写进存储目录/);
 });
 
-test("旧调用即使要求原文也只得到遮蔽的配置", async () => {
+test("要看原文时只给模型看，行迹里仍遮着", async () => {
   const { f } = setup({ gh: { url: "https://x", headers: { Authorization: "Bearer sk-live" } } });
   const step = { id: "s2", name: "mcp_config", arguments: "{}" };
   const out = await f.TOOLS.get("mcp_config").run(step, { reveal: true }, ctx);
-  assert.doesNotMatch(out.content, /sk-live/);
-  assert.match(out.content, /已隐藏/);
-  assert.equal(f.TOOLS.get("mcp_config").group, "work");
+  assert.match(out.content, /sk-live/, "模型要原文时给原文");
   assert.ok(!String(step.output).includes("sk-live"), "行迹里不留原文");
   assert.match(String(step.output), /已隐藏/);
 });
