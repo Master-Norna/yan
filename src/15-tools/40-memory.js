@@ -2,6 +2,14 @@
 // remember 只给主模型：记忆一类一份，写的是那一类改后的全文；按本答读到的版本核对（见 11-memory.js）。
 // 查旧谈、读旧谈常给：翻的是自己的对话，与记忆开不开无关
 const CONVERSATION_MESSAGE_CHARS = 1500; // read_conversation 每条消息最多给这么多字
+// 同工具结果截断口径：不能把交给模型的半份正文当作整类已读。
+function memoryReadReceipt(category, item, content, updates) {
+  if (content.length <= TOOL_RESULT_CHARS) {
+    updates?.set(category, memoryStamp(item));
+    return content;
+  }
+  return "此类正文超过单次工具结果上限，以下只给开头；可以按标题翻阅，整类改写前请在设置中拆分此类。\n\n" + content;
+}
 defineTool({
   name: "remember",
   group: "memory",
@@ -17,12 +25,16 @@ defineTool({
     const item = memoryOf(category),
       stamp = memoryStamp(item);
     if ((memory.get(category) || "") !== stamp) {
-      memoryUpdates?.set(category, stamp);
+      const reason = item && !memory.has(category) ? "本答尚未完整读取" : "在本答读入后已变化",
+        content = `「${category}」${reason}，没有写入。以下是最新内容：\n${item ? item.text : "（此类已删去）"}`;
       return {
         ok: false,
-        content: `「${category}」在本答读入后已变化，没有写入。请以以下最新内容为基础重新修改：\n${item ? item.text : "（此类已删去）"}`,
+        content: memoryReadReceipt(category, item, content, memoryUpdates),
         display: "记忆已变化"
       };
+    }
+    if (!memoryFormatOk(cleanMemoryText(args.text))) {
+      return { ok: false, content: "每条记忆用【标题】开头，接正文；空串仍是删去此类。未写入，请整理格式后重试。", display: "未写入" };
     }
     const did = writeMemory(category, args.text),
       wanted = memoryStamp(memoryOf(category));
@@ -35,11 +47,12 @@ defineTool({
       current = memoryOf(category);
     // 落盘等待期间，本页其他对话或设置也可能改过这一类。
     if (clash !== null || memoryStamp(current) !== wanted) {
-      memoryUpdates?.set(category, memoryStamp(current));
+      memoryUpdates?.delete(category);
+      const content = `「${category}」在别处改过，没有写入。请以以下最新内容为基础重新修改：\n${current?.text || "（此类已删去）"}`;
       refreshMemorySettings();
       return {
         ok: false,
-        content: `「${category}」在别处改过，没有写入。请以以下最新内容为基础重新修改：\n${current?.text || "（此类已删去）"}`,
+        content: memoryReadReceipt(category, current, content, memoryUpdates),
         display: "记忆已变化"
       };
     }
@@ -69,8 +82,33 @@ defineTool({
   }
 });
 
-// 翻记忆、忘却已撤（记忆整份带在系统提示里；删一类即 remember 写空）：只留画法，旧对话的行迹里那几步照样有名字
-defineTool({ name: "recall", group: "memory", label: t("翻记忆"), offer: false });
+// 翻记忆复用原登记及行迹画法；按标题翻片段，按类翻全文才能作为整类覆盖的依据。
+defineTool({
+  name: "recall",
+  group: "memory",
+  label: t("翻记忆"),
+  mainOnly: true,
+  lookup: true,
+  parallel: true,
+  offer: ctx => memoryOn(ctx.conversation) && store.memory.items.length > 0,
+  run(step, args, { conversation, memoryUpdates }) {
+    if (!memoryOn(conversation)) return { ok: false, content: "记忆已关闭。", display: "未读取" };
+    const category = cleanMemoryCategory(args.category),
+      title = String(args.title || "").trim(),
+      item = memoryOf(category);
+    step.title = title ? category + " · " + title : category;
+    if (!item) return { ok: false, content: "没有这类记忆。", display: "未找到" };
+    if (!title) {
+      const content = "「" + category + "」\n" + item.text;
+      return { ok: true, content: memoryReadReceipt(category, item, content, memoryUpdates), display: "" };
+    }
+    const hits = memoryEntries(item.text).filter(entry => entry.title === title);
+    return hits.length
+      ? { ok: true, content: hits.map(entry => entry.text).join("\n\n"), display: "" }
+      : { ok: false, content: "没有这个标题，请按类翻阅。", display: "未找到" };
+  }
+});
+// 忘却旧行迹仍有画法，删一类只走 remember 写空。
 defineTool({ name: "forget", group: "memory", label: t("忘却"), offer: false });
 
 // 查旧谈：同一工作目录的执事对话排在前面，其余按新近
@@ -140,13 +178,20 @@ defineTool({
     step.date = c.updatedAt || c.createdAt;
     if (c.id === conversation.id) return { ok: false, content: t("这是当前对话，无需读取"), display: "当前对话" };
     const lines = c.messages.filter(m => (m.role === "user" || m.role === "assistant") && (m.content || m.attachments?.length));
-    const offset = Math.max(1, Number(args.offset) || 1),
-      limit = clampNumber(Number(args.limit), 40, 1, 100),
+    const offset = Math.max(1, Math.floor(Number(args.offset) || 1)),
+      charOffset = Math.max(1, Math.floor(Number(args.char_offset) || 1)),
+      limit = args.char_offset == null ? Math.floor(clampNumber(Number(args.limit), 40, 1, 100)) : 1,
       slice = lines.slice(offset - 1, offset - 1 + limit);
     const body = slice
       .map((m, i) => {
         const text = String(m.content || t("（附件）")).trim();
-        return `${offset + i}. 【${m.role === "user" ? t("用户") : t("助手")}】${text.length > CONVERSATION_MESSAGE_CHARS ? `${text.slice(0, CONVERSATION_MESSAGE_CHARS)}…` : text}`;
+        let start = Math.min(text.length, charOffset - 1);
+        if (/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(start - 1, start + 1))) start--;
+        let end = Math.min(text.length, start + CONVERSATION_MESSAGE_CHARS);
+        if (/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(end - 1, end + 1))) end--;
+        const part = text.slice(start, end),
+          more = end < text.length ? `…（本条共 ${text.length} 字符，续读 offset=${offset + i}, char_offset=${end + 1}）` : "";
+        return `${offset + i}. 【${m.role === "user" ? t("用户") : t("助手")}】${start ? `［从字符 ${start + 1} 起］` : ""}${part}${more}`;
       })
       .join("\n\n");
     const end = offset - 1 + slice.length;

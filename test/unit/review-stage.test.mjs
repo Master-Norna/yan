@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./harness.mjs";
 
-const { stageReviewWhy } = load(["stageReviewWhy"]);
+const { stageReviewWhy, egressWhy, maskedEgressArgs } = load(["stageReviewWhy", "egressWhy", "maskedEgressArgs"]);
 const conversation = {
   messages: [
     { role: "user", content: "打开 https://example.com/a?k=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 把标题填成：言的第一份周报（十月）" }
@@ -60,4 +60,28 @@ test("上传与跑代码一概审", () => {
   assert.match(stageReviewWhy("browser_file_upload", { paths: ["C:/a.txt"] }, conversation), /上传/);
   for (const tool of ["browser_evaluate", "browser_run_code_unsafe", "browser_webmcp_call"])
     assert.match(stageReviewWhy(tool, {}, conversation), /跑代码/);
+});
+
+test("认证字段即使短也送审，审查副本只保留字段名与目的地", () => {
+  const args = {
+    url: "https://example.com/api?access_token=dummy123",
+    headers: { Authorization: "Bearer dummy456", Accept: "text/plain" }
+  };
+  assert.match(egressWhy("http_request", args, conversation), /认证/);
+  assert.match(egressWhy("fetch_page", { url: args.url }, conversation), /认证/);
+  assert.equal(egressWhy("fetch_page", { url: "https://example.com/search?author=张三&code=zh" }, conversation), "");
+  const masked = maskedEgressArgs(args);
+  assert.doesNotMatch(JSON.stringify(masked), /dummy123|dummy456/);
+  assert.equal(masked.headers.Accept, args.headers.Accept);
+  assert.match(args.url, /dummy123/);
+  assert.match(args.headers.Authorization, /dummy456/);
+  const form = {
+    fields: [
+      { name: "Password", type: "textbox", value: "dummy789" },
+      { name: "Title", value: "周报" }
+    ]
+  };
+  assert.match(stageReviewWhy("browser_fill_form", form, conversation), /认证/);
+  assert.doesNotMatch(JSON.stringify(maskedEgressArgs(form, "browser_fill_form")), /dummy789/);
+  assert.equal(form.fields[0].value, "dummy789");
 });

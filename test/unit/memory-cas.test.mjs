@@ -107,7 +107,7 @@ test("remember：落盘时发现别处改过，交回最新正文而不报成功
   });
   const result = await f.TOOLS.get("remember").run(
     {},
-    { category: "偏好", text: "偏好中文\n回答简短" },
+    { category: "偏好", text: "【交流】偏好中文\n回答简短" },
     { memory, memoryUpdates, conversation: { id: "c1" } }
   );
   assert.equal(result.ok, false);
@@ -123,13 +123,13 @@ test("remember：真写进了存储目录才报「已写入」", async () => {
   const memory = new Map([["偏好", f.memoryStamp(f.store.memory.items[0])]]);
   const result = await f.TOOLS.get("remember").run(
     {},
-    { category: "偏好", text: "偏好中文\n回答简短" },
+    { category: "偏好", text: "【交流】偏好中文\n回答简短" },
     { memory, memoryUpdates: new Map(), conversation: { id: "c1" } }
   );
   assert.equal(result.ok, true);
   assert.match(result.content, /已写入/);
   assert.equal(result.display, "", "这一类原本就有，行迹上不必另标");
-  assert.equal(f.store.memory.items[0].text, "偏好中文\n回答简短");
+  assert.equal(f.store.memory.items[0].text, "【交流】偏好中文\n回答简短");
 });
 
 test("remember：桥接不在、写不成时说「待落盘」，不报已写入", async () => {
@@ -140,14 +140,14 @@ test("remember：桥接不在、写不成时说「待落盘」，不报已写入
   const memory = new Map([["偏好", f.memoryStamp(f.store.memory.items[0])]]);
   const result = await f.TOOLS.get("remember").run(
     {},
-    { category: "偏好", text: "偏好中文\n回答简短" },
+    { category: "偏好", text: "【交流】偏好中文\n回答简短" },
     { memory, memoryUpdates: new Map(), conversation: { id: "c1" } }
   );
   assert.equal(result.ok, true, "本页确实改好了，不算失败");
   assert.doesNotMatch(result.content, /已写入/);
   assert.match(result.content, /还没写进存储目录/);
   assert.equal(result.display, "待落盘");
-  assert.equal(f.store.memory.items[0].text, "偏好中文\n回答简短", "本页照旧改成新内容");
+  assert.equal(f.store.memory.items[0].text, "【交流】偏好中文\n回答简短", "本页照旧改成新内容");
 });
 
 test("换配置时把设置页正编着的那一类接回活对象：`!changed` 直接换与三方合并两条路都算", () => {
@@ -305,13 +305,13 @@ test("remember 删除落盘失败：不得误报已删去，也不能解引用�
 
 test("remember：本页相同的正文仍须确认落盘", async () => {
   const f = setup();
-  f.store.memory.items = [item("m1", "偏好", "新正文")];
+  f.store.memory.items = [item("m1", "偏好", "【记录】新正文")];
   const memory = new Map([["偏好", f.memoryStamp(f.store.memory.items[0])]]);
   const ctx = { memory, memoryUpdates: new Map(), conversation: { id: "c1" } };
   f.setFlush(async () => false);
-  assert.equal((await f.TOOLS.get("remember").run({}, { category: "偏好", text: "新正文" }, ctx)).display, "待落盘");
+  assert.equal((await f.TOOLS.get("remember").run({}, { category: "偏好", text: "【记录】新正文" }, ctx)).display, "待落盘");
   f.setFlush(async () => true);
-  assert.equal((await f.TOOLS.get("remember").run({}, { category: "偏好", text: "新正文" }, ctx)).ok, true);
+  assert.equal((await f.TOOLS.get("remember").run({}, { category: "偏好", text: "【记录】新正文" }, ctx)).ok, true);
 });
 
 test("无基准时待确认的删除遇到磁盘同类须回报冲突", () => {
@@ -331,7 +331,7 @@ test("remember：等待落盘时本页同类被删，不报成功或解引用空
     return true;
   });
   const ctx = { memory, memoryUpdates: new Map(), conversation: { id: "c1" } };
-  const result = await f.TOOLS.get("remember").run({}, { category: "偏好", text: "新正文" }, ctx);
+  const result = await f.TOOLS.get("remember").run({}, { category: "偏好", text: "【记录】新正文" }, ctx);
   assert.equal(result.ok, false);
   assert.match(result.content, /已删去/);
 });
