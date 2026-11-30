@@ -112,6 +112,7 @@ test("周期首次投递失败：不先推进；恢复时只补一回并排到�
   assert.equal(first.timer.next, timer.due + 6000);
   assert.deepEqual(book().timers, [{ ...timer, due: first.timer.next }]);
   assert.equal(call("take", { ids: [first.id] }).fired.length, 1);
+  call("ack", { ids: [first.id] });
   tick(999);
   assert.deepEqual(pending(), []);
   tick(1);
@@ -140,6 +141,7 @@ for (const claimed of [false, true])
     assert.deepEqual(call("list").timers, [next, later]);
     if (claimed) {
       assert.deepEqual(call("take", { ids: [first.id, first.id] }).fired, [first]);
+      call("ack", { ids: [first.id] });
       assert.deepEqual(pending(), []);
       assert.deepEqual(names(), [`${first.id}.json.taken`]);
     }
@@ -160,7 +162,9 @@ for (const claimed of [false, true])
     assert.deepEqual(book().timers, [{ ...timer, due: first.timer.next }]);
     assert.ok(names().every(name => !name.endsWith(".taken")));
     assert.deepEqual(call("take", { ids: [first.id] }).fired, claimed ? [] : [first]);
+    if (!claimed) call("ack", { ids: [first.id] });
     assert.deepEqual(call("take", { ids: [second.id] }).fired, [second]);
+    call("ack", { ids: [second.id] });
     tick(first.timer.next - Date.now());
     assert.equal(pending().length, 1);
     assert.equal(pending()[0].timer.due, first.timer.next);
@@ -180,6 +184,7 @@ test("周期回执已认领、写簿跨过数个周期：先按原回执续排�
   tick(100);
   const [first] = pending();
   call("take", { ids: [first.id] });
+  call("ack", { ids: [first.id] });
   tick(retry);
   assert.deepEqual(pending(), []);
   assert.equal(call("list").timers[0].due, first.timer.next);
@@ -286,6 +291,7 @@ test("约簿损坏仍可领取已经投递的消息，并保留认领凭据直�
   const waited = await call("wait", {});
   assert.deepEqual(waited.fired, [notice], "约簿损坏时 wait 仍能读到落盘的通知");
   assert.deepEqual(call("take", { ids: [notice.id] }).fired, [notice]);
+  call("ack", { ids: [notice.id] });
   assert.ok(names().includes(`${notice.id}.json.taken`), "簿损坏时不能丢弃可能用于去重的认领凭据");
   assert.equal(fs.readFileSync(bookFile, "utf8"), "{broken");
   // 恢复簿后重新核对，才可清理已退休的凭据。
@@ -302,6 +308,7 @@ test("刚启动时约簿正常、随后无写操作直接损坏：领取仍保�
   const [notice] = pending();
   fs.writeFileSync(bookFile, "{external damage");
   assert.deepEqual(call("take", { ids: [notice.id] }).fired, [notice]);
+  call("ack", { ids: [notice.id] });
   assert.ok(names().includes(`${notice.id}.json.taken`), "旧内存簿不能决定已损坏约簿的回执是否可清");
 });
 
@@ -314,6 +321,7 @@ test("约簿序号为畸形 JSON 对象时仍可领取已投递回报", t => {
   const invalid = JSON.stringify({ seq: { toString: null }, timers: [] });
   fs.writeFileSync(bookFile, invalid);
   assert.deepEqual(call("take", { ids: [notice.id] }).fired, [notice]);
+  call("ack", { ids: [notice.id] });
   assert.ok(names().includes(`${notice.id}.json.taken`));
   assert.deepEqual(call("take", { ids: [notice.id] }).fired, []);
   assert.throws(() => call("list"), /约簿损坏/);
@@ -332,10 +340,12 @@ test("到点回报未写完就断线：原件仍在，下一页可重新认领",
   assert.deepEqual(call("take", { ids: [notice.id] }, "close").fired, [notice]);
   assert.deepEqual(pending(), [notice]);
   assert.deepEqual(call("take", { ids: [notice.id] }).fired, [notice]);
+  assert.deepEqual(pending(), [notice], "响应写完但页面还未落盘，原件仍在");
+  call("ack", { ids: [notice.id] });
   assert.deepEqual(pending(), []);
 });
 
-test("回报已写完、认领凭据暂时写不成：不重复递送，修复后自动补记", t => {
+test("页面确认落盘、认领凭据暂时写不成：不重复递送，修复后自动补记", t => {
   const { boot, tick, pending, names } = fixture(t),
     call = boot();
   call("set", { to: "c", due: start + 100 });
@@ -348,6 +358,7 @@ test("回报已写完、认领凭据暂时写不成：不重复递送，修复�
     return rename(from, to);
   });
   assert.deepEqual(call("take", { ids: [notice.id] }).fired, [notice]);
+  call("ack", { ids: [notice.id] });
   assert.deepEqual(pending(), [notice]);
   assert.deepEqual(call("take", { ids: [notice.id] }).fired, []);
   tick(retry);
