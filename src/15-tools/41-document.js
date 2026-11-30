@@ -20,7 +20,9 @@ defineTool({
   }),
   async run(step, args, { conversation }) {
     const docs = availableDocuments(conversation),
-      requested = String(args.name || "").trim().replace(/\\/g, "/"),
+      requested = String(args.name || "")
+        .trim()
+        .replace(/\\/g, "/"),
       wanted = requested.toLowerCase();
     if (!wanted) return documentList(step, docs);
     // 技能的 SKILL.md 凭技能名即可找到
@@ -36,7 +38,10 @@ defineTool({
       const listed = documentList(step, partial.length ? partial : docs);
       return {
         ok: false,
-        content: partial.length > 1 ? `匹配多件文档，请指定完整路径或附件编号。${listed.content}` : t`未找到文档「${args.name}」。${listed.content}`,
+        content:
+          partial.length > 1
+            ? `匹配多件文档，请指定完整路径或附件编号。${listed.content}`
+            : t`未找到文档「${args.name}」。${listed.content}`,
         display: "未找到"
       };
     }
