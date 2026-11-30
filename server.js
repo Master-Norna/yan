@@ -417,7 +417,9 @@ server.on("error", async (/** @type {NodeJS.ErrnoException} */ error) => {
         process.exit(0);
       }
       if (version && version === APP_VERSION) {
-        console.error("端口上已有同版言，但存储位置不同或未知。请先退出旧桥接，或选择另一端口。\nSame version, but a different or unknown storage location. Quit the old bridge or choose another port.");
+        console.error(
+          "端口上已有同版言，但存储位置不同或未知。请先退出旧桥接，或选择另一端口。\nSame version, but a different or unknown storage location. Quit the old bridge or choose another port."
+        );
         process.exit(1);
       }
       console.error(
