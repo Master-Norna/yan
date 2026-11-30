@@ -177,3 +177,43 @@ for (const replaced of [false, true])
       assert.equal(message.tokenCount, 20, "续写仍累加两次用量");
     }
   });
+
+test("止：已进入有副作用工具的步骤保留结果未知，不把已发出的操作当作未执行", async () => {
+  const f = load([
+    "runSteps",
+    "defineTool",
+    "settleSteps",
+    "stepsDigest",
+    `setup: () => {
+      saveStore = refreshSteps = () => {};
+      warmConversation = async () => {};
+    }`
+  ]);
+  f.setup();
+  let release, entered;
+  const gate = new Promise(resolve => (release = resolve)),
+    started = new Promise(resolve => (entered = resolve));
+  f.defineTool({
+    name: "probe_write",
+    label: "写",
+    sideEffect: true,
+    run: async () => {
+      entered();
+      await gate;
+      return { ok: true, content: "工具已完成", display: "完成" };
+    }
+  });
+  const controller = new AbortController();
+  const step = { id: "s1", name: "probe_write", arguments: "{}", status: "running" };
+  const assistant = { id: "a1", steps: [step] };
+  const pending = f.runSteps([step], { id: "c1", messages: [] }, assistant, controller.signal, new Map(), new Set(["probe_write"]));
+  await started;
+  controller.abort();
+  f.settleSteps(assistant, "已止");
+  release();
+  const { outcomes } = await pending;
+  assert.equal(step.status, "error");
+  assert.equal(step.result, "操作结果未知，请先核实");
+  assert.equal(outcomes.size, 0);
+  assert.match(f.stepsDigest(assistant), /操作结果未知，请先核实/);
+});

@@ -29,6 +29,7 @@ function setup() {
     return memory;
   };
   const write = async (memory, text, category = "偏好") => {
+    if (text && !text.startsWith("【")) text = "【记录】" + text;
     const memoryUpdates = new Map();
     const result = await f.TOOLS.get("remember").run({}, { category, text }, { memory, memoryUpdates, conversation: { id: "c1" } });
     for (const [name, stamp] of memoryUpdates) memory.set(name, stamp);
@@ -44,10 +45,14 @@ test("记忆不需专司模型：默认可读写，预设与角色仍控制工�
   const c = { id: "c1", messages: [], workdir: "" };
   const names = options => (f.toolDefinitions(c, options) || []).map(t => t.function.name);
   assert(names().includes("remember"));
+  assert(names().includes("recall"));
+  assert(names({ lookup: true }).includes("recall"));
+  assert(!names({ sub: true }).includes("recall"));
   assert(!names({ lookup: true }).includes("remember"));
   assert(!names({ sub: true }).includes("remember"));
   f.settings().memoryEnabled = false;
   assert(!names().includes("remember"));
+  assert(!names().includes("recall"));
   assert(names().includes("search_conversations"));
   assert(names().includes("read_conversation"));
 });
@@ -148,4 +153,63 @@ test("同批预拟的两次覆盖都须核对原版本，冲突回话尚未交�
   assert.equal(f.memory().items[0].text, "别处刚纠正的");
   for (const [category, stamp] of memoryUpdates) memory.set(category, stamp);
   assert.equal((await f.write(memory, "模型看过新正文后的修改")).ok, true);
+});
+
+test("长记忆按标题与开头带入；翻单条不当整类已读", async () => {
+  const f = setup(),
+    long = "甲".repeat(200),
+    body = "【长事】" + long + "\n\n【短事】乙";
+  f.writeMemory("偏好", body);
+  const memory = new Map(),
+    memoryUpdates = new Map(),
+    ctx = { memory, memoryUpdates, conversation: { id: "c1" } },
+    preview = f.memoryText(memory, true);
+  assert.match(preview, /【长事】甲/);
+  assert.match(preview, /【短事】乙/);
+  assert(!preview.includes(long));
+  assert(!memory.has("偏好"));
+  const single = await f.TOOLS.get("recall").run({}, { category: "偏好", title: "长事" }, ctx);
+  assert.equal(single.content, "【长事】" + long);
+  assert(!memoryUpdates.has("偏好"));
+  const full = await f.TOOLS.get("recall").run({}, { category: "偏好" }, ctx);
+  assert.equal(full.content, "「偏好」\n" + body);
+  assert(memoryUpdates.has("偏好"));
+  for (const [name, stamp] of memoryUpdates) memory.set(name, stamp);
+  assert.equal((await f.write(memory, body)).ok, true);
+});
+
+test("未读长类不能直接覆盖；模型新写拒绝无标题，旧文仍可查", async () => {
+  const f = setup(),
+    body = "旧自由文本".repeat(80);
+  f.writeMemory("偏好", body);
+  const memory = new Map(),
+    memoryUpdates = new Map(),
+    ctx = { memory, memoryUpdates, conversation: { id: "c1" } };
+  assert(!f.memoryText(memory, true).includes(body));
+  assert.equal(f.memoryText().includes(body), true, "没有翻记忆工具时保持全文");
+  const rejected = await f.TOOLS.get("remember").run({}, { category: "偏好", text: "【标题】新文" }, ctx);
+  assert.equal(rejected.ok, false);
+  assert.equal(f.memory().items[0].text, body);
+  const invalid = await f.TOOLS.get("remember").run({}, { category: "另起", text: "没有标题" }, ctx);
+  assert.equal(invalid.ok, false);
+  assert(!f.memory().items.some(item => item.category === "另起"));
+});
+
+test("超出工具结果上限的整类读取与冲突回话都不得取得全文覆盖凭据", async () => {
+  const f = setup(),
+    body = "【很长】" + "甲".repeat(60001);
+  f.writeMemory("偏好", body);
+  const memory = new Map(),
+    memoryUpdates = new Map(),
+    ctx = { memory, memoryUpdates, conversation: { id: "c1" } };
+  f.memoryText(memory, true);
+  const read = await f.TOOLS.get("recall").run({}, { category: "偏好" }, ctx);
+  assert.match(read.content, /超过单次工具结果上限/);
+  assert(!memoryUpdates.has("偏好"));
+  for (let i = 0; i < 2; i++) {
+    const refused = await f.TOOLS.get("remember").run({}, { category: "偏好", text: "【新】短" }, ctx);
+    assert.equal(refused.ok, false);
+    assert(!memoryUpdates.has("偏好"));
+  }
+  assert.equal(f.memory().items[0].text, body);
 });
