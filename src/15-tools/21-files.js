@@ -112,8 +112,7 @@ defineTool({
     step.title = data.path;
     step.root = workRoot(conversation);
     step.sig = data.sig;
-    if (data.truncated === false)
-      step.readRange = { start: data.offset, end: data.offset + data.shown - 1, total: data.totalLines };
+    if (data.truncated === false) step.readRange = { start: data.offset, end: data.offset + data.shown - 1, total: data.totalLines };
     const encoding =
       data.encoding === "utf-8"
         ? ""
