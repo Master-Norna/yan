@@ -15,39 +15,41 @@ defineTool({
   parallel: true,
   cache: args => ({
     ...args,
-    name: String(args.name || "")
-      .trim()
-      .toLowerCase(),
+    name: String(args.name || "").trim(),
     query: args.query?.trim().toLowerCase()
   }),
   async run(step, args, { conversation }) {
     const docs = availableDocuments(conversation),
-      wanted = String(args.name || "")
+      requested = String(args.name || "")
         .trim()
-        .replace(/\\/g, "/")
-        .toLowerCase();
+        .replace(/\\/g, "/"),
+      wanted = requested.toLowerCase();
     if (!wanted) return documentList(step, docs);
     // 技能的 SKILL.md 凭技能名即可找到
     const keys = d => [d.name, d.archive, d.main && d.skill].filter(Boolean).map(key => String(key).toLowerCase());
     // 同名有几件（附件里三个 README.md、卷宗两层各一份 config.json）：给了卷宗路径的照路径取；没给的取最近发来的那件，
     // 并在步骤上写明读的是哪一件——以前按名字去重，同名的后一件根本进不了这张表，给路径也找不到
     const exact = docs.filter(d => keys(d).includes(wanted)),
+      byId = docs.find(d => d.id && `att:${d.id}` === requested),
       byPath = exact.find(d => d.archive && String(d.archive).toLowerCase() === wanted),
-      doc =
-        byPath ||
-        exact.filter(d => d.id).at(-1) ||
-        exact.at(-1) ||
-        docs.find(d => keys(d).some(key => key.includes(wanted))) ||
-        (docs.length === 1 ? docs[0] : null);
+      partial = docs.filter(d => keys(d).some(key => key.includes(wanted))),
+      doc = byId || byPath || exact.filter(d => d.id).at(-1) || exact.at(-1) || (partial.length === 1 ? partial[0] : null);
     if (!doc) {
-      const listed = documentList(step, docs);
-      return { ok: false, content: t`未找到文档「${args.name}」。${listed.content}`, display: "未找到" };
+      const listed = documentList(step, partial.length ? partial : docs);
+      return {
+        ok: false,
+        content:
+          partial.length > 1
+            ? `匹配多件文档，请指定完整路径或附件编号。${listed.content}`
+            : t`未找到文档「${args.name}」。${listed.content}`,
+        display: "未找到"
+      };
     }
     // 翻技能的一步标作「Skill」，题写技能名（附属文件写全名）
     if (doc.skill) step.label = "Skill";
     step.title = doc.main ? doc.skill : doc.name;
     const sameNote =
-      exact.length > 1 && !byPath
+      exact.length > 1 && !byPath && !byId
         ? t`同名 ${exact.length} 件，读的是${doc.archive ? t`卷宗里的 ${doc.archive}` : doc.skill ? t`技能「${doc.skill}」` : t("最近发来的那件附件")}`
         : "";
     // 同名的说明跟着这一次的结果走（页码、命中数照样写在后面）
@@ -158,7 +160,7 @@ function documentList(step, docs) {
   const count = new Map();
   for (const d of attached) count.set(d.name, (count.get(d.name) || 0) + 1);
   const lines = [
-    ...attached.map(d => t`附件 ${d.name}${count.get(d.name) > 1 ? `（${formatFileSize(d.size || 0)}）` : ""}`),
+    ...attached.map(d => `${t`附件 ${d.name}${count.get(d.name) > 1 ? `（${formatFileSize(d.size || 0)}）` : ""}`} [att:${d.id}]`),
     ...skills.slice(0, DOCUMENT_LIST_LIMIT).map(d => t`技能 ${d.name}`),
     ...archived.slice(0, DOCUMENT_LIST_LIMIT).map(d => t`卷宗 ${d.archive}（${formatFileSize(d.size || 0)}）`)
   ];
@@ -203,17 +205,22 @@ const ARCHIVE_HEAD_BYTES = 256 * 1024,
 /** @returns {Promise<{ text: string, head: string }>} */
 async function archiveDocumentText(doc, head = false) {
   const isText = isTextFile({ name: doc.name, type: "" }),
-    key = `${doc.archive}|${doc.modifiedAt}${head && isText ? "|head" : ""}`;
-  if (archiveDocCache.has(key)) return archiveDocCache.get(key);
-  const response = await fetch(localFileUrl(archiveFile(doc.archive)), {
+    file = archiveFile(doc.archive),
+    url = localFileUrl(file),
+    stamp = await stampOf(url),
+    key = stamp ? JSON.stringify([file, stamp, head && isText]) : "";
+  if (key && archiveDocCache.has(key)) return archiveDocCache.get(key);
+  const response = await fetch(url, {
     headers: head && isText ? { Range: `bytes=0-${ARCHIVE_HEAD_BYTES - 1}` } : {},
     signal: AbortSignal.timeout(60000)
   });
   if (!response.ok) throw Error(t("取回失败"));
   const blob = await response.blob(),
     keep = value => {
-      archiveDocCache.set(key, value);
-      if (archiveDocCache.size > 12) archiveDocCache.delete(archiveDocCache.keys().next().value);
+      if (key) {
+        archiveDocCache.set(key, value);
+        if (archiveDocCache.size > 12) archiveDocCache.delete(archiveDocCache.keys().next().value);
+      }
       return value;
     };
   if (isText) {
