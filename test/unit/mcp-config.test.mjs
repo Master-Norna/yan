@@ -133,3 +133,20 @@ test("MCP 结果同时含说明与结构化内容时保留数据，已有同一 
   assert.equal(mcpResultText({ content: [{ type: "text", text: json }], structuredContent }), json);
   assert.equal(mcpResultText({ content: [], structuredContent: false }), "false");
 });
+
+test("权限名单必须是数组；内置游目身份不能由外部配置占用", async () => {
+  const { f } = setup({ a: { url: "https://a" } });
+  for (const servers of [
+    { a: { autoApprove: "write_note" } },
+    { a: { readOnlyTools: "read" } },
+    { a: { args: "server.js" } },
+    { a: { timeout: -1 } },
+    { a: { url: "file:///tmp/mcp" } },
+    { a: { command: "node" } },
+    { 游目: { url: "https://a" } },
+    { fake: { url: "https://a", stage: {} } }
+  ]) {
+    assert.equal((await run(f, { servers })).ok, false);
+    assert.deepEqual(f.store.settings.mcpServers, { a: { url: "https://a" } });
+  }
+});

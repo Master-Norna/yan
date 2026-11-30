@@ -200,8 +200,13 @@ function mcpUnmask(name, config, previous) {
 // 连接状态变了：卡片换新，正在改的那张不动
 function renderMcpStatus() {
   if (settingsTab !== "mcp" || $("#settingsModal").classList.contains("hidden")) return;
-  for (const card of $("#mcpList").querySelectorAll("[data-mcp]")) card.outerHTML = mcpCardHtml(card.dataset.mcp);
-  if (!$("#mcpList").children.length) $("#mcpList").innerHTML = mcpCardsHtml();
+  const list = $("#mcpList"),
+    configs = mcpUserConfigs();
+  for (const card of list.querySelectorAll("[data-mcp]")) {
+    if (Object.hasOwn(configs, card.dataset.mcp)) card.outerHTML = mcpCardHtml(card.dataset.mcp);
+    else card.remove();
+  }
+  if (!list.querySelector("[data-mcp], [data-mcp-edit]")) list.innerHTML = mcpCardsHtml();
 }
 function renderMcpSettings() {
   $("#mcpList").innerHTML = mcpCardsHtml();
@@ -220,9 +225,36 @@ function mcpValidateServers(servers, previous) {
   if (!servers || typeof servers !== "object" || Array.isArray(servers)) throw Error(t('应是 { "mcpServers": { 名字: 配置 } }'));
   for (const [name, config] of Object.entries(servers)) {
     // 名字会当键写进配置对象：__proto__ 之类会改原型而不是记一项
-    if (!name.trim() || ["__proto__", "constructor", "prototype"].includes(name)) throw Error(t`服务名「${name}」不可用`);
-    if (!config || typeof config !== "object" || !(typeof config.command === "string" || typeof config.url === "string"))
+    if (!name.trim() || [STAGE_SERVER, "__proto__", "constructor", "prototype"].includes(name)) throw Error(t`服务名「${name}」不可用`);
+    if (!config || typeof config !== "object" || Array.isArray(config))
       throw Error(t`「${name}」要有 command（本机程序）或 url（远端服务）`);
+    const local = typeof config.command === "string" && !!config.command.trim(),
+      remote = typeof config.url === "string" && !!config.url.trim();
+    if (local === remote || (config.command !== undefined && !local) || (config.url !== undefined && !remote) || config.stage !== undefined)
+      throw Error(t`「${name}」要有 command（本机程序）或 url（远端服务）`);
+    if (remote) {
+      let url;
+      try {
+        url = new URL(config.url);
+      } catch {
+        throw Error(`「${name}」的 MCP 地址不是有效的网址`);
+      }
+      if (!["http:", "https:"].includes(url.protocol)) throw Error(`「${name}」的 MCP 地址须以 http:// 或 https:// 开头`);
+    }
+    for (const key of ["args", "autoApprove", "readOnlyTools"])
+      if (config[key] !== undefined && (!Array.isArray(config[key]) || config[key].some(value => typeof value !== "string")))
+        throw Error(`「${name}」的 ${key} 须是字符串数组`);
+    for (const key of ["env", "headers"])
+      if (
+        config[key] !== undefined &&
+        (!config[key] ||
+          typeof config[key] !== "object" ||
+          Array.isArray(config[key]) ||
+          Object.values(config[key]).some(value => typeof value !== "string"))
+      )
+        throw Error(`「${name}」的 ${key} 须是「名: 值」的字符串对象`);
+    if (config.timeout !== undefined && (typeof config.timeout !== "number" || !Number.isFinite(config.timeout) || config.timeout <= 0))
+      throw Error(`「${name}」的单次最多等须是正数`);
     mcpUnmask(name, config, previous?.[name]);
   }
   return servers;
@@ -356,7 +388,6 @@ function bindMcpEvents() {
       try {
         const servers = parseMcpConfig($("#mcpConfig").value);
         mcpEditing = null;
-        mcp.servers = {};
         commit(servers);
       } catch (error) {
         $("#mcpError").textContent = tr(String(error.message || error));
@@ -434,9 +465,11 @@ function bindMcpEvents() {
       const servers = before
         ? Object.fromEntries(Object.entries(mcpUserConfigs()).map(([key, value]) => (key === before ? [name, config] : [key, value])))
         : { ...mcpUserConfigs(), [name]: config };
+      // 只校验这一张卡改的那一条：存量里旧格式的 env / 同时写了 command 与 url 的条目，不该挡住别处的保存。
+      const validated = mcpValidateServers({ [name]: config }, mcpUserConfigs());
       mcpEditing = null;
       delete mcp.servers[before];
-      commit(servers, [name], before, name);
+      commit({ ...servers, [name]: validated[name] }, [name], before, name);
     } catch (problem) {
       error.textContent = String(problem.message || problem);
     }
