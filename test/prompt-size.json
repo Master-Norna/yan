@@ -1,22 +1,22 @@
 {
   "言（桥接+记忆，工具落卷宗）": {
-    "system": 695,
-    "tools": 2724,
-    "total": 3419
+    "system": 707,
+    "tools": 3221,
+    "total": 3928
   },
   "行（桥接+记忆）": {
-    "system": 892,
-    "tools": 4703,
-    "total": 5595
+    "system": 904,
+    "tools": 5200,
+    "total": 6104
   },
   "行·旁注": {
-    "system": 604,
-    "tools": 1450,
-    "total": 2054
+    "system": 616,
+    "tools": 1629,
+    "total": 2245
   },
   "行·帮手": {
     "system": 366,
-    "tools": 2133,
-    "total": 2499
+    "tools": 2180,
+    "total": 2546
   }
 }
