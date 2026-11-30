@@ -250,3 +250,19 @@ for (const at of ["回执", "打开 IndexedDB"]) {
     assert.deepEqual(removed, []);
   });
 }
+
+test("同 id 再传时元数据写入失败，旧原件和旧元数据都还在", async t => {
+  const { filesHome, bridgeUpload, raw } = await serveAttachments(t);
+  const record = { id: "replace", kind: "text", name: "old.txt" };
+  await bridgeUpload("/api/files/put", { record }, new Blob(["old"]));
+  const rename = fs.renameSync;
+  const mock = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === path.join(filesHome, "replace.json")) throw Object.assign(Error("模拟提交失败"), { code: "EACCES" });
+    return rename(from, to);
+  });
+  await assert.rejects(bridgeUpload("/api/files/put", { record }, new Blob(["new"])), /附件未能落盘/);
+  mock.mock.restore();
+  assert.equal(await (await raw("replace")).text(), "old");
+  await bridgeUpload("/api/files/put", { record }, new Blob(["new"]));
+  assert.equal(await (await raw("replace")).text(), "new");
+});

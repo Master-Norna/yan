@@ -1737,6 +1737,7 @@ var YAN_EN = {
   "{0} 超时（{1} 秒没有回音）": "{0} timed out (no response in {1}s)",
   服务端出错: "Server error",
   "言不支持 {0}": "Yan doesn't support {0}",
+  启动失败: "Failed to start",
   "启动失败：{0}": "Failed to start: {0}",
   "进程已退出（退出码 {0}）{1}": "Process exited (exit code {0}){1}",
   会话已过期: "Session expired",

@@ -68,7 +68,7 @@ module.exports = function createStore({
       // 回默认处在 macOS 上也显式写条子：旧条子删不掉时它重启后仍在，而 POINTER 优先于它，默认处照旧生效
       if (MAC) {
         fs.mkdirSync(path.dirname(POINTER), { recursive: true });
-        writeAtomic(POINTER, JSON.stringify({ 言: "位置", root: HOME_ROOT }, null, 1));
+        writeAtomic(POINTER, JSON.stringify({ 言: "位置", root: HOME_ROOT }, null, 1), true);
       } else {
         fs.rmSync(POINTER, { force: true });
       }
@@ -76,7 +76,7 @@ module.exports = function createStore({
       return;
     }
     fs.mkdirSync(path.dirname(POINTER), { recursive: true });
-    writeAtomic(POINTER, JSON.stringify({ 言: "位置", root: target }, null, 1));
+    writeAtomic(POINTER, JSON.stringify({ 言: "位置", root: target }, null, 1), true);
     dropLegacyPointer();
   }
   function initialRoot() {
@@ -161,7 +161,7 @@ module.exports = function createStore({
       const savedAt = Math.max(Number(body.savedAt) || Date.now(), current + 1);
       const next = JSON.stringify({ 言: "配置", ...body.config, savedAt }, null, 1);
       if (previous && previous !== next) backupConfig(previous);
-      writeAtomic(paths().config, next);
+      writeAtomic(paths().config, next, true);
       return { savedAt };
     },
     error => `配置未能落盘：${errorText(error, 200)}`
