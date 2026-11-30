@@ -330,9 +330,8 @@ test("remember：等待落盘时本页同类被删，不报成功或解引用空
     f.store.memory.items = [];
     return true;
   });
-  const result = await f.TOOLS.get("remember").run({}, { category: "偏好", text: "新正文" }, {
-    memory, memoryUpdates: new Map(), conversation: { id: "c1" }
-  });
+  const ctx = { memory, memoryUpdates: new Map(), conversation: { id: "c1" } };
+  const result = await f.TOOLS.get("remember").run({}, { category: "偏好", text: "新正文" }, ctx);
   assert.equal(result.ok, false);
   assert.match(result.content, /已删去/);
 });
