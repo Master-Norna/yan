@@ -162,12 +162,7 @@ function mcpValidateServers(servers, previous) {
       throw Error(t`「${name}」要有 command（本机程序）或 url（远端服务）`);
     const local = typeof config.command === "string" && !!config.command.trim(),
       remote = typeof config.url === "string" && !!config.url.trim();
-    if (
-      local === remote ||
-      (config.command !== undefined && !local) ||
-      (config.url !== undefined && !remote) ||
-      config.stage !== undefined
-    )
+    if (local === remote || (config.command !== undefined && !local) || (config.url !== undefined && !remote) || config.stage !== undefined)
       throw Error(t`「${name}」要有 command（本机程序）或 url（远端服务）`);
     if (remote) {
       const url = new URL(config.url);
