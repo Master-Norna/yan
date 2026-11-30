@@ -31,10 +31,7 @@ test("同名技能并发新建只有一份成功", async t => {
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const save = createSkills({ skillsHome: () => home }).routes["POST /api/skills/save"];
   const results = await Promise.all([call(save, { name: "demo", body: "one" }), call(save, { name: "demo", body: "two" })]);
-  assert.deepEqual(
-    results.map(result => result.status).sort(),
-    [200, 400]
-  );
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 400]);
   assert.match(fs.readFileSync(path.join(home, "demo", "SKILL.md"), "utf8"), /one|two/);
 });
 
@@ -59,7 +56,10 @@ test("自带技能复制失败不隐藏已有技能，下次重试", async t => 
   const list = createSkills({ skillsHome: () => home, bundled }).routes["POST /api/skills/list"];
   const first = await call(list, {});
   assert.equal(first.status, 200);
-  assert.deepEqual(first.data.skills.map(skill => skill.name), ["mine"]);
+  assert.deepEqual(
+    first.data.skills.map(skill => skill.name),
+    ["mine"]
+  );
   assert.equal(fs.existsSync(path.join(home, "builtin")), false);
   const second = await call(list, {});
   assert.equal(second.status, 200);

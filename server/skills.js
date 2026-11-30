@@ -73,7 +73,9 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
     });
     if (stat && !stat.isFile()) throw Error("技能登记文件不是普通文件");
     const given = new Set((stat ? await fs.promises.readFile(ledger, "utf8") : "").split(/\r?\n/).filter(Boolean)),
-      fresh = (await fs.promises.readdir(bundled, { withFileTypes: true })).filter(entry => entry.isDirectory() && !given.has(entry.name));
+      fresh = (await fs.promises.readdir(bundled, { withFileTypes: true }).catch(() => [])).filter(
+        entry => entry.isDirectory() && !given.has(entry.name)
+      );
     if (!fresh.length) return;
     const have = new Set((await listSkills(home, false)).map(skill => skill.name.toLowerCase()));
     for (const entry of fresh) {
