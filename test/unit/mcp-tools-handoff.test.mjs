@@ -319,7 +319,8 @@ test("共享池拒绝旧清单与旧连接，不打断按正本建立的服务",
   try {
     assert.equal((await post("/api/mcp/list", { servers })).status, 200);
     assert.notEqual((await post("/api/mcp/list", { servers: {} })).status, 200);
-    assert.notEqual((await post("/api/mcp/list", { servers: { fake: { command: "old" } }, restart: ["fake"] })).status, 200);
+    const stale = await post("/api/mcp/list", { servers: { fake: { command: "old" } }, restart: ["fake"] });
+    assert.notEqual(stale.status, 200);
     const called = await post("/api/mcp/call", { server: "fake", config, tool: "read" });
     assert.equal(called.status, 200);
     assert.equal(connects, 1);
