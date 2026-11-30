@@ -247,6 +247,14 @@ function memoryNameField(target, className, settle) {
   });
   field.addEventListener("blur", () => done(true));
 }
+// 别处删类时，编辑器仍留着原来的草稿。只有人接着改字或改名才恢复它，单纯打开或完成不复活已删的记忆。
+/** @param {MemoryItem} item */
+function attachMemoryEdit(item) {
+  if (store.memory.items.includes(item)) return;
+  const current = memoryOf(item.category);
+  if (current) store.memory.items = store.memory.items.map(entry => (entry === current ? item : entry));
+  else store.memory.items.push(item);
+}
 function bindMemoryEvents() {
   const host = $("#settingsContent"),
     item = memoryCategoryOpen === null ? null : memoryOf(memoryCategoryOpen),
@@ -272,7 +280,10 @@ function bindMemoryEvents() {
       into.text = cleanMemoryText(`${into.text}\n${item.text}`);
       into.updatedAt = now();
       store.memory.items = store.memory.items.filter(entry => entry !== item);
-    } else Object.assign(item, { category: to, updatedAt: now() });
+    } else {
+      attachMemoryEdit(item);
+      Object.assign(item, { category: to, updatedAt: now() });
+    }
     saveStore();
     openMemoryCategory(to);
   });
@@ -283,6 +294,7 @@ function bindMemoryEvents() {
     area.addEventListener("input", () => {
       const text = cleanMemoryText(area.value);
       if (text) {
+        attachMemoryEdit(item);
         item.text = text;
         item.updatedAt = now();
         saveStoreSoon();
