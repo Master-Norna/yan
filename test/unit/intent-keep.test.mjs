@@ -122,7 +122,7 @@ for (const change of ["同一对话换新图", "同目录另一对话换新图",
   });
 
 // 守的钩子：写了 on 的守，对得上的那一步动手前先跑它挂的测试；平时不取它的指纹，收尾时也不重查
-function hookRuntime({ policy = "auto", exitCode = 1, keep = {}, grant = true, before = [], failure = false, flagged = false } = {}) {
+function hookRuntime({ policy = "auto", exitCode = 1, keep = {}, grant = true, before = [], failure = false, flagged = false, readFailure = false } = {}) {
   const f = load([
     "asIntent",
     "applyIntentOps",
@@ -161,7 +161,10 @@ function hookRuntime({ policy = "auto", exitCode = 1, keep = {}, grant = true, b
   let diskIntent = intent;
   f.setup(
     async (url, body) => {
-      if (url === "/api/work/intent") return { data: diskIntent, version: "1" };
+      if (url === "/api/work/intent") {
+        if (readFailure) throw Error("offline");
+        return { data: diskIntent, version: "1" };
+      }
       if (url === "/api/work/screen") return { why: "需审查" };
       assert.equal(url, "/api/work/run");
       runs.push(body);
@@ -319,4 +322,14 @@ test("另一答改了守：下一次动手按磁盘最新约束，不必等主�
   assert.equal((await f.keepHook(step, { command: "git push" }, f.ctx)).display, "守拦下 · 算力");
   f.setDisk(f.intent);
   assert.equal(await f.keepHook(step, { command: "git push" }, f.ctx), null);
+});
+
+test("钩子：目录最新守读取失败时不用旧图放行，改图和只读仍不拦", async () => {
+  const f = hookRuntime({ exitCode: 0, readFailure: true });
+  const outcome = await f.keepHook({ name: "run_command" }, { command: "npm test" }, f.ctx);
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.content, /未能读取目录最新的守/);
+  assert.equal(f.runs.length, 0);
+  assert.equal(await f.keepHook({ name: "read_file" }, { path: "ssh.txt" }, f.ctx), null);
+  assert.equal(await f.keepHook({ name: "update_intent" }, {}, f.ctx), null);
 });
