@@ -338,6 +338,8 @@ const STAGE_FIND = `(q, step) => {
   st.ranges[st.at].startContainer.parentElement?.scrollIntoView({ block: "center", inline: "nearest" });
   return { n, at: st.at + 1 };
 }`;
+let stageFindRevision = 0,
+  stageFindTimer = 0;
 function stageFindOpen() {
   const input = /** @type {HTMLInputElement} */ ($("#stageFindInput"));
   $("#stageFind").classList.remove("hidden");
@@ -347,6 +349,8 @@ function stageFindOpen() {
   if (input.value) void stageFindRun(0);
 }
 function stageFindClose() {
+  stageFindRevision++;
+  clearTimeout(stageFindTimer);
   $("#stageFind").classList.add("hidden");
   $("#stageNav").classList.remove("finding");
   $("#stageFindCount").textContent = "";
@@ -355,22 +359,25 @@ function stageFindClose() {
 }
 /** @param {number} step 0 重找，1 下一处，-1 上一处 */
 async function stageFindRun(step) {
-  const q = /** @type {HTMLInputElement} */ ($("#stageFindInput")).value;
-  if (!stage.session) return;
+  const q = /** @type {HTMLInputElement} */ ($("#stageFindInput")).value,
+    session = stage.session,
+    revision = ++stageFindRevision;
+  if (!session || $("#stageFind").classList.contains("hidden")) return;
   const result = await stageSend(
     "Runtime.evaluate",
     { expression: `(${STAGE_FIND})(${JSON.stringify(q)}, ${step})`, returnByValue: true },
-    stage.session
+    session
   ).catch(() => null);
+  if (revision !== stageFindRevision || session !== stage.session || $("#stageFind").classList.contains("hidden")) return;
   const { n = 0, at = 0 } = result?.result?.value || {};
   $("#stageFindCount").textContent = !q ? "" : n ? `${at} / ${n}` : t("无");
 }
 function bindStageFind() {
   const input = /** @type {HTMLInputElement} */ ($("#stageFindInput"));
-  let timer = 0;
   input.addEventListener("input", () => {
-    clearTimeout(timer);
-    timer = window.setTimeout(() => void stageFindRun(0), 120);
+    stageFindRevision++;
+    clearTimeout(stageFindTimer);
+    stageFindTimer = window.setTimeout(() => void stageFindRun(0), 120);
   });
   input.addEventListener("keydown", e => {
     e.stopPropagation();

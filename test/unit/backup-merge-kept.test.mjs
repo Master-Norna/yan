@@ -214,3 +214,18 @@ test("导入附件遇到桥接换根，停止而不跨根写入或回退暂存",
   assert.equal(f.notes.at(-1), "导入期间存储位置已变化，请检查已保存的内容");
   assert.equal(f.saved.size, 0);
 });
+
+test("导出冷行迹期间换根，不生成混入新根的备份", async () => {
+  const f = load([
+    "exportData",
+    `setup: () => {
+      bootstrap.store = { root: "A" };
+      store.conversations = [{ id: "c1", messages: [] }];
+      warmConversation = async () => { bootstrap.store = { root: "B" }; return 0; };
+      downloadHref = () => { throw Error("不应下载"); };
+      toast = () => {};
+    }`
+  ]);
+  f.setup();
+  await f.exportData(true);
+});

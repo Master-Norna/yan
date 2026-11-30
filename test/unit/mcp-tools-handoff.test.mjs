@@ -18,8 +18,8 @@ const original = {
 };
 const restore = () => Object.assign(McpClient.prototype, original);
 
-async function serve(prepare = config => config) {
-  const pool = createMcp({ version: "test", toolEnv: env => env, prepare });
+async function serve(prepare = config => config, configured = null) {
+  const pool = createMcp({ version: "test", toolEnv: env => env, prepare, configured });
   const server = http
     .createServer((req, res) => {
       const route = pool.routes[`POST ${req.url}`];
@@ -298,6 +298,37 @@ test("已登记的 MCP 断线后仍可重连；清单失效的拒绝会提醒页
     assert.equal(invalid.status, 409, "旧工具不能在新连接上调用");
     assert.equal(invalid.toolsChanged, true, "页面需重新载入工具清单");
     assert.equal((await post("/api/mcp/call", { server: "fake", config, tool: "new_tool" })).status, 200);
+  } finally {
+    await close();
+    restore();
+  }
+});
+
+test("共享池拒绝旧清单与旧连接，不打断按正本建立的服务", async () => {
+  let connects = 0;
+  const config = { command: "new" },
+    servers = { fake: config };
+  McpClient.prototype.connect = async function () {
+    connects++;
+    this.tools = [{ name: "read" }];
+    this.server = {};
+    return this;
+  };
+  McpClient.prototype.call = async () => ({ content: [{ type: "text", text: "ok" }] });
+  const prepare = value => value,
+    configured = () => servers;
+  const { post, close } = await serve(prepare, configured);
+  try {
+    assert.equal((await post("/api/mcp/list", { servers })).status, 200);
+    assert.notEqual((await post("/api/mcp/list", { servers: {} })).status, 200);
+    const stale = await post("/api/mcp/list", { servers: { fake: { command: "old" } }, restart: ["fake"] });
+    assert.notEqual(stale.status, 200);
+    const called = await post("/api/mcp/call", { server: "fake", config, tool: "read" });
+    assert.equal(called.status, 200);
+    assert.equal(connects, 1);
+    delete servers.fake;
+    assert.notEqual((await post("/api/mcp/call", { server: "fake", config, tool: "read" })).status, 200);
+    assert.equal((await post("/api/mcp/list", { servers: {} })).status, 200);
   } finally {
     await close();
     restore();
