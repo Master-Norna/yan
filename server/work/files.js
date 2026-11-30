@@ -250,11 +250,18 @@ module.exports = function createFiles(work) {
       const output = encodeText(result, decoded.encoding);
       if (output.length > maxBytes) throw Error("单个文件不超过 32 MB");
       await verify();
-      await writeTextAtomic(file, output, signal).catch(error => {
+      const before = fingerprint(raw);
+      await writeTextAtomic(file, output, signal, async () => {
+        await verify();
+        const current = await fs.promises.readFile(file).catch(error => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        return !!current && fingerprint(current) === before;
+      }).catch(error => {
         throw Error(describeFsError(error, String(body.path)));
       });
-      const line = source.slice(0, source.indexOf(needle)).split(/\r?\n/).length,
-        before = fingerprint(raw);
+      const line = source.slice(0, source.indexOf(needle)).split(/\r?\n/).length;
       // 读过之后被别人改过、要改的这段原文却还对得上：照改（原文比对已兜住这一处），捎回改前的指纹，页面据此说是谁动过、别处的现状它没看过
       return {
         path: shownPath(workdir, file),
