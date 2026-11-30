@@ -90,6 +90,7 @@ async function sendOrStop() {
         reasoning: normalizeReasoning(profile.reasoning)
       };
     }
+    if (!skillAttachmentsReadable(snapshot.attachments, profile, c)) return toast(t("点名的 Skill 太长，须启用翻阅文档"));
     if (!(await prepareTurn(c, { fresh }))) return;
     // 还在点发送的那个输入框前：照常收走案上的东西；已换走了：发的是当时那份，那份草稿里减去发出的、等待时接着写的留着，
     // 眼前这段的输入框不动，也不把人拉回来
@@ -115,6 +116,13 @@ async function sendOrStop() {
     sendPreparing = false;
     renderSendButtons();
   }
+}
+// 点名技能的说明与普通文本附件共用内联预算。超长而没有翻阅工具时，保留草稿，让人换预设或缩短说明。
+/** @param {Attachment[]} attachments @param {Profile} profile @param {Conversation} conversation @param {boolean} [offered] */
+function skillAttachmentsReadable(attachments, profile, conversation, offered = undefined) {
+  if (offered ?? (profile.tools !== false && presetAllows(presetOf(conversation), TOOLS.get("read_document")))) return true;
+  const budget = inlineTextBudget(profile);
+  return !attachments.some(file => file.skill && (file.tokens || Math.ceil(file.size / 3)) > budget);
 }
 // 案上此刻的东西：话、附件、引文（换对话时 restoreDraft 会把附件、引文整个换成另一份，这里拿住的仍是这一份）
 function composerSnapshot(input) {
@@ -196,6 +204,9 @@ function sendSupplement() {
   // 作业还在、这一答却已收尾（成品条还在解析链接的那段）：照旧收进队列——settleSupplements 会把
   // 写完的另起一问、停了的放回案上。此前这里落到 stopGeneration，话被静默吞掉，还顺手停了后台帮手。
   if (!c || !job || !assistant) return stopGeneration();
+  if (!skillAttachmentsReadable(pendingAttachments, job.profile, c, job.readDocument)) {
+    return toast(t("点名的 Skill 太长，须启用翻阅文档"));
+  }
   const user = takeComposer($("#chatInput"));
   // 引文另记在这一步上：行迹里画短的那句（游目圈点的连同画面），给模型的那份（带网址与各处的位置）递上时才拼进去（见 50-note.js 的 replay）
   const text = user.content || user.quote?.text || "";

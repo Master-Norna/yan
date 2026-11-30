@@ -693,6 +693,7 @@ var YAN_EN = {
   "查找 Skill": "Search skills",
   "没有匹配的 Skill": "No matching skills",
   "尚无 Skill，可在设置 → Skill 里写一份": "No skills yet. Write one in Settings → Skills",
+  "点名的 Skill 太长，须启用翻阅文档": "The selected Skill is too long; enable Read documents.",
   新建一份: "New skill",
   尚无一份: "None yet",
   名字: "Name",

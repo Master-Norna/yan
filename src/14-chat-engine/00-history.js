@@ -294,7 +294,9 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
     if (file.kind === "text") {
       notes += latest
         ? tooLongToInline(file.data, budget)
-          ? t`\n\n[附件 ${file.name}：文本 ${String(file.data).length} 字，过长未随消息附上${placeSuffix(places, metadata)}；需要时用 read_document 按页或关键词读取]`
+          ? metadata.skill
+            ? `\n\n[点名用技能「${metadata.skill}」：说明过长未随消息附上，先用 read_document 翻阅附件 ${file.name}，再照它做。]`
+            : t`\n\n[附件 ${file.name}：文本 ${String(file.data).length} 字，过长未随消息附上${placeSuffix(places, metadata)}；需要时用 read_document 按页或关键词读取]`
           : t`\n\n--- 附件：${file.name}${place ? t`（本机原件：${place}）` : ""} ---\n${file.data}`
         : attachmentExcerpt(file.data, file.name, t("文本"), place);
       continue;
