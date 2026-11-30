@@ -101,7 +101,7 @@ module.exports = [
     }),
     hint: "go",
     async fetch({ home, mirror, download, unpack, say }) {
-      let file;
+      let file, sha256;
       if (mirror.go) {
         const list = await (await fetch(mirror.go, { signal: AbortSignal.timeout(60000) })).text();
         file = newest([...list.matchAll(/go(\d+)\.(\d+)(?:\.(\d+))?\.windows-amd64\.zip/g)]);
@@ -109,14 +109,17 @@ module.exports = [
         const releases = /** @type {any} */ (
           await (await fetch("https://go.dev/dl/?mode=json", { signal: AbortSignal.timeout(60000) })).json()
         );
-        file = releases
+        const archive = releases
           .find(release => release.stable)
-          ?.files.find(f => f.os === "windows" && f.arch === "amd64" && f.kind === "archive")?.filename;
+          ?.files.find(f => f.os === "windows" && f.arch === "amd64" && f.kind === "archive");
+        file = archive?.filename;
+        sha256 = archive?.sha256;
+        if (file && !/^[a-f0-9]{64}$/i.test(sha256 || "")) throw Error("Go 官方清单未提供 SHA-256");
       }
       if (!file) throw Error("下载源里没找到 Go");
       say(file);
       // 压缩包里是一层 go/，解到环境根正好是 环境/go
-      await unpack(await download(`${mirror.go || "https://go.dev/dl/"}${file}`, file), home);
+      await unpack(await download(`${mirror.go || "https://go.dev/dl/"}${file}`, file, sha256), home);
     }
   },
   {

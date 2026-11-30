@@ -12,6 +12,7 @@
 const { jsonRoute, errorText, readJsonFile } = require("../http.js");
 const fs = require("node:fs");
 const path = require("node:path");
+const { createHash } = require("node:crypto");
 const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { spawn, execFileSync } = require("node:child_process");
@@ -234,7 +235,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
           home: d.home,
           mirror: m,
           say,
-          download: (url, name) => download(url, path.join(d.cache, name), say),
+          download: (url, name, sha256) => download(url, path.join(d.cache, name), say, sha256),
           unpack: (file, to) => unpack(file, to),
           run: (command, args, runEnv) => run(command, args, runEnv, say)
         });
@@ -273,7 +274,9 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
     say(`uv ${wheel.version.join(".")}`);
     const unpacked = path.join(cache, "uv-wheel");
     fs.rmSync(unpacked, { recursive: true, force: true });
-    await unpack(await download(new URL(wheel.url, index).href, path.join(cache, "uv.whl"), say), unpacked);
+    const sha256 = wheel.hashes?.sha256;
+    if (!/^[a-f0-9]{64}$/i.test(sha256 || "")) throw Error("下载源未提供 uv 的 SHA-256");
+    await unpack(await download(new URL(wheel.url, index).href, path.join(cache, "uv.whl"), say, sha256), unpacked);
     const entries = ["uv.exe", "uvx.exe"].map(name => ({ name, found: findFile(unpacked, name) }));
     if (entries.some(entry => !entry.found)) throw Error("uv 发行物缺少工具入口");
     for (const { name, found } of entries) fs.copyFileSync(found, path.join(bin, name));
@@ -459,7 +462,7 @@ function probeVersion(file, args) {
   }
 }
 // 下载到文件，大的每过一成报一次进度；先写到 .part，下完才改名
-async function download(url, file, say) {
+async function download(url, file, say, sha256 = undefined) {
   const response = await fetch(url, { signal: AbortSignal.timeout(30 * 60 * 1000) });
   if (!response.ok || !response.body) throw Error(`${path.basename(file)} 下载失败（HTTP ${response.status}）`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -475,8 +478,16 @@ async function download(url, file, say) {
         say(`已下 ${Math.round(got / 1048576)} / ${Math.round(total / 1048576)} MB`);
       }
     });
-  await pipeline(body, fs.createWriteStream(`${file}.part`));
-  fs.renameSync(`${file}.part`, file);
+  const part = `${file}.part`,
+    hash = sha256 ? createHash("sha256") : null;
+  if (hash) body.on("data", chunk => hash.update(chunk));
+  try {
+    await pipeline(body, fs.createWriteStream(part));
+    if (hash && hash.digest("hex") !== String(sha256).toLowerCase()) throw Error(`${path.basename(file)} SHA-256 校验失败`);
+    fs.renameSync(part, file);
+  } finally {
+    fs.rmSync(part, { force: true });
+  }
   return file;
 }
 // PATH 里的 tar 可能是 Git 带的 GNU tar，认不得盘符：用系统自带的那个，它也解 zip；解完删掉压缩包
