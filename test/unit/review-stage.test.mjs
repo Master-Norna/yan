@@ -63,7 +63,10 @@ test("上传与跑代码一概审", () => {
 });
 
 test("认证字段即使短也送审，审查副本只保留字段名与目的地", () => {
-  const args = { url: "https://example.com/api?access_token=dummy123", headers: { Authorization: "Bearer dummy456", Accept: "text/plain" } };
+  const args = {
+    url: "https://example.com/api?access_token=dummy123",
+    headers: { Authorization: "Bearer dummy456", Accept: "text/plain" }
+  };
   assert.match(egressWhy("http_request", args, conversation), /认证/);
   assert.match(egressWhy("fetch_page", { url: args.url }, conversation), /认证/);
   assert.equal(egressWhy("fetch_page", { url: "https://example.com/search?author=张三&code=zh" }, conversation), "");
