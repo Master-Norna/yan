@@ -546,6 +546,8 @@ var YAN_EN = {
   "、{0} 夹": ", {0} {0|folder|folders}",
   "连同其中 {0} 件{1}，将从本机目录删除，无法撤销。": "It and its {0} {0|file|files}{1} will be deleted from disk. This can't be undone.",
   "将从本机目录删除这个空夹。": "This empty folder will be deleted from disk.",
+  "将从本机目录删除这个夹及其中全部内容（含隐藏项），无法撤销。":
+    "This folder and all its contents, including hidden items, will be deleted from disk. This cannot be undone.",
   已删除: "Deleted",
   "删除失败：{0}": "Delete failed: {0}",
   "单个附件不超过 {0}": "Each attachment must be at most {0}",
@@ -918,6 +920,8 @@ var YAN_EN = {
   尚未接入任何服务: "No servers yet",
   已停用: "Disabled",
   按需给: "on demand",
+  超限按需: "on demand (tool limit)",
+  "工具件数上限 128：{0} 改为按需给，所有工具仍可调用": "128-tool limit: {0} switched to on demand; all tools remain callable",
   逐件给: "all listed",
   "{0} 件工具 · {1}{2}": "{0} {0|tool|tools} · {1}{2}",
   "连接失败：{0}": "Connection failed: {0}",

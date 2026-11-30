@@ -24,18 +24,16 @@ function contextEstimate(c, draft = "", pending = null, profile = activeProfile(
     // 用户发的图只留最新的一批（见 keptImageQuestion）
     pictured = keptImageQuestion(source, lastUser?.id);
   const filesOf = (files, latest, images = latest) => {
-    let sum = 0;
-    for (const file of files || [])
-      sum +=
-        file.kind === "image"
-          ? images
-            ? 1000
-            : 20
-          : file.kind === "text" || file.extracted
-            ? attachmentTokens(file, latest, budget)
-            : latest
-              ? 2000
-              : 20;
+    let sum = 0,
+      remaining = budget;
+    for (const file of files || []) {
+      if (file.kind === "image") sum += images ? 1000 : 20;
+      else if (file.kind === "text" || file.extracted) {
+        const cost = attachmentTokens(file, latest, Infinity);
+        sum += attachmentTokens(file, latest, remaining);
+        if (latest && cost <= remaining) remaining -= cost;
+      } else sum += latest ? 2000 : 20;
+    }
     return sum;
   };
   for (const m of source) {

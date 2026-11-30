@@ -79,9 +79,6 @@ function attachmentTokens(file, latest, budget) {
   if (!latest) return Math.min(tokens, HISTORY_TEXT_CHARS);
   return tokens > budget ? 40 : tokens;
 }
-function tooLongToInline(text, budget) {
-  return estimateText(text) > budget;
-}
 // 一答怎么交给模型：正文按途中递进来的话（补言、回报、传话）到达的位置拆开，那句话由它那一步登记的 replay 写成、插回原处——
 // 与作答当时递上的同一个写法（见 deliverSupplements），模型往后读到的先后与字句都与当时一样。下一问装历史、续写、压缩转写、
 // 上下文计数都经这里，不各写一份：当时递得进去的，往后就重装得出来，加一种递进来的话只需在登记表里给它一个 replay。
@@ -239,6 +236,12 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
   /** @type {Array<Record<string, any>>} */
   const content = [{ type: "text", text: quotedText(message) || t("请查看附件。") }];
   let notes = "";
+  const inline = text => {
+    const cost = estimateText(text);
+    if (cost > budget) return false;
+    budget -= cost;
+    return true;
+  };
   for (const metadata of message.attachments) {
     const place = places[metadata.id] || "";
     // 模型接口通常不收压缩包；原件已经落在本机，给出可用的路径，让本机工具解包。
@@ -293,7 +296,7 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
     }
     if (file.kind === "text") {
       notes += latest
-        ? tooLongToInline(file.data, budget)
+        ? !inline(file.data)
           ? metadata.skill
             ? `\n\n[点名用技能「${metadata.skill}」：说明过长未随消息附上，先用 read_document 翻阅附件 ${file.name}，再照它做。]`
             : t`\n\n[附件 ${file.name}：文本 ${String(file.data).length} 字，过长未随消息附上${placeSuffix(places, metadata)}；需要时用 read_document 按页或关键词读取]`
@@ -303,7 +306,7 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
     }
     if (file.kind !== "image" && file.extractedText) {
       notes += latest
-        ? tooLongToInline(file.extractedText, budget)
+        ? !inline(file.extractedText)
           ? t`\n\n[附件 ${file.name}：本机提取文本 ${String(file.extractedText).length} 字，过长未随消息附上${placeSuffix(places, metadata)}；需要时用 read_document 按页或关键词读取]`
           : t`\n\n--- 附件：${file.name}（本机提取${place ? t`；本机原件：${place}` : ""}）---\n${file.extractedText}`
         : attachmentExcerpt(file.extractedText, file.name, t("本机提取"), place);
