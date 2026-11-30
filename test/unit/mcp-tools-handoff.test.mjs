@@ -361,3 +361,32 @@ test("同名工具改变定义：旧授权不执行；刷新期间再收到通�
   assert.ok(results.every(result => result.status === "rejected" && result.reason.toolsChanged));
   assert.equal(client.toolsChanged, true);
 });
+
+test("部分交付：慢服务未连好时不挡健康服务，下一次沿用连接", async () => {
+  let release;
+  const waiting = new Promise(resolve => (release = resolve));
+  let starts = 0;
+  McpClient.prototype.connect = async function () {
+    if (this.name === "slow") {
+      starts++;
+      await waiting;
+    }
+    this.tools = [{ name: "read" }];
+    return this;
+  };
+  const { post, close } = await serve();
+  const servers = { slow: { command: "node" }, fast: { command: "node" } };
+  try {
+    const first = await post("/api/mcp/list", { servers, partial: true });
+    assert.equal(first.servers.fast.ok, true);
+    assert.equal(first.servers.slow.pending, true);
+    release();
+    const second = await post("/api/mcp/list", { servers, partial: true });
+    assert.equal(second.servers.slow.ok, true);
+    assert.equal(starts, 1);
+  } finally {
+    release();
+    await close();
+    restore();
+  }
+});

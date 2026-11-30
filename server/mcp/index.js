@@ -50,14 +50,14 @@ async function attachLinkedImages(result, config) {
 }
 
 module.exports = function createMcp({ version, toolEnv, prepare = config => config, configured = null }) {
-  /** @type {Map<string, { key: string, client: McpClient, ready: Promise<McpClient> }>} */
+  /** @type {Map<string, { key: string, client: McpClient, ready: Promise<McpClient>, retryAt?: number }>} */
   const clients = new Map();
   const keyOf = config => JSON.stringify(CONNECTION_KEYS.map(key => config[key]));
 
-  function ensure(name, config) {
+  function ensure(name, config, holdFailed = false) {
     const key = keyOf(config);
     let entry = clients.get(name);
-    if (entry && (entry.key !== key || entry.client.closed)) {
+    if (entry && (entry.key !== key || (entry.client.closed && !(holdFailed && entry.retryAt > Date.now())))) {
       entry.client.close();
       entry = null;
     }
@@ -90,36 +90,36 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
   }
 
   const changed = () => Object.assign(Error("MCP 工具定义或配置已变，请刷新后重试。"), { toolsChanged: true });
-  const handleList = jsonRoute(
-    async ({ servers = {}, restart = [] }) => {
-      // 先比较全部连接配置，再对池产生任何副作用；旧页不能借空清单关掉新页的服务。
-      if (configured) {
-        const current = configured();
-        if (
-          Object.keys(servers).length !== Object.keys(current).length ||
-          Object.keys(servers).some(name => !Object.hasOwn(current, name) || keyOf(servers[name]) !== keyOf(current[name]))
-        )
-          throw changed();
-      }
-      for (const name of [...clients.keys()]) if (!servers[name] || restart.includes(name)) drop(name);
-      const names = Object.keys(servers);
-      const settled = await Promise.allSettled(names.map(name => ensure(name, servers[name]).ready));
-      const out = {};
-      for (const [i, result] of settled.entries()) {
-        const name = names[i];
-        if (result.status === "rejected") {
-          out[name] = { ok: false, error: String(result.reason?.message || result.reason) };
-          continue;
-        }
-        const client = result.value;
-        // 服务端重拉不等于页面已拿到。只有稳定的一份清单才清掉交接标记。
-        if (client.toolsChanged) {
-          try {
+  // 同一连接的清单请求也复用：部分交付超时只结束页面的等待，不取消正在进行的握手或刷新。
+  const listings = new WeakMap();
+  function listOne(entry) {
+    let listing = listings.get(entry);
+    if (!listing) {
+      listing = (async () => {
+        try {
+          const client = await entry.ready;
+          if (client.toolsChanged) {
             const revision = await client.refreshTools();
             client.toolsChanged = client.toolsRevision !== revision;
-          } catch {
-            // 拉不到就留着旧表与标记，下一回再试（与主干同口径）；一次抖动不该把整台服务摘掉。
-            out[name] = {
+          }
+          return {
+            ok: true,
+            server: client.server,
+            instructions: client.instructions,
+            tools: client.tools.map(({ name, title, description, inputSchema, annotations }) => ({
+              name,
+              title,
+              description,
+              inputSchema,
+              annotations
+            }))
+          };
+        } catch (error) {
+          // 连上了、只是刷新失败：留着旧表与标记，下一回再试；一次抖动不该把整台服务摘掉。
+          const client = entry.client;
+          if (client?.tools?.length) {
+            client.toolsChanged = true;
+            return {
               ok: true,
               server: client.server,
               instructions: client.instructions,
@@ -131,24 +131,45 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
                 annotations
               }))
             };
-            client.toolsChanged = true;
-            continue;
           }
+          entry.retryAt ||= Date.now() + 30000;
+          return { ok: false, error: String(error.message || error) };
         }
-        out[name] = {
-          ok: true,
-          server: client.server,
-          instructions: client.instructions,
-          tools: client.tools.map(({ name, title, description, inputSchema, annotations }) => ({
-            name,
-            title,
-            description,
-            inputSchema,
-            annotations
-          }))
-        };
+      })().finally(() => listings.delete(entry));
+      listings.set(entry, listing);
+    }
+    return listing;
+  }
+
+  const handleList = jsonRoute(
+    async ({ servers = {}, restart = [], partial = false }) => {
+      // 先比较全部连接配置，再对池产生任何副作用；旧页不能借空清单关掉新页的服务。
+      if (configured) {
+        const current = configured();
+        if (
+          Object.keys(servers).length !== Object.keys(current).length ||
+          Object.keys(servers).some(name => !Object.hasOwn(current, name) || keyOf(servers[name]) !== keyOf(current[name]))
+        )
+          throw changed();
       }
-      return { servers: out };
+      for (const name of [...clients.keys()]) if (!servers[name] || restart.includes(name)) drop(name);
+      const names = Object.keys(servers);
+      const states = await Promise.all(
+        names.map(async name => {
+          const listing = listOne(ensure(name, servers[name], partial));
+          if (!partial) return listing;
+          let timer;
+          try {
+            return await Promise.race([
+              listing,
+              new Promise(resolve => (timer = setTimeout(() => resolve({ ok: false, pending: true }), 5000)))
+            ]);
+          } finally {
+            clearTimeout(timer);
+          }
+        })
+      );
+      return { servers: Object.fromEntries(names.map((name, i) => [name, states[i]])) };
     },
     error => errorText(error, Infinity)
   );
