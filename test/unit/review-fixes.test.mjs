@@ -122,3 +122,27 @@ test("已移除的工具设置不再进入规整后的配置", () => {
   for (const key of ["archiveRead", "toolRounds", "subRounds"]) assert.ok(!(key in settings), key);
   assert.equal(settings.sandbox, false);
 });
+
+test("整份覆盖须看过同一版本的全文，部分读取仍可精确编辑", () => {
+  const f = load(["seenBefore", `setup: () => { bootstrap = { work: { platform: "win32" } }; }`]);
+  f.setup();
+  const step = { name: "write_file", status: "running", title: "a.js" },
+    read = (start, end, sig = "one") => ({
+      name: "read_file",
+      status: "done",
+      title: "a.js",
+      root: "E:\\demo",
+      sig,
+      readRange: { start, end, total: 10 }
+    }),
+    c = steps => ({ id: "c", workdir: "E:\\demo", messages: [{ role: "assistant", steps }] }),
+    whole = steps => f.seenBefore(c(steps), step, "a.js", true);
+  assert.equal(f.seenBefore(c([read(1, 1)]), step, "a.js"), true);
+  assert.equal(whole([read(1, 1)]), false);
+  assert.equal(whole([read(6, 10), read(1, 5)]), true);
+  assert.equal(whole([read(1, 5), read(7, 10)]), false);
+  assert.equal(whole([read(1, 5), read(6, 10, "two")]), false);
+  assert.equal(whole([{ ...read(1, 10), readRange: undefined }]), false);
+  assert.equal(whole([{ ...read(1, 10), name: "edit_file", completeFile: true, readRange: undefined }]), true);
+  assert.equal(whole([{ ...read(1, 10), name: "edit_file", completeFile: true, drifted: "别处" }]), false);
+});
