@@ -100,3 +100,10 @@ test("read_document：其他文档沿用裸中文页码，不把 Markdown 标题
   assert.equal(missing.ok, false);
   assert.match(missing.content, /共 1 页/);
 });
+
+test("截断的演示文稿不把缓存页数误报为原件页数", async () => {
+  const text = "## 第 1 页\n" + "甲".repeat(300000);
+  const missing = await readDocumentPage("讲义.pptx", text, 8);
+  assert.equal(missing.ok, false);
+  assert.match(missing.content, /截断/);
+});

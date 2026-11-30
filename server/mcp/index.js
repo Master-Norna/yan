@@ -49,7 +49,7 @@ async function attachLinkedImages(result, config) {
     } catch {}
 }
 
-module.exports = function createMcp({ version, toolEnv, prepare = config => config }) {
+module.exports = function createMcp({ version, toolEnv, prepare = config => config, configured = null }) {
   /** @type {Map<string, { key: string, client: McpClient, ready: Promise<McpClient> }>} */
   const clients = new Map();
   const keyOf = config => JSON.stringify(CONNECTION_KEYS.map(key => config[key]));
@@ -89,8 +89,18 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
     clients.delete(name);
   }
 
+  const changed = () => Object.assign(Error("MCP 工具定义或配置已变，请刷新后重试。"), { toolsChanged: true });
   const handleList = jsonRoute(
     async ({ servers = {}, restart = [] }) => {
+      // 先比较全部连接配置，再对池产生任何副作用；旧页不能借空清单关掉新页的服务。
+      if (configured) {
+        const current = configured();
+        if (
+          Object.keys(servers).length !== Object.keys(current).length ||
+          Object.keys(servers).some(name => !Object.hasOwn(current, name) || keyOf(servers[name]) !== keyOf(current[name]))
+        )
+          throw changed();
+      }
       for (const name of [...clients.keys()]) if (!servers[name] || restart.includes(name)) drop(name);
       const names = Object.keys(servers);
       const settled = await Promise.allSettled(names.map(name => ensure(name, servers[name]).ready));
@@ -138,6 +148,10 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
       const body = await readJson(req);
       // 只接受 /api/mcp/list 当前登记过的服务与连接配置。页面不能借调用接口临时
       // 起任意 MCP 进程、改远端地址或传入一件未列出的工具。
+      if (configured) {
+        const current = configured();
+        if (!Object.hasOwn(current, body.server) || keyOf(current[body.server]) !== keyOf(body.config || {})) throw changed();
+      }
       const entry = clients.get(body.server);
       if (!entry || entry.key !== keyOf(body.config || {})) {
         // 桥接重启后页面仍可能缓存旧清单：显式要求重新登记，避免每轮调用都失败。

@@ -154,11 +154,12 @@ function replaceFile(temp, file) {
 function uniqueStamp() {
   return `${process.pid}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
-// 先写临时文件再改名：写临时文件时中断，不会把正本截成半截；这里不保证断电后的持久性
-function writeAtomic(file, data) {
+// 先写临时文件再改名：写临时文件时中断，不会把正本截成半截。关键提交可先刷稳临时文件，
+// 但各平台的目录改名持久性仍不同，不能承诺断电后一定保留这次提交。
+function writeAtomic(file, data, durable = false) {
   const temp = `${file}.${uniqueStamp()}.tmp`;
   try {
-    fs.writeFileSync(temp, data, typeof data === "string" ? "utf8" : undefined);
+    fs.writeFileSync(temp, data, { encoding: typeof data === "string" ? "utf8" : undefined, flush: durable });
     replaceFile(temp, file);
   } catch (error) {
     try {

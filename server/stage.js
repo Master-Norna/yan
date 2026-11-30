@@ -38,12 +38,22 @@ function browserOf(raw, cwd = "") {
   } catch {}
   const launch = (file.launchOptions?.args || []).map(String),
     endpoint = arg("--cdp-endpoint") || String(file.cdpEndpoint || ""),
-    port =
-      Number(endpoint.match(/:(\d+)/)?.[1]) ||
-      Number(launch.find(item => item.startsWith("--remote-debugging-port="))?.split("=")[1]) ||
-      DEFAULT_PORT;
+    port = endpoint
+      ? localCdpPort(endpoint)
+      : Number(launch.find(item => item.startsWith("--remote-debugging-port="))?.split("=")[1]) || DEFAULT_PORT;
   const output = arg("--output-dir") || String(file.outputDir || "") || (cwd ? path.join(cwd, ".playwright-mcp") : "");
   return { port, dir: arg("--user-data-dir") || String(file.userDataDir || ""), output: output && path.resolve(cwd || ".", output) };
+}
+// 游目目前只连本机的 IPv4 调试口；外部接法照常由 MCP 使用，不能拿远端端口误连本机。
+/** @param {string} endpoint */
+function localCdpPort(endpoint) {
+  try {
+    const url = new URL(endpoint);
+    if (!["localhost", "127.0.0.1"].includes(url.hostname) || !/^(https?|wss?):$/.test(url.protocol)) return 0;
+    return Number(url.port) || (/^(https|wss):$/.test(url.protocol) ? 443 : 80);
+  } catch {
+    return 0;
+  }
 }
 // ---------- 接法由言补齐 ----------
 // 游目要那个浏览器开着调试口、放行言的页面（与调试口自己——开发者工具的前端由它供出）、窗口挪到屏幕外。先前要人自己写一份 stage.json 挂在 --config 上，
@@ -66,9 +76,11 @@ function prepareBrowser(config, where) {
     userFile = at < 0 ? "" : args[at] === "--config" ? args[at + 1] || "" : args[at].slice("--config=".length);
   /** @type {any} */
   let file = {};
-  try {
-    if (userFile) file = JSON.parse(fs.readFileSync(path.resolve(cwd || ".", userFile), "utf8")) || {};
-  } catch {}
+  if (at >= 0) {
+    if (!userFile || userFile.startsWith("--")) throw Error("Playwright --config requires a file");
+    file = JSON.parse(fs.readFileSync(path.resolve(cwd || ".", userFile), "utf8"));
+    if (!file || typeof file !== "object" || Array.isArray(file)) throw Error("Invalid Playwright config");
+  }
   const browser = (file.browser ||= {}),
     launch = (browser.launchOptions ||= {}),
     extra = (launch.args = (launch.args || []).map(String));
@@ -468,6 +480,7 @@ module.exports = function createStage({ root = () => "" } = {}) {
       service = serviceOf(body, root()),
       { port, dir } = browserOf(service.args, service.cwd);
     const marks = !!dir && fs.existsSync(bookmarksFile(dir));
+    if (!port) return sendJson(res, 200, { ws: "", port, marks });
     const get = path =>
       fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(1500) }).then(r => /** @type {any} */ (r.json()));
     try {

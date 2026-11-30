@@ -17,8 +17,9 @@ const {
 } = require("./http.js");
 const fs = require("node:fs");
 const path = require("node:path");
+const { decodeText } = require("./work/text.js");
 
-module.exports = function createFiles({ filesHome, playable, route = jsonRoute }) {
+module.exports = function createFiles({ filesHome, playable, route = jsonRoute, referenced = () => new Set() }) {
   const ID = /^[A-Za-z0-9_-]{1,80}$/,
     EXTENSION = /^\.[A-Za-z0-9]{1,10}$/,
     // 页面那头单件上限 256 MB（见 src/13-files/00-ingest.js），与收入卷宗同
@@ -42,14 +43,16 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute }
   }
   // 只认已落定的原件名：上传和元数据写入的临时名还带有额外戳记；真正名为「<id>.tmp」的原件照认。
   function rawFileOf(dir, id, meta, listNames = () => fs.readdirSync(dir)) {
-    const isRaw = name => {
+    const isRaw = (name, pointed = false) => {
       if (typeof name !== "string" || !name.startsWith(id)) return false;
       const suffix = name.slice(id.length).toLowerCase();
-      if (suffix && suffix !== ".raw.json" && (suffix === ".json" || !EXTENSION.test(suffix))) return false;
+      // 换版原件只凭已提交元数据认，不从目录兜底猜中未提交的一版。
+      const generation = /^\.v-\d+-[a-z0-9]+(?:\.[a-z0-9]{1,10})?$/.test(suffix);
+      if (!(pointed && generation) && suffix && suffix !== ".raw.json" && (suffix === ".json" || !EXTENSION.test(suffix))) return false;
       return fs.statSync(path.join(dir, name), { throwIfNoEntry: false })?.isFile();
     };
     // 元数据指向的不是普通文件时，也继续按 id 寻找可用的旧原件。
-    return isRaw(meta?.file) ? meta.file : listNames().find(isRaw) || "";
+    return isRaw(meta?.file, true) ? meta.file : listNames().find(name => isRaw(name)) || "";
   }
   function readMeta(dir, id) {
     const meta = readJsonFile(path.join(dir, `${id}.json`));
@@ -66,7 +69,7 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute }
       return "";
     }
   }
-  // 原件直传（见 http.js 的 receiveUpload）：说明是 { record }——附件的元数据与抽出的正文，不带 data；其后是原件的字节（文本附件读回时按 UTF-8 解码）
+  // 原件直传（见 http.js 的 receiveUpload）：说明是 { record }——附件的元数据与抽出的正文，不带 data；其后是原件的字节（文本附件读回时识别编码）
   async function handlePut(req, res) {
     try {
       const dir = home();
@@ -91,17 +94,28 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute }
         fs.rmSync(temp, { force: true });
         throw Error("存储位置已变化，请刷新页面后重试");
       }
-      // 同一 id 换了扩展名（极少见）：旧的原件不留
+      // 原件先就位、元数据最后提交。已有原件时用新名字，不先覆盖仍被旧元数据引用的字节。
       const previous = rawFileOf(dir, id, readMeta(dir, id)),
-        { data: _data, ...rest } = record;
+        { data: _data, rawData: _rawData, ...rest } = record;
+      if (previous === file) file = id + ".v-" + uniqueStamp().replace(".", "-") + extensionOf(record.name);
+      const target = path.join(dir, file);
+      let installed = false;
       try {
-        replaceFile(temp, path.join(dir, file));
+        replaceFile(temp, target);
+        installed = true;
+        writeAtomic(path.join(dir, id + ".json"), JSON.stringify({ 言: "附件", ...rest, id, kind, file, bytes }, null, 1));
       } catch (error) {
-        fs.rmSync(temp, { force: true });
+        try {
+          fs.rmSync(installed ? target : temp, { force: true });
+        } catch {}
         throw error;
       }
-      writeAtomic(path.join(dir, `${id}.json`), JSON.stringify({ 言: "附件", ...rest, id, kind, file, bytes }, null, 1));
-      if (previous && previous !== file) fs.rmSync(path.join(dir, previous), { force: true });
+      // 提交已成功：旧原件占用时留给稍后的清理，不把成功提交报成失败。
+      if (previous && previous !== file) {
+        try {
+          fs.rmSync(path.join(dir, previous), { force: true });
+        } catch {}
+      }
       sendJson(res, 200, { id, bytes });
     } catch (error) {
       if (!res.headersSent) sendJson(res, 400, { error: `附件未能落盘：${errorText(error, 200)}` });
@@ -122,10 +136,12 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute }
       if (!raw) return sendJson(res, 404, { error: "附件原件不在存储目录里" });
       const bytes = fs.readFileSync(path.join(dir, raw)),
         { 言: _mark, file: _file, bytes: _bytes, ...record } = meta;
-      record.data =
-        meta.kind === "text"
-          ? bytes.toString("utf8")
-          : `data:${meta.mime || "application/octet-stream"};base64,${bytes.toString("base64")}`;
+      if (meta.kind === "text") {
+        record.data = decodeText(bytes)?.text ?? bytes.toString("utf8");
+        // 翻阅只需要正文；整份读取（含备份）才附上不能由 UTF-8 正文还原的原字节。
+        if (!body.meta && !Buffer.from(record.data, "utf8").equals(bytes))
+          record.rawData = `data:${meta.mime || "application/octet-stream"};base64,${bytes.toString("base64")}`;
+      } else record.data = `data:${meta.mime || "application/octet-stream"};base64,${bytes.toString("base64")}`;
       return { record };
     },
     error => errorText(error, 200)
@@ -199,28 +215,34 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute }
   );
   const handleDelete = route(
     async body => {
-      const dir = home();
+      const dir = home(),
+        keep = referenced(),
+        kept = [];
       let removed = 0;
       for (const value of Array.isArray(body.ids) ? body.ids : [body.id]) {
         if (!ID.test(String(value || ""))) continue;
-        const id = String(value),
-          raw = rawFileOf(dir, id, readMeta(dir, id));
+        const id = String(value);
+        if (keep.has(id)) {
+          kept.push(id);
+          continue;
+        }
+        const raw = rawFileOf(dir, id, readMeta(dir, id));
         if (raw) fs.rmSync(path.join(dir, raw), { force: true });
         if (fs.existsSync(path.join(dir, `${id}.json`))) {
           fs.rmSync(path.join(dir, `${id}.json`), { force: true });
           removed += 1;
         }
       }
-      return { removed };
+      return { removed, ...(kept.length ? { kept } : {}) };
     },
     error => `附件未能删除：${errorText(error, 200)}`
   );
-  // 按页面给的 keep 清理，不由桥接重扫引用：清单含各段对话及版本、旁注、行迹、草稿与待发保留项。
+  // 页面清单保护本地待发保留项；桥接再合并磁盘上的引用，不能由一个旧页面决定其他页面的附件存亡。
   // 不在 keep 的条目按各自的修改时间清理；旧 .tmp 单独处理，不计入 removed / bytes。显式删除不等一天。
   const handleClean = route(
     async body => {
       if (!Array.isArray(body.keep)) throw Error("缺少仍在用的附件清单");
-      const keep = new Set(body.keep.map(String)),
+      const keep = new Set([...body.keep.map(String), ...referenced()]),
         dir = home(),
         cutoff = Date.now() - CLEAN_GRACE_MS;
       let removed = 0,
@@ -228,8 +250,15 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute }
       for (const name of fs.readdirSync(dir)) {
         const id = name.split(".")[0],
           validId = ID.test(id),
-          temp = name.endsWith(".tmp") && (!validId || name !== `${id}.tmp`);
-        if (!temp && (!validId || keep.has(id))) continue;
+          generation = /^\.v-\d+-[a-z0-9]+(?:\.[a-z0-9]{1,10})?$/i.test(name.slice(id.length)),
+          temp = name.endsWith(".tmp") && !generation && (!validId || name !== `${id}.tmp`);
+        if (!temp && !validId) continue;
+        if (!temp && keep.has(id)) {
+          // 旧版原件仍可能被本机程序打开。只有新式换版孤件、且确定不是当前提交的那份时才清。
+          if (!generation) continue;
+          const meta = readMeta(dir, id);
+          if (!meta || rawFileOf(dir, id, meta) === name) continue;
+        }
         const file = path.join(dir, name),
           stat = fs.statSync(file, { throwIfNoEntry: false });
         if (!stat?.isFile() || stat.mtimeMs >= cutoff) continue;
