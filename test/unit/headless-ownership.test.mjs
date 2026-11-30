@@ -72,6 +72,7 @@ function fixture() {
     require: name => deps[name],
     process,
     WebSocket: Socket,
+    AbortSignal,
     setTimeout(fn, delay) {
       const timer = { fn, delay };
       timers.add(timer);
@@ -85,6 +86,7 @@ function fixture() {
     children,
     sockets,
     render: () => assert.rejects(render("https://example.invalid/"), /到达页签请求/),
+    rawRender: options => render("https://example.invalid/", options),
     async endpoint(child) {
       child.stderr.emit("data", "DevTools listening on ws://stub/browser\n");
       await tick();
@@ -154,4 +156,33 @@ test("关旧开新时两棵树都归桥接；旧实例退完不影响新实例",
   assert.deepEqual(duringHandoff, [old.pid, next.pid]);
   assert.deepEqual(afterDisconnect, [old.pid, next.pid], "断开调试口不等于旧进程退出");
   assert.deepEqual(f.exitTargets(), [next.pid]);
+});
+
+test("排队的第四页取消后不再创建页签，也不占用配额", async () => {
+  const f = fixture();
+  const active = [f.render(), f.render(), f.render()];
+  await tick();
+  const controller = new AbortController();
+  const queued = assert.rejects(f.rawRender({ signal: controller.signal }), { name: "AbortError" });
+  controller.abort();
+  await queued;
+  await f.endpoint(f.children[0]);
+  f.version(f.sockets[0]);
+  await Promise.all(active);
+  assert.equal(f.sockets[0].methods.filter(method => method === "Target.createTarget").length, 3);
+  await f.render();
+  assert.equal(f.sockets[0].methods.filter(method => method === "Target.createTarget").length, 4);
+});
+
+test("创建页签的回复迟到时仍会释放等待中的请求", async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  const pending = assert.rejects(f.rawRender({ signal: controller.signal }), { name: "AbortError" });
+  await tick();
+  controller.abort();
+  await pending;
+  await f.endpoint(f.children[0]);
+  f.version(f.sockets[0]);
+  await tick();
+  assert.ok(!f.sockets[0].methods.includes("Target.createTarget"), "取消启动等待后不再开页");
 });

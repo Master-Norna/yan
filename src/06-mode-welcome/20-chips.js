@@ -26,7 +26,7 @@ function renderChips(work) {
 function openAttachMenu(anchor) {
   const total = libraryTotal(),
     skills = skillList().filter(skill => !skill.hidden).length;
-  openMenu(
+  const menu = openMenu(
     anchor,
     [
       { id: "file", label: t("外件"), note: t("本机文件"), run: () => $("#fileInput").click() },
@@ -42,13 +42,24 @@ function openAttachMenu(anchor) {
         label: t("Skill"),
         note: skills ? t`${skills} 份` : t("尚空"),
         keep: true,
-        run: (button, pop) => (skills ? renderSkillPicker(pop, anchor) : toast(t("尚无 Skill，可在设置 → Skill 里写一份")))
+        run: async (button, pop) => {
+          await refreshing;
+          if (!pop.isConnected || !button.isConnected) return;
+          if (skillList().some(skill => !skill.hidden)) renderSkillPicker(pop, anchor);
+          else toast(t("尚无 Skill，可在设置 → Skill 里写一份"));
+        }
       }
     ],
     { align: "left", kind: "attach" }
   );
-  // 刚放进技能目录的：下回点开就列得出
-  void refreshSkills();
+  // 刷新完成再判断有没有技能；已收起的菜单不重新打开。
+  const refreshing = menu ? refreshSkills() : Promise.resolve();
+  void refreshing.then(() => {
+    const note = menu?.querySelector('[data-menu="skill"] small');
+    if (!note || !menu.isConnected) return;
+    const count = skillList().filter(skill => !skill.hidden).length;
+    note.textContent = count ? t`${count} 份` : t("尚空");
+  });
 }
 // 选件的清单换了内容、宽高随之变：重新贴一次锚点（已向上翻的仍在上边，底边贴住锚点；菜单换成更宽的清单，也收回视口里）
 /** @param {HTMLElement} pop @param {Element} anchor */
