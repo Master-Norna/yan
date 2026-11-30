@@ -195,8 +195,18 @@ module.exports = function createStore({
     walk(from, to, true);
     return { count, busy };
   }
+  // 尚未保存过配置的根可能只有初始化目录和本地环境；这两处都没有核心数据时，切回不必搬任何文件。
+  function freshShell(dir) {
+    if (!fs.existsSync(dir)) return true;
+    const names = new Set(["对话", "卷宗", "附件", "工作", "技能"]);
+    return fs.readdirSync(dir, { withFileTypes: true }).every(entry => {
+      if (!entry.isDirectory()) return false;
+      if (entry.name === "环境") return true;
+      return names.has(entry.name) && fs.readdirSync(path.join(dir, entry.name)).length === 0;
+    });
+  }
   // 换位置：parent 本身是 .yan 就用它，否则取其下的 .yan。有配置文件就接用，不合并旧根；
-  // 否则拷到同级暂存目录，完成后改名；非空无配置的目标拒绝接用。旧处留着；未设 YAN_HOME 时用位置条子记住新根。
+  // 否则拷到同级暂存目录，完成后改名；非空无配置且并非两处空壳时拒绝接用。旧处留着；未设 YAN_HOME 时用位置条子记住新根。
   // 从忙态检查到换好根全程同步，环境作业不能插进来。
   const handleMove = scopedRoute(
     body => {
@@ -216,7 +226,8 @@ module.exports = function createStore({
       beforeMove();
       const existing = fs.existsSync(path.join(next, CONFIG_FILE));
       let locked = [];
-      if (!existing) {
+      const emptyShells = !existing && fs.existsSync(next) && freshShell(root) && freshShell(next);
+      if (!existing && !emptyShells) {
         // 不把尚未拷全的配置暴露在目标路径。空目标可接用；非空而无配置的目录不贸然覆盖。
         if (fs.existsSync(next) && fs.readdirSync(next).length) throw Error("目标存储目录非空且没有配置，请选空目录");
         fs.mkdirSync(path.dirname(next), { recursive: true });
