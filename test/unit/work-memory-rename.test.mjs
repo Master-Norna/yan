@@ -60,3 +60,21 @@ test("备目录：记忆.md 已有时不拿旧的 账本.md 盖掉它", async ()
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("备目录：迁移途中出现的新记忆不被旧账本覆盖", async () => {
+  const root = scratch(),
+    link = fs.promises.link;
+  try {
+    fs.writeFileSync(path.join(root, ".yan/账本.md"), "旧");
+    fs.promises.link = async (from, to) => {
+      fs.writeFileSync(to, "并发新记忆");
+      return link(from, to);
+    };
+    assert.equal((await prepare(root)).workdir, root);
+    assert.equal(fs.readFileSync(path.join(root, ".yan/记忆.md"), "utf8"), "并发新记忆");
+    assert.equal(fs.readFileSync(path.join(root, ".yan/账本.md"), "utf8"), "旧");
+  } finally {
+    fs.promises.link = link;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

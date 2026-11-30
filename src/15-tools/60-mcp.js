@@ -1,13 +1,11 @@
 // 言 · MCP：把设置里接入的 MCP 服务的工具登记进注册表。连接、握手与协议细节都在桥接那头（server/mcp/），这里只管三件事：
-// 拉来各服务的工具、按体量决定怎么交给模型、调用时照三档权限请示。
-// 小服务逐件摊开，与内置工具无异；工具多、定义重的按需给——模型只见一张目录，外加 mcp_describe（查参数）与 mcp_call（调用）两件，
+// 拉来各服务的工具、按用户配置决定怎么交给模型、调用时照三档权限请示。
+// 默认逐件摊开，与内置工具无异；明确选按需才按需给——模型只见一张目录，外加 mcp_describe（查参数）与 mcp_call（调用）两件，
 // 每一问只多背一张目录。接一个没见过的服务只需在设置里添一条配置，这里不用改
 /**
  * @typedef {{ name: string, title?: string, description?: string, inputSchema: Record<string, any>, annotations?: Record<string, any> }} McpToolSpec
  * @typedef {{ ok: boolean, error?: string, tools?: McpToolSpec[], instructions?: string, server?: Record<string, any> }} McpServerState
  */
-// 一个服务的工具定义超过这么多字就按需给（配置里写 load: "inline" 或 "lazy" 可以指定）
-const MCP_INLINE_LIMIT = 12000;
 /** @type {{ key: string, loading: Promise<void>|null, servers: Record<string, McpServerState>, lazy: string[], retryAt: number, waitWarned: boolean }} */
 const mcp = { key: "", loading: null, servers: {}, lazy: [], retryAt: 0, waitWarned: false };
 
@@ -84,7 +82,7 @@ function registerMcpTools() {
   for (const [server, state] of Object.entries(mcp.servers)) {
     if (!state.ok) continue;
     const load = mcpConfigs()[server]?.load;
-    if (load === "lazy" || (load !== "inline" && JSON.stringify(state.tools).length > MCP_INLINE_LIMIT)) mcp.lazy.push(server);
+    if (load === "lazy") mcp.lazy.push(server);
     else
       for (const spec of uniqueBy(state.tools, spec => spec.name)) {
         const tool = mcpInlineTool(server, spec);
@@ -329,7 +327,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
   // 服务说工具变了：下一问前重拉
   if (data.toolsChanged) mcp.key = "";
   const { names, images } = await mcpResultImages(step, data.result),
-    text = mcpResultText(data.result, names) + stageResultNote(tool, args, data.result);
+    text = mcpResultText(data.result, names) + stageResultNote(tool, args, data.result, server);
   step.output = trimOutput(text);
   return {
     ok: !data.result.isError,
@@ -340,13 +338,13 @@ async function runMcpTool(step, server, tool, args, ctx) {
 }
 // 浏览器类的结果：下载存到了哪，记进游目的下载签；执事若把视口定死了，补一句——不然它下回测完照样拿 setViewportSize「还原」，游目上下留白
 /** @param {string} tool @param {Record<string, any>} args */
-function stageResultNote(tool, args, result) {
+function stageResultNote(tool, args, result, server = stageServer()) {
   if (!/^browser_/.test(tool)) return "";
   const said = (result.content || []).map((/** @type {any} */ item) => (item.type === "text" ? item.text : "")).join("\n");
   for (const [, name, path] of said.matchAll(/- Downloaded file (.+?) to "(.+?)"/g)) stageNoteDownload(name, path);
   const pins = tool === "browser_resize" || (tool === "browser_run_code_unsafe" && /setViewportSize\s*\(/.test(String(args.code || "")));
   if (!pins || result.isError) return "";
-  stageMarkExecutorPinned();
+  if (server === stageServer() && tool === "browser_resize") stageMarkExecutorPinned();
   return `\n\n${prompt("mcp.stagePinned")}`;
 }
 // 结果里的图（游目截的画面之类）：原件照附件存，挂在这一步上，步骤卡里画缩略、点开即看；data: 地址交回轮次循环，随工具结果给模型看（见 attachToolImages）。
@@ -500,7 +498,7 @@ function mcpConfigReport(reveal = false) {
           : state.ok
             ? t`已连接 · ${state.tools.length} 件工具${mcp.lazy.includes(name) ? t("（按需给）") : ""}`
             : t`连接失败：${state.error}`;
-    return `【${name}】${config.command ? t("本机") : t("远端")} · ${status}\n${JSON.stringify(mcpMask(config, reveal), null, 2)}`;
+    return `【${name}】${config.command ? t("本机") : t("远端")} · ${status}\n${JSON.stringify(mcpReportMask(config, reveal), null, 2)}`;
   });
   // 游目是随设置开合的内置服务，不在这份配置里；开着就说一句，免得模型去找它
   if (mcp.servers[STAGE_SERVER]) parts.push(t`【游目】在设置 → 游目里开合，不在这份配置里`);
@@ -510,7 +508,7 @@ function mcpConfigReport(reveal = false) {
 function mcpChangePreview(patch, remove) {
   const masked = patch
     ? Object.fromEntries(
-        Object.entries(patch).map(([name, config]) => [name, mcpMask(config && typeof config === "object" ? config : {}, false)])
+        Object.entries(patch).map(([name, config]) => [name, mcpReportMask(config && typeof config === "object" ? config : {}, false)])
       )
     : null;
   return JSON.stringify({ ...(masked ? { servers: masked } : {}), ...(remove.length ? { remove } : {}) }, null, 2);
@@ -521,7 +519,7 @@ function mcpMaskedArgs(args) {
   return {
     ...args,
     servers: Object.fromEntries(
-      Object.entries(args.servers).map(([name, config]) => [name, mcpMask(config && typeof config === "object" ? config : {}, false)])
+      Object.entries(args.servers).map(([name, config]) => [name, mcpReportMask(config && typeof config === "object" ? config : {}, false)])
     )
   };
 }

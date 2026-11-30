@@ -43,8 +43,12 @@ cp.spawn = command => {
   return child;
 };
 cp.execFileSync = (command, args) => {
-  assert.equal(path.basename(command), "python.exe");
   assert.deepEqual(args, ["--version"]);
+  if (path.basename(command) === "uv.exe") {
+    assert.ok(fs.existsSync(command));
+    return "uv 0.0.0 (替身)\n";
+  }
+  assert.equal(path.basename(command), "python.exe");
   assert.ok(fs.existsSync(command));
   return "Python 3.12.0 (替身)\n";
 };

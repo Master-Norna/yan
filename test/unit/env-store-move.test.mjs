@@ -14,7 +14,7 @@ function envHome(root) {
   return path.join(root, "环境");
 }
 function fakeTools(root) {
-  for (const file of ["bin/uv.exe", "py/Scripts/python.exe"]) {
+  for (const file of ["bin/uv.exe", "bin/uvx.exe", "py/Scripts/python.exe"]) {
     const target = path.join(envHome(root), file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, "替身，不执行");

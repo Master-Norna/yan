@@ -30,7 +30,7 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
     const cutoff = Date.now() - TOMBSTONE_DAYS * 86400000,
       kept = Object.fromEntries(Object.entries(deleted).filter(([, at]) => Number(at) > cutoff));
     if (!Object.keys(kept).length) return fs.rmSync(path.join(home, TOMBSTONE_FILE), { force: true });
-    writeAtomic(path.join(home, TOMBSTONE_FILE), JSON.stringify({ 言: "删除记录", deleted: kept }, null, 1));
+    writeAtomic(path.join(home, TOMBSTONE_FILE), JSON.stringify({ 言: "删除记录", deleted: kept }, null, 1), true);
   }
   // 请求可带来目录；留空用存储根里的对话目录
   function ensureDir(raw) {
@@ -375,7 +375,9 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       // 开工前的认领（claim）：别处正握着这段就不给，这一页的报到也不记——两页同时开工，先到的得手
       if (claim && busy.has(claim)) return { busy: [...busy] };
       if (claim && blocked) return { busy: [...busy], blocked: true };
-      if (owner && ids.length) leases.set(owner, { ids, at: now, scopes });
+      // 普通报到也不能把别页已经接手的对话重新登记到本页名下。
+      const accepted = ids.filter(id => !busy.has(id));
+      if (owner && accepted.length) leases.set(owner, { ids: accepted, at: now, scopes });
       else if (owner) leases.delete(owner);
       return { busy: [...busy] };
     },
@@ -396,8 +398,28 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       return false;
     }
   }
+  // 清理附件时用当前磁盘上的引用；任一对话读不出来就不做破坏性清理。
+  function attachmentRefs() {
+    const ids = new Set(),
+      home = ensureDir();
+    for (const name of fs.readdirSync(home)) {
+      if (!name.endsWith(".json") || name === META_FILE || name === TOMBSTONE_FILE) continue;
+      const { conversation } = readConversationFile(home, name);
+      if (!Array.isArray(conversation.messages)) throw Error("对话目录未读全");
+      const pending = [conversation];
+      while (pending.length) {
+        const item = pending.pop();
+        if (!item || typeof item !== "object") continue;
+        for (const list of [item.attachments, item.cold?.files])
+          if (Array.isArray(list)) for (const attachment of list) if (attachment?.id) ids.add(String(attachment.id));
+        for (const child of Object.values(item)) if (child && typeof child === "object") pending.push(child);
+      }
+    }
+    return ids;
+  }
   return {
     working,
+    attachmentRefs,
     exists,
     // 检查点认同一份删除记录；恢复保存会清掉它，不另设过期窗口。
     deleted: id => Boolean(readTombstones(chatsHome())[id]),

@@ -16,6 +16,7 @@ const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { spawn, execFileSync } = require("node:child_process");
 const PACKS = require("./packs.js");
+const { managedEnv } = require("./variables.js");
 const { pickSource } = require("../mirror.js");
 
 const PYTHON = "3.12",
@@ -108,8 +109,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       mirror = MIRRORS[state.mirror] || MIRRORS.china,
       installed = PACKS.filter(pack => state.packs.includes(pack.id)),
       key = Object.keys(base).find(name => name.toUpperCase() === "PATH") || "PATH";
-    return {
-      ...base,
+    return managedEnv(base, {
       [key]: [
         d.bin,
         path.join(d.py, "Scripts"),
@@ -121,13 +121,16 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
         .join(path.delimiter),
       VIRTUAL_ENV: d.py,
       PIP_INDEX_URL: mirror.pypi,
+      PIP_CONFIG_FILE: "NUL",
       NODE_PATH: path.join(d.node, "node_modules"),
       npm_config_prefix: d.node,
       npm_config_registry: mirror.npm,
       npm_config_cache: path.join(d.cache, "npm"),
+      npm_config_userconfig: path.join(d.home, "npmrc"),
+      npm_config_globalconfig: path.join(d.node, "etc", "npmrc"),
       ...uvVars(mirror),
       ...Object.assign({}, ...installed.map(pack => pack.vars?.(d.home, mirror) || {}))
-    };
+    });
   }
 
   function status() {
@@ -166,8 +169,14 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       // 上回装了、这回不要的：去掉仍被别组或「另装」用着的
       pipDrop = unique([...dropped.flatMap(pack => pack.pip || []), ...(before?.pip || [])]).filter(name => !pipPackages.includes(name)),
       npmDrop = unique([...dropped.flatMap(pack => pack.npm || []), ...(before?.npm || [])]).filter(name => !npmPackages.includes(name)),
-      env = { ...process.env, ...uvVars(m) },
-      npmEnv = { ...process.env, npm_config_prefix: d.node, npm_config_registry: m.npm, npm_config_cache: path.join(d.cache, "npm") },
+      env = managedEnv(process.env, uvVars(m)),
+      npmEnv = managedEnv(process.env, {
+        npm_config_prefix: d.node,
+        npm_config_registry: m.npm,
+        npm_config_cache: path.join(d.cache, "npm"),
+        npm_config_userconfig: path.join(d.home, "npmrc"),
+        npm_config_globalconfig: path.join(d.node, "etc", "npmrc")
+      }),
       python = path.join(d.py, "Scripts", "python.exe");
     step("取 uv");
     const uv = await ensureUv(m, say);
@@ -204,9 +213,15 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       step(`装 Node 工具 ${npmPackages.length} 个`);
       await run(process.execPath, [npmCli(), "install", "-g", "--no-fund", "--no-audit", ...npmPackages], npmEnv, say);
     }
-    // 自己下载的工具链：已有就不重下；装到一半出错的整个删掉，免得下回当成已装
-    for (const pack of chosen.filter(pack => pack.fetch && !fs.existsSync(path.join(d.home, pack.dir)))) {
+    // 自己下载的工具链：要有入口才算装好，不能只认目录。
+    for (const pack of chosen.filter(pack => pack.fetch)) {
+      const target = path.join(d.home, pack.dir),
+        ready = () => pack.ready.every(file => fs.existsSync(path.join(d.home, file)));
+      if (ready()) continue;
+      const existed = fs.existsSync(target);
       step(`装 ${pack.name}`);
+      // Go 与 JDK 都是整个解压的发行物；Rust 由 rustup 原地修复，保留 cargo 自装的工具。
+      if (pack.id !== "rust") fs.rmSync(target, { recursive: true, force: true });
       try {
         await pack.fetch({
           home: d.home,
@@ -216,13 +231,14 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
           unpack: (file, to) => unpack(file, to),
           run: (command, args, runEnv) => run(command, args, runEnv, say)
         });
+        if (!ready()) throw Error(`${pack.name} 缺少工具入口`);
       } catch (error) {
-        fs.rmSync(path.join(d.home, pack.dir), { recursive: true, force: true });
+        if (pack.id !== "rust" || !existed) fs.rmSync(target, { recursive: true, force: true });
         throw error;
       }
     }
     for (const pack of chosen) for (const [name, target] of Object.entries(pack.links || {})) link(name, target, say, pack.exe);
-    const version = execFileSync(python, ["--version"], { encoding: "utf8", windowsHide: true }).trim();
+    const version = execFileSync(python, ["--version"], { env, encoding: "utf8", windowsHide: true }).trim();
     const state = { 言: "环境", python: version, packs: chosen.map(pack => pack.id), pip, npm, mirror, at: new Date().toISOString() };
     fs.writeFileSync(path.join(d.home, STATE_FILE), JSON.stringify(state, null, 1));
     step("已备好");
@@ -231,7 +247,12 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
   async function ensureUv(mirror, say) {
     const { bin, cache } = dirs(),
       uv = path.join(bin, "uv.exe");
-    if (fs.existsSync(uv)) return uv;
+    if (fs.existsSync(uv) && fs.existsSync(path.join(bin, "uvx.exe"))) {
+      try {
+        execFileSync(uv, ["--version"], { timeout: 5000, windowsHide: true, stdio: "ignore" });
+        return uv;
+      } catch {}
+    }
     const index = `${mirror.pypi}/uv/`;
     const list = /** @type {any} */ (
       await (await fetch(index, { headers: { Accept: "application/vnd.pypi.simple.v1+json" }, signal: AbortSignal.timeout(60000) })).json()
@@ -244,11 +265,11 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
     if (!wheel) throw Error("下载源里没找到 uv");
     say(`uv ${wheel.version.join(".")}`);
     const unpacked = path.join(cache, "uv-wheel");
+    fs.rmSync(unpacked, { recursive: true, force: true });
     await unpack(await download(new URL(wheel.url, index).href, path.join(cache, "uv.whl"), say), unpacked);
-    for (const name of ["uv.exe", "uvx.exe"]) {
-      const found = findFile(unpacked, name);
-      if (found) fs.copyFileSync(found, path.join(bin, name));
-    }
+    const entries = ["uv.exe", "uvx.exe"].map(name => ({ name, found: findFile(unpacked, name) }));
+    if (entries.some(entry => !entry.found)) throw Error("uv 发行物缺少工具入口");
+    for (const { name, found } of entries) fs.copyFileSync(found, path.join(bin, name));
     fs.rmSync(unpacked, { recursive: true, force: true });
     return uv;
   }
@@ -266,7 +287,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
         "i"
       ),
       found = fs.existsSync(dir) && fs.readdirSync(dir).find(file => match.test(file));
-    if (!found) return say(`（没找到 ${name}，跳过）`);
+    if (!found) throw Error(`没找到工具入口 ${name}`);
     fs.writeFileSync(path.join(bin, `${name}.cmd`), `@"${path.join(dir, found)}"${fixed.map(arg => ` ${arg}`).join("")} %*\r\n`);
     say(`${name} → ${[found, ...fixed].join(" ")}`);
     // 包升级后原件换了，旧的硬链接还指着旧的：每回先拆再立；不同盘立不了硬链接就整份拷
