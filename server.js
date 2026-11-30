@@ -244,7 +244,7 @@ const BUS = require("./server/bus.js")({
     clearInterval(leaving);
     if (!count)
       leaving = setInterval(() => {
-        if (WORK.backgroundRunning()) return;
+        if (WORK.backgroundRunning() || ENV.busy()) return;
         console.log(`${stamp()} 页面都已关闭，桥接退出`);
         process.exit(0);
       }, 30000);

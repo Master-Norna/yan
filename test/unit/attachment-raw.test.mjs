@@ -333,3 +333,19 @@ test("真实磁盘对话、冷行迹及草稿共同保护附件，任一正本�
   assert.equal(fs.existsSync(path.join(filesHome, "unused.txt")), false);
   for (const id of kept) assert.ok(fs.existsSync(path.join(filesHome, `${id}.txt`)));
 });
+
+test("同 id 再传时元数据写入失败，旧原件和旧元数据都还在", async t => {
+  const { filesHome, bridgeUpload, raw } = await serveAttachments(t);
+  const record = { id: "replace", kind: "text", name: "old.txt" };
+  await bridgeUpload("/api/files/put", { record }, new Blob(["old"]));
+  const rename = fs.renameSync;
+  const mock = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === path.join(filesHome, "replace.json")) throw Object.assign(Error("模拟提交失败"), { code: "EACCES" });
+    return rename(from, to);
+  });
+  await assert.rejects(bridgeUpload("/api/files/put", { record }, new Blob(["new"])), /附件未能落盘/);
+  mock.mock.restore();
+  assert.equal(await (await raw("replace")).text(), "old");
+  await bridgeUpload("/api/files/put", { record }, new Blob(["new"]));
+  assert.equal(await (await raw("replace")).text(), "new");
+});
