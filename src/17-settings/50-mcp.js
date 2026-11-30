@@ -233,12 +233,17 @@ function mcpValidateServers(servers, previous) {
     if (local === remote || (config.command !== undefined && !local) || (config.url !== undefined && !remote) || config.stage !== undefined)
       throw Error(t`「${name}」要有 command（本机程序）或 url（远端服务）`);
     if (remote) {
-      const url = new URL(config.url);
-      if (!["http:", "https:"].includes(url.protocol)) throw Error(`${name}: MCP URL must use HTTP or HTTPS`);
+      let url;
+      try {
+        url = new URL(config.url);
+      } catch {
+        throw Error(`「${name}」的 MCP 地址不是有效的网址`);
+      }
+      if (!["http:", "https:"].includes(url.protocol)) throw Error(`「${name}」的 MCP 地址须以 http:// 或 https:// 开头`);
     }
     for (const key of ["args", "autoApprove", "readOnlyTools"])
       if (config[key] !== undefined && (!Array.isArray(config[key]) || config[key].some(value => typeof value !== "string")))
-        throw Error(`${name}: ${key} must be an array of strings`);
+        throw Error(`「${name}」的 ${key} 须是字符串数组`);
     for (const key of ["env", "headers"])
       if (
         config[key] !== undefined &&
@@ -247,9 +252,9 @@ function mcpValidateServers(servers, previous) {
           Array.isArray(config[key]) ||
           Object.values(config[key]).some(value => typeof value !== "string"))
       )
-        throw Error(`${name}: ${key} must be an object of strings`);
+        throw Error(`「${name}」的 ${key} 须是「名: 值」的字符串对象`);
     if (config.timeout !== undefined && (typeof config.timeout !== "number" || !Number.isFinite(config.timeout) || config.timeout <= 0))
-      throw Error(`${name}: timeout must be a positive number`);
+      throw Error(`「${name}」的单次最多等须是正数`);
     mcpUnmask(name, config, previous?.[name]);
   }
   return servers;
@@ -460,10 +465,11 @@ function bindMcpEvents() {
       const servers = before
         ? Object.fromEntries(Object.entries(mcpUserConfigs()).map(([key, value]) => (key === before ? [name, config] : [key, value])))
         : { ...mcpUserConfigs(), [name]: config };
-      const validated = mcpValidateServers(servers, mcpUserConfigs());
+      // 只校验这一张卡改的那一条：存量里旧格式的 env / 同时写了 command 与 url 的条目，不该挡住别处的保存。
+      const validated = mcpValidateServers({ [name]: config }, mcpUserConfigs());
       mcpEditing = null;
       delete mcp.servers[before];
-      commit(validated, [name], before, name);
+      commit({ ...servers, [name]: validated[name] }, [name], before, name);
     } catch (problem) {
       error.textContent = String(problem.message || problem);
     }
