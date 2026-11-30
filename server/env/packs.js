@@ -6,6 +6,7 @@
 //               程序得自成一体才行——zig 照自己所在的位置找库，挪个位置就起不来
 //   fetch       自己下载解压的（不在 PyPI / npm 上的工具链）：async ({ home, mirror, download, unpack, run, say }) => {}
 //   dir         fetch 装在环境根下的哪个目录，卸载时整个删掉
+//   ready       工具链安装后应有的入口，相对环境根
 //   path / vars 环境备好后给桥接起的进程接上：PATH 前面加的几处（相对环境根），与另设的环境变量
 //   hint        写进系统提示的一句「装了什么」，省略时列包名
 // 要加一组，照样子添一条即可
@@ -90,6 +91,7 @@ module.exports = [
     tag: "编译",
     note: "Go 的最新稳定版；go run、go build 即用，下依赖走 goproxy。约 250 MB",
     dir: "go",
+    ready: ["go/bin/go.exe", "go/bin/gofmt.exe"],
     path: ["go/bin", "gopath/bin"],
     vars: (home, mirror) => ({
       GOROOT: path.join(home, "go"),
@@ -99,7 +101,7 @@ module.exports = [
     }),
     hint: "go",
     async fetch({ home, mirror, download, unpack, say }) {
-      let file;
+      let file, sha256;
       if (mirror.go) {
         const list = await (await fetch(mirror.go, { signal: AbortSignal.timeout(60000) })).text();
         file = newest([...list.matchAll(/go(\d+)\.(\d+)(?:\.(\d+))?\.windows-amd64\.zip/g)]);
@@ -107,14 +109,17 @@ module.exports = [
         const releases = /** @type {any} */ (
           await (await fetch("https://go.dev/dl/?mode=json", { signal: AbortSignal.timeout(60000) })).json()
         );
-        file = releases
+        const archive = releases
           .find(release => release.stable)
-          ?.files.find(f => f.os === "windows" && f.arch === "amd64" && f.kind === "archive")?.filename;
+          ?.files.find(f => f.os === "windows" && f.arch === "amd64" && f.kind === "archive");
+        file = archive?.filename;
+        sha256 = archive?.sha256;
+        if (file && !/^[a-f0-9]{64}$/i.test(sha256 || "")) throw Error("Go 官方清单未提供 SHA-256");
       }
       if (!file) throw Error("下载源里没找到 Go");
       say(file);
       // 压缩包里是一层 go/，解到环境根正好是 环境/go
-      await unpack(await download(`${mirror.go || "https://go.dev/dl/"}${file}`, file), home);
+      await unpack(await download(`${mirror.go || "https://go.dev/dl/"}${file}`, file, sha256), home);
     }
   },
   {
@@ -124,6 +129,7 @@ module.exports = [
     tag: "编译",
     note: "rustup 管的稳定版，GNU 工具链，不依赖 Visual Studio；cargo 下依赖走同一路下载源。约 850 MB",
     dir: "rust",
+    ready: ["rust/cargo/bin/rustup.exe", "rust/cargo/bin/rustc.exe", "rust/cargo/bin/cargo.exe"],
     path: ["rust/cargo/bin"],
     vars: rustVars,
     hint: "rustc、cargo",
@@ -152,6 +158,7 @@ module.exports = [
     tag: "编译",
     note: "Temurin JDK 21：javac、java、jar。约 330 MB",
     dir: "java",
+    ready: ["java/bin/java.exe", "java/bin/javac.exe", "java/bin/jar.exe"],
     path: ["java/bin"],
     vars: home => ({ JAVA_HOME: path.join(home, "java") }),
     hint: "javac、java（JDK 21）",
@@ -168,6 +175,7 @@ module.exports = [
       say(path.basename(url));
       // 压缩包里是一层 jdk-21.x.y+z/：解到临时处再挪成 环境/java
       const temp = path.join(home, "cache", "jdk");
+      fs.rmSync(temp, { recursive: true, force: true });
       await unpack(await download(url, "jdk.zip"), temp);
       const inner = fs.readdirSync(temp).find(name => /^jdk/i.test(name));
       if (!inner) throw Error("JDK 压缩包里没有 jdk 目录");

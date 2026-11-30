@@ -38,5 +38,6 @@ test("开工读取失败之后，副作用前仍重新读取图", async () => {
   assert.equal(f.intents.has("c"), false);
   const result = await f.keepHook({ name: "write_file" }, { path: "x" }, { conversation, signal: new AbortController().signal });
   assert.equal(reads, 2);
-  assert.equal(result, null);
+  assert.equal(result.ok, false);
+  assert.match(result.content, /未能读取目录最新的守/);
 });

@@ -14,6 +14,7 @@ function setup(replies = []) {
     "readSse",
     "streamReply",
     "estimateTokens",
+    "requestSize",
     "requestJobs",
     `setup: (request, run, recordUsage) => {
       document.documentElement.dataset.inkMotion = 'off';
@@ -33,12 +34,14 @@ function setup(replies = []) {
     }`
   ]);
   const requests = [],
+    requestSizes = [],
     runs = [],
     charges = [],
     profile = { id: "p", tools: true };
   f.setup(
-    async (_profile, history, signal) => {
+    async (_profile, history, signal, overrides) => {
       requests.push(structuredClone(history));
+      requestSizes.push(f.requestSize(history, overrides));
       assert.ok(replies.length, "不应无限重试");
       const reply = replies.shift();
       return typeof reply === "function" ? reply(signal, () => f.requestJobs.get("c").controller.abort()) : reply;
@@ -52,7 +55,7 @@ function setup(replies = []) {
       if (amount > 0) charges.push([kind, amount]);
     }
   );
-  return { ...f, requests, runs, charges, profile };
+  return { ...f, requests, requestSizes, runs, charges, profile };
 }
 
 test("SSE：没有结束标志的 EOF 不能冒充完成，已收到的文字保留", async () => {
@@ -163,7 +166,7 @@ test("自动续写：开流却没报有效用量的请求才估算，正常末�
   const assistant = await turn(f);
   assert.equal(assistant.status, "complete");
   assert.equal(f.requests.length, 3);
-  const estimate = (i, said) => f.estimateTokens(f.requests[i]) + f.estimateTokens([{ content: said }]);
+  const estimate = (i, said) => f.requestSizes[i] + f.estimateTokens([{ content: said, reasoning_content: "", tool_calls: [] }]);
   assertCharges(f, assistant, [900, estimate(1, "没写完"), estimate(2, "检查完成。")], true);
   assert.equal(assistant.usage.cached_tokens, 700);
 });
@@ -209,7 +212,7 @@ for (const ending of ["未收到用量", "已收到用量但未收到 DONE", "�
     const assistant = await turn(f);
     assert.equal(assistant.status, "stopped");
     assert.equal(f.requests.length, 2);
-    const estimate = f.estimateTokens(f.requests[1]) + f.estimateTokens([{ content: "后半句" }]);
+    const estimate = f.requestSizes[1] + f.estimateTokens([{ content: "后半句", reasoning_content: "", tool_calls: [] }]);
     assertCharges(f, assistant, [900, reported ? 930 : estimate], !reported);
     assert.equal(assistant.usage.cached_tokens, reported ? 1200 : 700);
   });
