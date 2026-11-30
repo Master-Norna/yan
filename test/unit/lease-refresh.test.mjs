@@ -40,3 +40,26 @@ test("recoverConversation：刷新恢复旁注时步骤一并收束", () => {
   assert.equal(step.status, "error");
   assert.equal(step.result, "页面刷新");
 });
+
+test("启动租约查询失败时不收束对话，首次成功才恢复并启动候", async () => {
+  const f = load([
+    "syncBootLeases",
+    `setup: calls => {
+      let tries = 0;
+      syncLeases = async () => ++tries > 1;
+      recoverInterruptedMessages = () => calls.push("recover");
+      rewatchBackground = () => calls.push("watch");
+      reconcileTimers = async () => calls.push("reconcile");
+      listenTimers = async () => calls.push("listen");
+      renderHistory = () => {};
+      currentId = null;
+    }`
+  ]);
+  const calls = [];
+  f.setup(calls);
+  await f.syncBootLeases();
+  assert.deepEqual(calls, []);
+  await f.syncBootLeases();
+  await f.syncBootLeases();
+  assert.deepEqual(calls, ["recover", "watch", "reconcile", "listen"]);
+});

@@ -98,7 +98,11 @@ function stageSetOptions(patch) {
   store.settings.stage = { ...(store.settings.stage || {}), ...patch };
   saveStore();
   delete mcp.servers[STAGE_SERVER];
-  void mcpReady([STAGE_SERVER]).then(() => settingsTab === "stage" && renderSettings());
+  if (stage.ws && stage.connectionKey !== stageServiceKey()) stageDisconnect(stage.ws);
+  void mcpReady([STAGE_SERVER]).then(() => {
+    void stageLocate();
+    if (settingsTab === "stage") renderSettings();
+  });
   renderSettings();
 }
 function stageInstallLabel() {
