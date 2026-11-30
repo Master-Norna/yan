@@ -5,7 +5,8 @@ import { load } from "./harness.mjs";
 test("旁注增删只在认领且对象仍有效时修改", async () => {
   const c = { id: "c", messages: [{ id: "m" }], threads: [] },
     other = { id: "other", messages: [], threads: [] };
-  let resolve, saved = 0;
+  let resolve,
+    saved = 0;
   const f = load([
     "createThread",
     "removeSideThread",
