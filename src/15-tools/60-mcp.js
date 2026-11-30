@@ -107,7 +107,10 @@ function registerMcpTools() {
         defineTool(tool);
       }
   }
-  if (mcp.lazy.length) MCP_LAZY_TOOLS.forEach(defineTool);
+  if (mcp.lazy.length) {
+    const identity = JSON.stringify(mcp.lazy.map(server => [server, mcpConfigs()[server], mcp.servers[server]?.tools]));
+    MCP_LAZY_TOOLS.forEach(tool => defineTool({ ...tool, mcpIdentity: identity }));
+  }
   // 整张表重建后再同步，免得仍可用的工具闪成「跳过」。
   if (pendingApprovals.size) renderApprovalBar();
   // 接没接浏览器类的服务，定顶栏那枚看台小屏挂不挂
@@ -137,7 +140,7 @@ function mcpInlineTool(server, spec) {
     label: server,
     mcp: true,
     server,
-    mcpIdentity: JSON.stringify([server, spec.name, spec.inputSchema, spec.description, spec.title, readOnly]),
+    mcpIdentity: JSON.stringify([server, mcpConfigs()[server], mcpToolIdentity(spec), readOnly]),
     schema: { description: spec.description || spec.title || spec.name, parameters: spec.inputSchema },
     lookup: readOnly,
     parallel: readOnly,
@@ -146,6 +149,10 @@ function mcpInlineTool(server, spec) {
     digest: /** @type {true} */ (true),
     run: (step, args, ctx) => runMcpTool(step, server, spec.name, args, ctx)
   };
+}
+// 定义身份不随对象原地修改；用于开工时和准许之后的两次核对。
+function mcpToolIdentity(spec) {
+  return JSON.stringify([spec.name, spec.inputSchema, spec.description, spec.title, spec.annotations]);
 }
 function mcpFunctionName(server, tool) {
   const clean = text => text.replace(/[^A-Za-z0-9_-]/g, "");
@@ -287,7 +294,9 @@ async function runMcpTool(step, server, tool, args, ctx) {
     spec = mcp.servers[server]?.tools?.find(item => item.name === tool);
   // 预设没挑这个服务：照着名字调来的也不跑
   if (!config || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server }))) return mcpUnknown(server, tool);
-  const readOnlyAtStart = mcpReadOnly(spec, server);
+  const readOnlyAtStart = mcpReadOnly(spec, server),
+    configAtStart = JSON.stringify(config),
+    identityAtStart = mcpToolIdentity(spec);
   step.title ||= spec.title || tool;
   step.code = JSON.stringify(args, null, 2);
   // 守的关口刚批过这一步（见 keepHook）：不再另问
@@ -328,9 +337,9 @@ async function runMcpTool(step, server, tool, args, ctx) {
   const current = mcp.servers[server]?.tools?.find(item => item.name === tool);
   if (
     !current ||
-    (mcpConfigs()[server] !== config && JSON.stringify(mcpConfigs()[server]) !== JSON.stringify(config)) ||
-    JSON.stringify([current.inputSchema, current.description, current.title, mcpReadOnly(current, server)]) !==
-      JSON.stringify([spec.inputSchema, spec.description, spec.title, readOnlyAtStart])
+    JSON.stringify(mcpConfigs()[server]) !== configAtStart ||
+    mcpToolIdentity(current) !== identityAtStart ||
+    mcpReadOnly(current, server) !== readOnlyAtStart
   )
     return { ok: false, content: t("MCP 工具定义或配置已变，请刷新后重试。"), display: "工具已变" };
   const data = await bridge("/api/mcp/call", { server, config, tool, arguments: args, timeout: config.timeout }, ctx.signal)
