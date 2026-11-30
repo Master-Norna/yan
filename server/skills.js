@@ -20,10 +20,10 @@ const SKILL_DEPTH = 3,
   DESCRIPTION_LIMIT = 1024;
 
 // 主文件必须是普通文件：目录可以是人主动接入的链接，主文件本身不另经链接。
-async function skillMain(dir) {
+async function skillMain(dir, sizeLimit = true) {
   const file = path.join(dir, SKILL_FILE),
     stat = await fs.promises.lstat(file).catch(() => null);
-  return stat?.isFile() && stat.size <= SKILL_READ_LIMIT ? file : null;
+  return stat?.isFile() && (!sizeLimit || stat.size <= SKILL_READ_LIMIT) ? file : null;
 }
 
 // 随言带来的几份（仓库 skills/）拷进技能目录后记在这里：人删了不再拷回，下一版新添的照拷
@@ -79,7 +79,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
   // 链进来的技能目录也认（常见把仓库里的技能链进来），只是不再往下钻点开头的与 node_modules 之类
   async function findSkillDirs(dir, depth, out) {
     const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
-    if (depth > 0 && (await skillMain(dir))) return void out.push(dir);
+    if (depth > 0 && (await skillMain(dir, false))) return void out.push(dir);
     if (depth >= SKILL_DEPTH) return;
     for (const entry of entries) {
       if (entry.name.startsWith(".") || WORK_SKIP.has(entry.name)) continue;
@@ -112,7 +112,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
       dirs = [];
     await findSkillDirs(home, 0, dirs);
     for (const skillDir of dirs.sort()) {
-      const main = await skillMain(skillDir);
+      const main = await skillMain(skillDir, false);
       if (!main) continue;
       const text = await fs.promises.readFile(main, "utf8").catch(() => null);
       if (text === null) continue;
@@ -229,7 +229,12 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
     let dir = from || path.join(home, name);
     if (!from) {
       // 独占创建：失效链接和并发新建也不能被当作空目录。
-      await fs.promises.mkdir(dir);
+      try {
+        await fs.promises.mkdir(dir);
+      } catch (error) {
+        if (error.code === "EEXIST") throw Error(`目录已在：${dir}`);
+        throw error;
+      }
     }
     // 改名：目录名原本就是旧名字的，跟着改；挪不动（别处占着、正被打开）就留在原处，名字照改
     if (from && path.basename(from) !== name && path.dirname(from) === home) {

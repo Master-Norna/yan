@@ -226,7 +226,7 @@ test("技能根只作容器；跳过过大主文件与越界主文件链接", as
   const listed = await call(routes["POST /api/skills/list"], {});
   assert.deepEqual(
     listed.data.skills.map(skill => skill.name),
-    ["good"]
+    ["good", "large"]
   );
   const save = routes["POST /api/skills/save"];
   assert.equal((await call(save, { name: "too-large", body: "x".repeat(2 * 1024 * 1024) })).status, 400);
