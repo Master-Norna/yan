@@ -512,9 +512,13 @@ function stageSaveDownloads() {
 }
 /** @param {string} name 浏览器给的文件名 @param {string} path 存到的地方 */
 function stageNoteDownload(name, path) {
-  const item = stage.downloads.find(entry => !entry.path && (entry.name === name || path.endsWith(entry.name)));
+  const candidates = stage.downloads.filter(
+    entry => !entry.path && entry.state !== "canceled" && entry.name === name && Date.now() - entry.at < 60000
+  );
+  const item = candidates.length === 1 ? candidates[0] : null;
   if (item) item.path = path;
   else stage.downloads.unshift({ guid: uid(), name, url: "", total: 0, got: 0, state: "completed", at: Date.now(), path, by: "执事" });
+  stage.downloads = stage.downloads.slice(0, 30);
   stageSaveDownloads();
 }
 /** @param {HTMLElement} anchor */

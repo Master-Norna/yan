@@ -34,7 +34,9 @@ function exportToolTrail(message) {
         `${index + 1}. ${TOOLS.get(step.name)?.label || step.name} · ${step.name === "fold" ? foldTitle(step) : step.name === "update_intent" || step.name === "intent_gate" ? stepText(step.title) : step.title || stepText(step.note)} → ${stepText(step.result) || step.status || ""}`
     )
     .join("\n");
-  const fence = "`".repeat(Math.max(3, ...Array.from(text.matchAll(/`+/g), match => match[0].length + 1)));
+  let width = 3;
+  for (const match of text.matchAll(/`+/g)) width = Math.max(width, match[0].length + 1);
+  const fence = "`".repeat(width);
   return t`行迹：\n\n${fence}text\n${text}\n${fence}`;
 }
 /** @param {Conversation} c */
@@ -88,6 +90,11 @@ function conversationMarkdown(c) {
 async function exportConversationMarkdown(c) {
   if (!c) return;
   // 去掉首尾的点：点开头的文件在卷宗里当隐藏项不列；标题全是非法字符的落成「对话」
+  const scope = bootstrap.store,
+    root = archiveDir(),
+    checkRoot = () => {
+      if (scope !== bootstrap.store || root !== archiveDir()) throw Error(t("存储位置已变化，请刷新页面后重试"));
+    };
   const name = `${
       [
         ...String(c.title || "")
@@ -103,12 +110,19 @@ async function exportConversationMarkdown(c) {
     const sources = markdownVisuals(original),
       files = [];
     if (sources.length) toast(t("正在打包交互可视化…"));
-    for (const [index, source] of sources.entries())
+    for (const [index, source] of sources.entries()) {
+      checkRoot();
       files.push({ name: t`${name.slice(0, -3)}-可视化-${index + 1}.html`, text: await standaloneHtmlApp(source) });
+    }
     const savedFiles = [];
-    for (const file of files) savedFiles.push(await putArchiveFile(file.name, new Blob([file.text], { type: "text/html;charset=utf-8" })));
+    for (const file of files) {
+      checkRoot();
+      savedFiles.push(await putArchiveFile(file.name, new Blob([file.text], { type: "text/html;charset=utf-8" }), "", root));
+    }
+    checkRoot();
     const text = original + markdownAssetLinks(savedFiles);
-    const saved = await putArchiveFile(name, new Blob([text], { type: "text/markdown" }));
+    const saved = await putArchiveFile(name, new Blob([text], { type: "text/markdown" }), "", root);
+    checkRoot();
     void refreshArchive();
     toast(t`已存入卷宗：${saved.name}${files.length ? t`（附 ${files.length} 个交互作品）` : ""}`);
   } catch (error) {
