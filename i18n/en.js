@@ -899,6 +899,7 @@ var YAN_EN = {
   准备中: "Setting up",
   已备好: "Ready",
   尚未准备: "Not set up",
+  环境需要修复: "Environment needs repair",
   "仅 Windows": "Windows only",
   "准备中…": "Setting up…",
   更新环境: "Update environment",
