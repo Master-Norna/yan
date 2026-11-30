@@ -56,7 +56,7 @@ function mcpFormHtml(name) {
     `<label${full ? ' class="profile-full"' : ""}>${label}<input class="field wide" data-f="${key}" value="${escapeHtml(value ?? "")}" placeholder="${escapeHtml(hint)}" spellcheck="false" autocomplete="off"></label>`;
   const area = (label, key, value, hint) =>
     `<label class="profile-full">${label}<textarea class="field wide field-area" data-f="${key}" placeholder="${escapeHtml(hint)}" spellcheck="false">${escapeHtml(value)}</textarea></label>`;
-  const load = config.load || "auto";
+  const load = config.load === "lazy" ? "lazy" : "inline";
   const trustedReadOnly = field(
     t("受信只读工具"),
     "readOnlyTools",
@@ -68,7 +68,6 @@ function mcpFormHtml(name) {
       ? `${field(t("命令"), "command", config.command, t("npx、uvx、python，或程序的完整路径"))}${area(t("参数"), "args", (config.args || []).join("\n"), t("一行一个"))}${field(t("工作目录"), "cwd", config.cwd, t("可不填"))}${area(t("环境变量"), "env", pairs(config.env, "="), t("KEY=值，一行一个；令牌多放在这里"))}`
       : `${field(t("地址"), "url", config.url, "https://…/mcp")}${area(t("请求头"), "headers", pairs(config.headers, ": "), t("Authorization: Bearer …，一行一个"))}<label class="check profile-full"><input type="checkbox" data-f="sse"${/sse/i.test(config.type || "") ? " checked" : ""}>${t(`旧式 HTTP+SSE（未勾选时连接失败亦会自动回退）`)}</label>`
   }${field(t("单次最多等（秒）"), "timeout", config.timeout, t("默认 600"), false)}<div class="profile-cell" role="group" aria-label="${t(`交给模型`)}">${t(`交给模型`)}<div class="segmented">${[
-    ["auto", t("按多少定")],
     ["inline", t("逐件")],
     ["lazy", t("按需")]
   ]
@@ -227,7 +226,7 @@ function mcpFormConfig(form, previous) {
     ...rest,
     ...config,
     ...(seconds > 0 ? { timeout: seconds } : {}),
-    ...(chosen !== "auto" ? { load: chosen } : {}),
+    ...(chosen === "lazy" ? { load: chosen } : {}),
     ...(approve.length ? { autoApprove: approve } : {}),
     ...(trusted.length ? { readOnlyTools: trusted } : {}),
     ...(value("note") ? { note: value("note") } : {})
