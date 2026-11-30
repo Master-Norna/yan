@@ -32,11 +32,13 @@ function recoverConversation(conversation) {
 // 开页时收束一遍；别处正持有或仍等终稿的不算（见 syncLeases）。后台指令由随后调用的 rewatchBackground 重新监听。
 function recoverInterruptedMessages() {
   let changed = false;
-  for (const conversation of store.conversations)
-    if (!remoteBusy.has(conversation.id) && !busyHere(conversation.id) && !rewinding.has(conversation.id) && recoverConversation(conversation)) {
+  for (const conversation of store.conversations) {
+    if (remoteBusy.has(conversation.id) || busyHere(conversation.id) || rewinding.has(conversation.id)) continue;
+    if (recoverConversation(conversation)) {
       markDirty(conversation.id);
       changed = true;
     }
+  }
   if (changed) saveStore();
 }
 // 未收到真实租约回话，不把磁盘里的「生成中」当成孤儿；初次失败留给下一次报到重试。
