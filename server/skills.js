@@ -296,7 +296,8 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
       if (body.manual) lines.push(flag);
       next = head[1] + lines.join(eol) + head[3] + text.slice(head[0].length);
     } else next = body.manual ? `---${eol}${flag}${eol}---${eol}${eol}${text}` : text;
-    if (next !== text) await writeTextAtomic(file, next, undefined, () => fs.promises.readFile(file, "utf8").then(current => current === text));
+    if (next !== text)
+      await writeTextAtomic(file, next, undefined, () => fs.promises.readFile(file, "utf8").then(current => current === text));
     return { manual: !!body.manual };
   });
   // 删一份：整个目录连同附带的脚本与参考（页面先问过人）
