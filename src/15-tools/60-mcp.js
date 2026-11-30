@@ -255,10 +255,11 @@ function mcpDirectory(preset, lookup = false) {
 }
 /** @param {ToolContext} ctx */
 function mcpUnknown(server, tool, ctx) {
-  const allowed = mcpLazyServers(presetOf(ctx.conversation)).filter(name => mcp.servers[name]?.ok && mcpServerTools(name, ctx.lookup).length),
-    known = allowed.includes(server)
-      ? t`${server} 有：${mcpServerTools(server, ctx.lookup).map(t => t.name).join("、")}`
-      : t`已接入的服务：${allowed.join("、") || t("无")}`;
+  const preset = presetOf(ctx.conversation);
+  const allowed = mcpLazyServers(preset).filter(name => mcp.servers[name]?.ok && mcpServerTools(name, ctx.lookup).length);
+  const known = allowed.includes(server)
+    ? t`${server} 有：${mcpServerTools(server, ctx.lookup).map(t => t.name).join("、")}`
+    : t`已接入的服务：${allowed.join("、") || t("无")}`;
   return { ok: false, content: prompt("mcp.unknown", { server, tool, known }), display: "未找到" };
 }
 // 调一件：服务标了只读的径直跑；其余在「问而后行」里请示一声（配置 autoApprove 里列了的免问），另两档照跑
@@ -270,7 +271,8 @@ async function runMcpTool(step, server, tool, args, ctx) {
   const config = mcpConfigs()[server],
     spec = mcp.servers[server]?.tools?.find(item => item.name === tool);
   // 预设没挑这个服务：照着名字调来的也不跑
-  if (!config || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server }))) return mcpUnknown(server, tool, ctx);
+  if (!config || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server })))
+    return mcpUnknown(server, tool, ctx);
   const readOnlyAtStart = mcpReadOnly(spec, server);
   step.title ||= spec.title || tool;
   step.code = JSON.stringify(args, null, 2);
