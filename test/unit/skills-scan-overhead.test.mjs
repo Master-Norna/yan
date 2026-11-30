@@ -42,5 +42,8 @@ test("翻技能参考不枚举其它技能的附件目录", async t => {
   });
   assert.equal(status, 200);
   assert.equal(data.text, "reference");
-  assert.equal(fs.promises.readdir.mock.calls.some(call => call.arguments[0] === assets), false);
+  assert.equal(
+    fs.promises.readdir.mock.calls.some(call => call.arguments[0] === assets),
+    false
+  );
 });
