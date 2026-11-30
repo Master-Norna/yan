@@ -449,7 +449,7 @@ var YAN_EN = {
   尚无记忆: "No memory yet",
   "这一类的记忆将被移除，无法撤销；对话不受影响。": "This category will be removed. This can't be undone; chats are not affected.",
   "{0}没成，{1}：{2}": "{0} failed; {1}: {2}",
-  这一步照规则办: "this step follows the rules",
+  这一步未执行: "this step was not executed",
   超时: "timed out",
   审查模型没给出准或驳: "the review model gave neither approve nor deny",
   "{0} 类 · {1} 字": "{0} {0|category|categories} · {1} characters",

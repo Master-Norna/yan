@@ -1,5 +1,5 @@
 // 言 · 审查：审而后行里，规则标疑的那一步交「专司」里另配的审查模型照用户的原话再判（学 Claude Code 的 auto 模式）。
-// 没开审查、或档位不是审而后行，一切照旧（规则拦的回绝，没拦的照做）；审查出错也退回这样，最坏不比没开差。
+// 没开审查、或档位不是审而后行，一切照旧；已送审的步骤若审查出错，不把未知当成准许。
 // 标疑的几类：指令被宽的沙箱或审查规则拦下的；指令本身把东西送出去（HTTP 上传、git push、gh 的写、远程复制、
 // 发布包、写网络共享——见 server/sandbox.js 的 egressOf）；往外发、网址里带着一长串用户没给过的参数，或带着内容 POST 出去的；
 // 要连本机与内网地址的（桥接先拒，见 bridgePrivate）；改 MCP 配置的（那一栏写的是命令与参数，往后会起本机进程）；
@@ -176,7 +176,7 @@ function insideSkills(raw, conversation) {
   return `${normalizeWorkPath(full).toLowerCase()}/`.startsWith(`${normalizeWorkPath(skills).toLowerCase()}/`);
 }
 
-/** 交审查模型判：准即返回 null 照做（step.reviewed 记下，带 kind 供同类外发计数），驳即交回结果。出错退回没开审查时的样子 @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx @param {{ why: string, kind?: string, label?: string }} flag */
+/** 交审查模型判：准即返回 null 照做（step.reviewed 记下，带 kind 供同类外发计数），驳即交回结果。出错不执行标疑的步骤 @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx @param {{ why: string, kind?: string, label?: string }} flag */
 async function reviewGate(step, args, ctx, flag) {
   const key = `${ctx.assistant.id}|${step.scope || ""}`,
     tally = reviewTally.get(key) || { streak: 0, total: 0 };
@@ -188,9 +188,13 @@ async function reviewGate(step, args, ctx, flag) {
     verdict = await askReviewer(step, args, ctx, flag);
   } catch (error) {
     if (error.name === "AbortError" && ctx.signal.aborted) throw error;
-    // 审查实际没在把关：弹一句，人才知道这一步是照规则过的
+    // 审查实际没在把关：不能把未取得裁决当作准许，尤其是没有桥接二次筛查的外发。
     dutyFailed("review", error);
-    return null;
+    return {
+      ok: false,
+      content: prompt("review.denied", { why: "审查暂不可用，未执行标疑的操作" }),
+      display: "审查未准"
+    };
   }
   dutyOk("review");
   if (verdict.ok) {
@@ -297,7 +301,7 @@ async function askReviewer(step, args, ctx, flag) {
       ).trim();
   if (reviewWord(await ask(prompt("review.quick"), 1500)).startsWith("准")) return { ok: true, why: "" };
   const said = reviewWord(await ask(prompt("review.reason"), 3000));
-  // 首字既不是准也不是驳（写空了、答非所问）：当审查出错，退回照规则，不拿它当驳
+  // 首字既不是准也不是驳（写空了、答非所问）：当审查出错，不拿它当准或驳
   if (!/^[准驳]/.test(said)) throw Error("审查模型没给出准或驳");
   return { ok: said.startsWith("准"), why: said.replace(/^[准驳][\s*_`"'：:，,。.、」』”’】\])）]*/, "").slice(0, 120) };
 }
