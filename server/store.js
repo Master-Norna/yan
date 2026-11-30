@@ -242,6 +242,7 @@ module.exports = function createStore({
       ids = new Set();
     if (!fs.existsSync(file)) return ids;
     const config = parseJsonText(fs.readFileSync(file, "utf8"));
+    if (!config || typeof config !== "object" || Array.isArray(config)) throw Error("配置读不出来");
     for (const draft of Object.values(config?.drafts || {}))
       for (const attachment of draft?.attachments || []) if (attachment?.id) ids.add(String(attachment.id));
     return ids;
