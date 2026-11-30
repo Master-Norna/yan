@@ -26,8 +26,6 @@ test("MCP 改名随预设迁移，删除不让同名新服务承接旧白名单"
   syncPresetMcpReferences({ next: {} }, {});
   assert.deepEqual(store.settings.presets[0].mcp, ["builtin"]);
   syncPresetMcpReferences({}, { next: {} });
-  assert.deepEqual(
-    store.settings.presets.map(preset => preset.mcp),
-    [["builtin"], null, []]
-  );
+  const references = store.settings.presets.map(preset => preset.mcp);
+  assert.deepEqual(references, [["builtin"], null, []]);
 });
