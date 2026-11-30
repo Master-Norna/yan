@@ -200,19 +200,24 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
   const handleDelete = route(
     async body => {
       const dir = home(),
-        keep = referenced();
+        keep = referenced(),
+        kept = [];
       let removed = 0;
       for (const value of Array.isArray(body.ids) ? body.ids : [body.id]) {
-        if (!ID.test(String(value || "")) || keep.has(String(value))) continue;
-        const id = String(value),
-          raw = rawFileOf(dir, id, readMeta(dir, id));
+        if (!ID.test(String(value || ""))) continue;
+        const id = String(value);
+        if (keep.has(id)) {
+          kept.push(id);
+          continue;
+        }
+        const raw = rawFileOf(dir, id, readMeta(dir, id));
         if (raw) fs.rmSync(path.join(dir, raw), { force: true });
         if (fs.existsSync(path.join(dir, `${id}.json`))) {
           fs.rmSync(path.join(dir, `${id}.json`), { force: true });
           removed += 1;
         }
       }
-      return { removed };
+      return { removed, ...(kept.length ? { kept } : {}) };
     },
     error => `附件未能删除：${errorText(error, 200)}`
   );
