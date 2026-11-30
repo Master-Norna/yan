@@ -61,13 +61,14 @@ function presetsSettingsHtml() {
 /** @param {Preset} preset */
 function presetCardHtml(preset) {
   const profile = profiles().find(p => p.id === preset.profileId),
+    active = presetOf(currentConversation())?.id === preset.id,
     groups = preset.tools ? preset.tools.map(id => TOOL_GROUPS[id]).filter(Boolean) : null,
     parts = [
       groups ? (groups.length ? t`工具：${groups.join("、")}` : t("不带工具")) : t("工具全给"),
-      preset.mcp ? (preset.mcp.length ? `MCP：${preset.mcp.join("、")}` : t("不接 MCP")) : ""
+      preset.mcp ? (preset.mcp.length ? `MCP：${preset.mcp.join("、")}` : t("不接 MCP")) : t("MCP 全给")
     ].filter(Boolean);
   const first = preset.prompt.trim().split("\n")[0] || t("（未写提示词）");
-  return `<div class="card" data-preset-card="${escapeHtml(preset.id)}"><div class="card-head"><span class="card-name">${escapeHtml(preset.name)}</span>${profile ? `<span class="card-tag">${escapeHtml(profile.name)}</span>` : ""}${preset.policy ? `<span class="card-tag">${policyName(preset.policy)}</span>` : ""}<span class="card-state"></span><span class="card-actions"><button type="button" class="outline-btn" data-preset-action="edit">${t(`编辑`)}</button><button type="button" class="outline-btn" data-preset-action="use">${t(`选用`)}</button></span></div><div class="card-note" title="${escapeHtml(preset.prompt)}">${escapeHtml(first.slice(0, 120))}</div><div class="card-sub">${escapeHtml(parts.join(" · "))}</div></div>`;
+  return `<div class="card" data-preset-card="${escapeHtml(preset.id)}"><div class="card-head"><span class="card-name">${escapeHtml(preset.name)}</span>${profile ? `<span class="card-tag">${escapeHtml(profile.name)}</span>` : ""}${preset.policy ? `<span class="card-tag">${policyName(preset.policy)}</span>` : ""}<span class="card-state${active ? " ok" : ""}">${active ? t("已选用") : ""}</span><span class="card-actions"><button type="button" class="outline-btn" data-preset-action="edit">${t(`编辑`)}</button><button type="button" class="outline-btn" data-preset-action="copy">${t("复制")}</button><button type="button" class="outline-btn" data-preset-action="use">${t(`选用`)}</button></span></div><div class="card-note" title="${escapeHtml(preset.prompt)}">${escapeHtml(first.slice(0, 120))}</div><div class="card-sub">${escapeHtml(parts.join(" · "))}</div></div>`;
 }
 /** @param {Preset} preset */
 function presetFormHtml(preset) {
@@ -85,19 +86,24 @@ function presetFormHtml(preset) {
     ["review", t("审而后行")],
     ["auto", t("径行")]
   ];
-  return `<div class="card editing" data-preset-card="${escapeHtml(preset.id)}"><div class="profile-grid"><label class="profile-full">${t(`名称`)}<input class="field wide" data-preset-field="name" value="${escapeHtml(preset.name)}" maxlength="24"></label><label class="profile-full">${t(`提示词`)}<textarea class="field wide field-area preset-prompt" data-preset-field="prompt" placeholder="${t(`所任何职、所司何事、答以何种风格；列于系统提示之首`)}" spellcheck="false">${escapeHtml(preset.prompt)}</textarea></label><div class="profile-cell">${t(`模型`)}<select class="field wide select" data-preset-field="profileId" aria-label="${t(`模型`)}"><option value="">${t(`沿用当前模型`)}</option>${profiles()
+  return `<div class="card editing" data-preset-card="${escapeHtml(preset.id)}"><div class="profile-grid"><label class="profile-full">${t(`名称`)}<input class="field wide" data-preset-field="name" value="${escapeHtml(preset.name)}" maxlength="24"></label><label class="profile-full">${t(`提示词`)}<textarea class="field wide field-area preset-prompt" data-preset-field="prompt" placeholder="${t(`所任何职、所司何事、答以何种风格；列于系统提示之首`)}" spellcheck="false">${escapeHtml(preset.prompt)}</textarea></label><div class="profile-cell" title="${t("模型与指令权限在选用时应用，不追改旧对话")}">${t(`模型`)}<select class="field wide select" data-preset-field="profileId" aria-label="${t(`模型`)}"><option value="">${t(`沿用当前模型`)}</option>${profiles()
     .map(p => `<option value="${escapeHtml(p.id)}"${p.id === preset.profileId ? " selected" : ""}>${escapeHtml(p.name)}</option>`)
     .join(
       ""
-    )}</select></div><div class="profile-cell" role="group" aria-label="${t(`指令权限`)}">${t(`指令权限`)}<div class="segmented">${policies.map(([value, label]) => `<button type="button" data-preset-policy="${value}" class="${preset.policy === value ? "active" : ""}">${label}</button>`).join("")}</div></div><div class="profile-full"><span class="preset-label">${t(`工具`)}</span>${checks("tool", Object.entries(TOOL_GROUPS), preset.tools)}</div>${
+    )}</select></div><div class="profile-cell" role="group" aria-label="${t(`指令权限`)}" title="${t("模型与指令权限在选用时应用，不追改旧对话")}">${t(`指令权限`)}<div class="segmented">${policies.map(([value, label]) => `<button type="button" data-preset-policy="${value}" class="${preset.policy === value ? "active" : ""}">${label}</button>`).join("")}</div></div><div class="profile-full"><span class="preset-label" title="${t("全勾选也包含日后新增的项目")}">${t(`工具`)}</span>${checks("tool", Object.entries(TOOL_GROUPS), preset.tools)}</div>${
     servers.length
-      ? `<div class="profile-full"><span class="preset-label">${t(`MCP 服务`)}</span>${checks(
+      ? `<div class="profile-full"><span class="preset-label" title="${t("全勾选也包含日后新增的项目")}">${t(`MCP 服务`)}</span>${checks(
           "mcp",
           servers.map(name => [name, name]),
           preset.mcp
         )}</div>`
       : ""
   }</div><div class="card-form-foot"><button type="button" class="outline-btn" data-preset-action="done">${t(`完成`)}</button><button type="button" class="outline-btn" data-preset-action="use">${t(`选用`)}</button><button type="button" class="danger-btn" data-preset-action="delete">${t(`删除`)}</button></div></div>`;
+}
+// 复制配置而不复制身份，白名单各自独立；新卡接着走已有编辑入口。
+/** @param {Preset} preset */
+function duplicatePreset(preset) {
+  return normalizePreset({ ...preset, id: uid(), name: `${preset.name.slice(0, 24 - t("复制").length - 3)} · ${t("复制")}` });
 }
 function policyName(policy) {
   return { ask: t("问而后行"), review: t("审而后行"), auto: t("径行") }[policy] || "";
@@ -149,6 +155,12 @@ function bindPresetEvents() {
     }
     const action = button.dataset.presetAction;
     if (action === "edit") presetEditing = preset.id;
+    if (action === "copy") {
+      const copy = duplicatePreset(preset);
+      store.settings.presets.push(copy);
+      presetEditing = copy.id;
+      saveStore();
+    }
     if (action === "done") presetEditing = null;
     if (action === "use") {
       selectPreset(preset.id);

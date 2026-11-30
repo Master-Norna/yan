@@ -142,13 +142,8 @@ function presetAllows(preset, tool) {
   if (tool.server) return !preset.mcp || preset.mcp.includes(tool.server);
   return !tool.group || !preset.tools || preset.tools.includes(tool.group);
 }
-/**
- * 跑一步：先把参数理顺（见 01-arguments.js），讲不通的原样告诉模型错在哪；理顺了交给那件工具
- * @param {Step} step
- * @param {ToolContext} ctx
- * @returns {Promise<ToolOutcome>}
- */
-async function runTool(step, ctx) {
+/** @param {Step} step @param {ToolContext} ctx @returns {ToolOutcome|null} */
+function toolAccessDenied(step, ctx) {
   const tool = TOOLS.get(step.name);
   if (!tool?.run) return { ok: false, content: t`未知工具 ${step.name}`, display: "未知工具" };
   // 没交给它的工具，它也可能照着名字调（旁注只查不改、预设只挑了几组、帮手拿不到只给主模型的）：给哪些就只认哪些
@@ -156,8 +151,23 @@ async function runTool(step, ctx) {
     return step.scope && tool.mainOnly
       ? { ok: false, content: t`${step.name} 只有主模型可用；需要它做的事写进回报里，由主模型决定。`, display: "帮手无权" }
       : { ok: false, content: t`此处没有提供 ${step.name}，只能用这一轮给出的工具。`, display: "此处未提供" };
+  // 作答途中预设改了：这一步还在旧工具表里，但已不属于当前预设，不再执行。
+  if (ctx.conversation && !presetAllows(presetOf(ctx.conversation), tool))
+    return { ok: false, content: t`${step.name} 所在的工具组已不在当前预设里，这一步不再执行。`, display: "预设已改" };
   if (ctx.offeredMcp?.has(step.name) && ctx.offeredMcp.get(step.name) !== tool.mcpIdentity)
     return { ok: false, content: t("MCP 工具定义已变，请重新发送这一问以刷新清单。"), display: "工具已变" };
+  return null;
+}
+/**
+ * 跑一步：先把参数理顺（见 01-arguments.js），讲不通的原样告诉模型错在哪；理顺了交给那件工具
+ * @param {Step} step
+ * @param {ToolContext} ctx
+ * @returns {Promise<ToolOutcome>}
+ */
+async function runTool(step, ctx) {
+  const denied = toolAccessDenied(step, ctx);
+  if (denied) return denied;
+  const tool = TOOLS.get(step.name);
   const parsed = parseToolArguments(step.arguments);
   if (!parsed.ok)
     return {
@@ -196,6 +206,8 @@ async function runTool(step, ctx) {
     if (tool.writes && !ctx.lookup && !(tool.name === "run_command" && isReadOnlyCommand(args.command))) await checkpointBefore(ctx);
     // 上面几处都要等（接回行迹、跑守的测试、审查、记检查点），等的工夫里点了「止」就到此为止，不再动手
     ctx.signal.throwIfAborted();
+    const revoked = toolAccessDenied(step, ctx);
+    if (revoked) return revoked;
     if (tool.mcpIdentity && TOOLS.get(step.name)?.mcpIdentity !== tool.mcpIdentity)
       return { ok: false, content: t("MCP 工具定义已变，请重新发送这一问以刷新清单。"), display: "工具已变" };
     if (step.effect) unsettledEffects.add(step);
@@ -275,7 +287,9 @@ async function runSteps(
       key = toolCacheKey(step),
       cached = key ? toolCache.get(key) : null;
     let outcome;
-    if (cached) {
+    const denied = cached ? toolAccessDenied(step, ctx) : null;
+    if (denied) outcome = denied;
+    else if (cached) {
       Object.assign(step, structuredClone(cached.presentation));
       step.cached = true;
       outcome = structuredClone(cached.outcome);

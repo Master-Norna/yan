@@ -46,6 +46,11 @@ test("看：列服务与状态，密钥遮着", async () => {
   assert.ok(!out.content.includes("sk-live"), "密钥不露出来");
 });
 
+test("mcp_config 归入指令与文件组，预设不勾这一组就不给", () => {
+  const { f } = setup({});
+  assert.equal(f.TOOLS.get("mcp_config").group, "work");
+});
+
 test("看：一个服务都没有时给出写法", async () => {
   const { f } = setup({});
   const out = await run(f, {});
@@ -127,4 +132,21 @@ test("MCP 结果同时含说明与结构化内容时保留数据，已有同一 
   const json = '{"total":3}';
   assert.equal(mcpResultText({ content: [{ type: "text", text: json }], structuredContent }), json);
   assert.equal(mcpResultText({ content: [], structuredContent: false }), "false");
+});
+
+test("权限名单必须是数组；内置游目身份不能由外部配置占用", async () => {
+  const { f } = setup({ a: { url: "https://a" } });
+  for (const servers of [
+    { a: { autoApprove: "write_note" } },
+    { a: { readOnlyTools: "read" } },
+    { a: { args: "server.js" } },
+    { a: { timeout: -1 } },
+    { a: { url: "file:///tmp/mcp" } },
+    { a: { command: "node" } },
+    { 游目: { url: "https://a" } },
+    { fake: { url: "https://a", stage: {} } }
+  ]) {
+    assert.equal((await run(f, { servers })).ok, false);
+    assert.deepEqual(f.store.settings.mcpServers, { a: { url: "https://a" } });
+  }
 });
