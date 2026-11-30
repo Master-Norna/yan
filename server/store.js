@@ -178,7 +178,7 @@ module.exports = function createStore({
   );
   // 把 from 目录里的东西逐层拷进 to：已有的同名文件不覆盖（新根里的为准），返回拷了几个文件、哪些正被占用没拷。skip 里的名字（只看顶层）不拷。
   // 不用 fs.cpSync：Node 22 在 Windows 上拿它拷中文路径会把目录名拷成乱码、进程随之崩掉。
-  // 被占用的跳过、不让整次作废：游目的浏览器开着时，它目录里的锁与库文件拷不动
+  // 只允许游目被占用的文件跳过：核心数据复制失败时不提交迁移。
   function copyInto(from, to, skip = new Set()) {
     const busy = [];
     if (!from || !fs.existsSync(from) || path.resolve(from).toLowerCase() === path.resolve(to).toLowerCase()) return { count: 0, busy };
@@ -196,16 +196,27 @@ module.exports = function createStore({
             fs.copyFileSync(a, b);
             count += 1;
           } catch (error) {
-            if (!["EBUSY", "EPERM", "EACCES"].includes(error.code)) throw error;
-            busy.push(path.relative(from, a));
+            const relative = path.relative(from, a);
+            if (relative.split(path.sep)[0] !== "游目" || !["EBUSY", "EPERM", "EACCES"].includes(error.code)) throw error;
+            busy.push(relative);
           }
       }
     };
     walk(from, to, true);
     return { count, busy };
   }
+  // 尚未保存过配置的根可能只有初始化目录和本地环境；这两处都没有核心数据时，切回不必搬任何文件。
+  function freshShell(dir) {
+    if (!fs.existsSync(dir)) return true;
+    const names = new Set(["对话", "卷宗", "附件", "工作", "技能"]);
+    return fs.readdirSync(dir, { withFileTypes: true }).every(entry => {
+      if (!entry.isDirectory()) return false;
+      if (entry.name === "环境") return true;
+      return names.has(entry.name) && fs.readdirSync(path.join(dir, entry.name)).length === 0;
+    });
+  }
   // 换位置：parent 本身是 .yan 就用它，否则取其下的 .yan。有配置文件就接用，不合并旧根；
-  // 否则复制旧根，已有同名文件不覆盖。旧处留着（可自行删去）；未设 YAN_HOME 时用位置条子记住新根。
+  // 否则拷到同级暂存目录，完成后改名；非空无配置且并非两处空壳时拒绝接用。旧处留着；未设 YAN_HOME 时用位置条子记住新根。
   // 从忙态检查到换好根全程同步，环境作业不能插进来。
   const handleMove = scopedRoute(
     body => {
@@ -227,10 +238,20 @@ module.exports = function createStore({
       const adoptedConfig = readConfig(path.join(next, CONFIG_FILE)),
         existing = adoptedConfig.config !== null;
       let locked = [];
-      if (!existing) {
-        fs.mkdirSync(next, { recursive: true });
-        // 环境不拷：虚拟环境里记着绝对路径，搬过去就坏了；到新处重新准备
-        ({ busy: locked } = copyInto(root, next, new Set(["位置.json", "环境"])));
+      const emptyShells = !existing && fs.existsSync(next) && freshShell(root) && freshShell(next);
+      if (!existing && !emptyShells) {
+        // 不把尚未拷全的配置暴露在目标路径。空目标可接用；非空而无配置的目录不贸然覆盖。
+        if (fs.existsSync(next) && fs.readdirSync(next).length) throw Error("目标存储目录非空且没有配置，请选空目录");
+        fs.mkdirSync(path.dirname(next), { recursive: true });
+        const stage = fs.mkdtempSync(path.join(path.dirname(next), ".yan-move-"));
+        try {
+          // 环境不拷：虚拟环境里记着绝对路径，搬过去就坏了；到新处重新准备
+          ({ busy: locked } = copyInto(root, stage, new Set(["位置.json", "环境"])));
+          if (fs.existsSync(next)) fs.rmdirSync(next);
+          fs.renameSync(stage, next);
+        } finally {
+          fs.rmSync(stage, { recursive: true, force: true });
+        }
       }
       const previous = root;
       try {
