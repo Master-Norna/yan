@@ -22,7 +22,10 @@ test("卷宗换根：旧请求及排队请求都不能接手新根列表", async
   f.reset();
   assert.equal(f.entries(), null);
   const next = f.refreshArchive();
-  assert.deepEqual(requests.map(request => request.root), ["old", "new"]);
+  assert.deepEqual(
+    requests.map(request => request.root),
+    ["old", "new"]
+  );
   requests[1].resolve({ entries: [{ path: "new.txt" }] });
   await next;
   requests[0].resolve({ entries: [{ path: "old.txt" }] });
