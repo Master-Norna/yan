@@ -39,6 +39,8 @@ defineTool({
     }
     // 用户可能在请示条上把这一段对话切成了径行：执行前再取一次，不沿用旧档位
     policy = commandPolicyOf(conversation);
+    const revoked = toolAccessDenied(step, ctx);
+    if (revoked) return revoked;
     // 前台的带上 ticket：等满 timeout、或有话要递（见 releaseForeground），桥接就把它转入后台接着跑，回话里带 handedOff
     // 旁注不带：等满 timeout 就作罢，不转后台（后台结束要叫醒的是正文那一答）
     const ticket = background || ctx.lookup ? undefined : `${step.id}-${uid().slice(0, 6)}`;
