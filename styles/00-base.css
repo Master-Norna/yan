@@ -336,7 +336,7 @@ body {
 .bridge-gate {
   display: none;
 }
-:root[data-bridge="waiting"] .bridge-gate {
+:root:is([data-bridge="waiting"], [data-bridge="failed"]) .bridge-gate {
   position: fixed;
   z-index: var(--z-gate);
   inset: 0;

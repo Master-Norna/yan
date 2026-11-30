@@ -16,12 +16,13 @@ function streamReply(conversation, assistant, profile, options = {}) {
  */
 async function runStreamReply(conversation, assistant, profile, { resume = false } = {}) {
   // queue 是这一答的收件口：用户的补言（user）与帮手、后台指令及定时的回报（report）
-  /** @type {{ controller: AbortController, assistantId: string, label: string, profile: Profile, queue: Array<{ user?: Message, step: Step, report?: string }>, round: AbortController|null, reading: boolean, roundStart: number, steerTimer: number, promptTokens: number }} */
+  /** @type {{ controller: AbortController, assistantId: string, label: string, profile: Profile, readDocument: boolean, queue: Array<{ user?: Message, step: Step, report?: string }>, round: AbortController|null, reading: boolean, roundStart: number, steerTimer: number, promptTokens: number }} */
   const job = {
     ...createRoundInbox(),
     assistantId: assistant.id,
     label: "",
     profile,
+    readDocument: false,
     // 作答中的上下文计数：每轮先估算，接口报了提示用量再校正（见 30-rounds.js 与 18-outline.js）。
     promptTokens: 0
   };
@@ -101,6 +102,7 @@ async function runStreamReply(conversation, assistant, profile, { resume = false
     releaseQuota = reserveTokens(profile, estimateTokens(history) + (Number(profile.maxTokens) || 8192));
     if (profile.tools !== false) await Promise.all([mcpForTurn(), refreshSkills()]);
     const tools = profile.tools !== false ? toolDefinitions(conversation, { profile }) : null;
+    job.readDocument = !!tools?.some(tool => tool.function.name === "read_document");
     const memory = new Map();
     const overrides = {
       systemPrompt: systemPrompt(conversation, tools, { memory }),
