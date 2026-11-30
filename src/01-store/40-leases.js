@@ -208,6 +208,8 @@ async function followConversations(ids, released, finishRelease = _id => true) {
   // 别处松了手（写完、关页、崩了）：刚接手过来的这些对话里还记着「在等」的后台指令由这边重新等上，
   // 结束时会叫醒、寄回报。只在开页时挂一次的话，多页接手后长任务做完就没人叫醒了（见 rewatchBackground）
   rewatchBackground();
+  // 到点补读还要分辨「确知没有」与「读不出」，不能只看跟读后留在内存里的副本。
+  return data;
 }
 /** 这边跟着看、别处正作答：只看不动 */
 function runningElsewhere(id = currentId) {

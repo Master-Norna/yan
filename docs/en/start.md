@@ -36,6 +36,10 @@ Yan does not add signing or notarization to this package. If a recent macOS vers
 
 If an older bridge is still running on the same port after you update the portable package, the new version asks you to quit it and retry. It does not open the old page or interrupt running tasks. The same goes for the same version on a different storage location.
 
+## After updating
+
+Once the updated bridge is running, refresh any Yan tabs left open from before the update. Older pages may not show a refresh notice when they reconnect; there is no need to wait for one.
+
 ## Packaging
 
 The working tree must be clean, untracked files included; commit or clean up first — staged changes still count — so uncommitted content cannot enter a release package. Run `npm run pack` in the repository. It builds `dist/yan-<version>-win-x64.zip` or `dist/yan-<version>-mac-arm64.zip` for the host automatically. Windows uses the system's `curl.exe`, `tar.exe` and .NET Framework 4 `csc.exe`; the launcher source is `pack/launcher.cs` and its icon `pack/icon.ico` is drawn from `web/icon.svg`. macOS uses the system's `ditto` to make the ZIP and preserve executable permissions and symlinks.
