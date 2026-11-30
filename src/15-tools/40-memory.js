@@ -24,6 +24,9 @@ defineTool({
         display: "记忆已变化"
       };
     }
+    if (!memoryFormatOk(cleanMemoryText(args.text))) {
+      return { ok: false, content: "每条记忆用【标题】开头，接正文；空串仍是删去此类。未写入，请整理格式后重试。", display: "未写入" };
+    }
     const did = writeMemory(category, args.text);
     memoryUpdates?.set(category, memoryStamp(memoryOf(category)));
     let flushed = true;
@@ -68,8 +71,33 @@ defineTool({
   }
 });
 
-// 翻记忆、忘却已撤（记忆整份带在系统提示里；删一类即 remember 写空）：只留画法，旧对话的行迹里那几步照样有名字
-defineTool({ name: "recall", group: "memory", label: t("翻记忆"), offer: false });
+// 翻记忆复用原登记及行迹画法；按标题翻片段，按类翻全文才能作为整类覆盖的依据。
+defineTool({
+  name: "recall",
+  group: "memory",
+  label: t("翻记忆"),
+  mainOnly: true,
+  lookup: true,
+  parallel: true,
+  offer: ctx => memoryOn(ctx.conversation) && store.memory.items.length > 0,
+  run(step, args, { conversation, memoryUpdates }) {
+    if (!memoryOn(conversation)) return { ok: false, content: "记忆已关闭。", display: "未读取" };
+    const category = cleanMemoryCategory(args.category),
+      title = String(args.title || "").trim(),
+      item = memoryOf(category);
+    step.title = title ? category + " · " + title : category;
+    if (!item) return { ok: false, content: "没有这类记忆。", display: "未找到" };
+    if (!title) {
+      memoryUpdates?.set(category, memoryStamp(item));
+      return { ok: true, content: "「" + category + "」\n" + item.text, display: "" };
+    }
+    const hits = memoryEntries(item.text).filter(entry => entry.title === title);
+    return hits.length
+      ? { ok: true, content: hits.map(entry => entry.text).join("\n\n"), display: "" }
+      : { ok: false, content: "没有这个标题，请按类翻阅。", display: "未找到" };
+  }
+});
+// 忘却旧行迹仍有画法，删一类只走 remember 写空。
 defineTool({ name: "forget", group: "memory", label: t("忘却"), offer: false });
 
 // 查旧谈：同一工作目录的执事对话排在前面，其余按新近
