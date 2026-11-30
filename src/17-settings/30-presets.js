@@ -11,7 +11,8 @@ let pendingPresetPolicy = "";
 /** @param {Conversation|null} conversation @returns {Preset|null} */
 function presetOf(conversation) {
   // 还没发出的新对话：从组首「＋」来且组带了预设的，用组的
-  const id = conversation ? conversation.presetId || "" : pendingPresetId ?? (pendingGroup()?.presetId || store.settings.presetId);
+  let id = conversation?.presetId || "";
+  if (!conversation) id = pendingPresetId ?? (pendingGroup()?.presetId || store.settings.presetId);
   return (id && store.settings.presets.find(preset => preset.id === id)) || null;
 }
 function pendingCommandPolicy() {
