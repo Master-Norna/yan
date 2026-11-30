@@ -89,7 +89,7 @@ function renderClepsydra() {
   const button = host.querySelector(".clepsydra-btn"),
     panel = host.querySelector(".clepsydra-list"),
     oldest = Math.min(...list.map(item => item.started), now);
-  host.querySelector("svg").innerHTML = list.length ? clepsydraInk(clepsydraAge(now - oldest)) : "";
+  setHtmlIfChanged(host.querySelector("svg"), list.length ? clepsydraInk(clepsydraAge(now - oldest)) : "");
   host.querySelector(".clepsydra-n").textContent = list.length > 1 ? String(list.length) : "";
   host.classList.toggle("counted", list.length > 1);
   button.setAttribute("aria-label", t`候 ${list.length} 条`);

@@ -94,9 +94,57 @@ function renderHistory() {
             : "";
     return `<div class="history-item ${c.id === currentId ? "active" : ""} ${running ? "is-running" : ""} ${c.unread ? "has-unread" : ""}" data-conversation="${escapeHtml(c.id)}" draggable="true"><button class="history-open" title="${escapeHtml(c.title)}">${escapeHtml(c.title)}</button>${state}<span class="history-tools"><button class="history-tool history-more" data-history-action="menu" title="${t(`更多`)}" aria-label="${t(`更多`)}" aria-haspopup="menu">⋯</button></span></div>`;
   };
+  const itemPart = c => {
+    const html = item(c),
+      renaming = renamingKey === `chat:${c.id}`;
+    return {
+      key: `chat:${c.id}`,
+      sig: renaming ? `rename:${c.id}:${c.title}` : html,
+      html: () => html,
+      paint: (el, created) => {
+        if (created || renaming) return;
+        const fresh = elementFrom(html);
+        el.className = fresh.className;
+        if (el.innerHTML !== fresh.innerHTML) el.innerHTML = fresh.innerHTML;
+      }
+    };
+  };
+  const groupNodePart = (node, groupKey, headerHtml, fold, here, shown) => {
+    const renaming = renamingKey === groupKey,
+      headSig = renaming ? `rename:${groupKey}` : headerHtml;
+    return {
+      key: groupKey,
+      sig: `${fold ? 1 : 0}|${here ? 1 : 0}|${headSig}`,
+      always: true,
+      html: () =>
+        `<div class="history-repo-group${node.kind === "set" ? " is-set" : ""}${fold ? " collapsed" : ""}${here ? " holds-current" : ""}" ${node.kind === "set" ? `data-group="${escapeHtml(node.group.id)}"` : `data-repo="${escapeHtml(node.dir)}"`}>${headerHtml}${shown.length ? `<div class="history-repo-items">${shown.map(c => item(c)).join("")}</div>` : ""}</div>`,
+      paint: (el, created) => {
+        if (created) return;
+        el.classList.toggle("collapsed", fold);
+        el.classList.toggle("holds-current", here);
+        const head = /** @type {any} */ (el.firstElementChild);
+        if (head && head._headSig !== headSig) {
+          const freshHead = elementFrom(headerHtml);
+          if (freshHead && head.innerHTML !== freshHead.innerHTML) head.innerHTML = freshHead.innerHTML;
+          head._headSig = headSig;
+        }
+        let itemsBox = el.querySelector(":scope > .history-repo-items");
+        if (!shown.length) {
+          if (itemsBox) itemsBox.remove();
+          return;
+        }
+        if (!itemsBox) {
+          itemsBox = document.createElement("div");
+          itemsBox.className = "history-repo-items";
+          el.append(itemsBox);
+        }
+        syncList(itemsBox, shown.map(itemPart));
+      }
+    };
+  };
   // 「工」组：印文是「工」，名字默认取目录末段（「⋯」→ 改名只改这里显示的字，真实目录见悬停）；
   // 组首右侧「＋」在此目录另起一纸、「⋯」改名与删除；两处组首同一套画法，只是数据源不同（目录由对话的 workdir 派生）
-  const repoHtml = node => {
+  const repoPart = node => {
     const title = workdirTitle(node.dir),
       fold = collapsed.has(node.dir) && !query,
       shown = fold ? [] : [...node.items].sort(compareHistoryMembers),
@@ -106,11 +154,12 @@ function renderHistory() {
       name = renaming
         ? `<input class="history-rename group-rename" value="${escapeHtml(title)}" maxlength="40" aria-label="${t(`组名`)}">`
         : `<span class="history-repo-name">${escapeHtml(title)}</span>`;
-    return `<div class="history-repo-group${fold ? " collapsed" : ""}${here ? " holds-current" : ""}" data-repo="${escapeHtml(node.dir)}"><div class="history-repo-head"><div role="button" tabindex="0" class="history-repo" data-repo-toggle="${escapeHtml(node.dir)}" title="${escapeHtml(node.dir)}\n${fold ? t("展开") : t("收起")}" aria-expanded="${fold ? "false" : "true"}"><span class="repo-seal" aria-hidden="true">${t(`工`)}</span>${name}<small>${node.items.length}${fold && running ? t` · ${running} 生成中` : ""}</small><span class="repo-caret" aria-hidden="true">›</span></div><button type="button" class="history-tool repo-new" data-history-workdir="${escapeHtml(node.dir)}" title="${t(`在此目录新建`)}">＋</button><button type="button" class="history-tool repo-new repo-more" data-repo-menu="${escapeHtml(node.dir)}" title="${t(`更多`)}" aria-label="${t(`更多`)}" aria-haspopup="menu">⋯</button></div>${shown.length ? `<div class="history-repo-items">${shown.map(c => item(c)).join("")}</div>` : ""}</div>`;
+    const headerHtml = `<div class="history-repo-head"><div role="button" tabindex="0" class="history-repo" data-repo-toggle="${escapeHtml(node.dir)}" title="${escapeHtml(node.dir)}\n${fold ? t("展开") : t("收起")}" aria-expanded="${fold ? "false" : "true"}"><span class="repo-seal" aria-hidden="true">${t(`工`)}</span>${name}<small>${node.items.length}${fold && running ? t` · ${running} 生成中` : ""}</small><span class="repo-caret" aria-hidden="true">›</span></div><button type="button" class="history-tool repo-new" data-history-workdir="${escapeHtml(node.dir)}" title="${t(`在此目录新建`)}">＋</button><button type="button" class="history-tool repo-new repo-more" data-repo-menu="${escapeHtml(node.dir)}" title="${t(`更多`)}" aria-label="${t(`更多`)}" aria-haspopup="menu">⋯</button></div>`;
+    return groupNodePart(node, node.dir, headerHtml, fold, here, shown);
   };
   // 分组：画法同「工」组，印文是「集」；组首右侧「＋」在此组另起一段、「⋯」改名、打开组的设置或解散；改名时组名换成输入框。
   // 对话可拖到组上移入、拖到组外移出（见 24-groups.js）
-  const setHtml = node => {
+  const setPart = node => {
     const { group } = node,
       key = `group:${group.id}`,
       fold = collapsed.has(key) && !query,
@@ -121,18 +170,36 @@ function renderHistory() {
     const name = renaming
       ? `<input class="history-rename group-rename" value="${escapeHtml(group.name)}" maxlength="40" aria-label="${t(`分组改名`)}">`
       : `<span class="history-repo-name">${escapeHtml(group.name)}</span>`;
-    return `<div class="history-repo-group is-set${fold ? " collapsed" : ""}${here ? " holds-current" : ""}" data-group="${escapeHtml(group.id)}"><div class="history-repo-head"><div role="button" tabindex="0" class="history-repo" data-group-toggle="${escapeHtml(group.id)}" aria-expanded="${fold ? "false" : "true"}"><span class="repo-seal" aria-hidden="true">${t(`集`)}</span>${name}<small>${node.items.length}</small><span class="repo-caret" aria-hidden="true">›</span></div><button type="button" class="history-tool repo-new" data-group-new="${escapeHtml(group.id)}" title="${t(`在此组新建`)}">＋</button><button type="button" class="history-tool repo-new repo-more" data-group-menu="${escapeHtml(group.id)}" title="${t(`更多`)}" aria-label="${t(`更多`)}" aria-haspopup="menu">⋯</button></div>${shown.length ? `<div class="history-repo-items">${shown.map(c => item(c)).join("")}</div>` : ""}</div>`;
+    const headerHtml = `<div class="history-repo-head"><div role="button" tabindex="0" class="history-repo" data-group-toggle="${escapeHtml(group.id)}" aria-expanded="${fold ? "false" : "true"}"><span class="repo-seal" aria-hidden="true">${t(`集`)}</span>${name}<small>${node.items.length}</small><span class="repo-caret" aria-hidden="true">›</span></div><button type="button" class="history-tool repo-new" data-group-new="${escapeHtml(group.id)}" title="${t(`在此组新建`)}">＋</button><button type="button" class="history-tool repo-new repo-more" data-group-menu="${escapeHtml(group.id)}" title="${t(`更多`)}" aria-label="${t(`更多`)}" aria-haspopup="menu">⋯</button></div>`;
+    return groupNodePart(node, key, headerHtml, fold, here, shown);
   };
+  const nodePart = node => (node.kind === "repo" ? repoPart(node) : node.kind === "set" ? setPart(node) : itemPart(node.c));
+  const nonEmpty = [...buckets].filter(([, items]) => items.length);
   renderingHistory = true;
   try {
-    $("#history").innerHTML =
-      [...buckets]
-        .filter(([, items]) => items.length)
-        .map(
-          ([label, items]) =>
-            `<div class="history-group"><div class="history-label">${label}</div>${items.map(node => (node.kind === "repo" ? repoHtml(node) : node.kind === "set" ? setHtml(node) : item(node.c))).join("")}</div>`
-        )
-        .join("") || `<div class="history-empty">${query ? t("没有匹配的对话") : t("尚无旧墨")}</div>`;
+    const history = $("#history");
+    syncList(
+      history,
+      nonEmpty.length
+        ? nonEmpty.map(([label, items]) => ({
+            key: `bucket:${label}`,
+            sig: label,
+            always: true,
+            html: () =>
+              `<div class="history-group"><div class="history-label">${label}</div>${items.map(node => nodePart(node).html()).join("")}</div>`,
+            paint: (el, created) => {
+              if (created) return;
+              syncList(el, [{ key: "label", sig: label, html: () => `<div class="history-label">${label}</div>` }, ...items.map(nodePart)]);
+            }
+          }))
+        : [
+            {
+              key: "empty",
+              sig: query ? "1" : "0",
+              html: () => `<div class="history-empty">${query ? t("没有匹配的对话") : t("尚无旧墨")}</div>`
+            }
+          ]
+    );
     // 正改名的那一段这一回没画出来（被删、被搜掉、换进新版）：这次改名作罢。不然状态一直留着，
     // 该段再出现时组名处凭空是个输入框，双击改名也被挡（见 24-groups.js 的 startSideRename）
     // 正改名的那一段这一回没画出来（被删、被搜掉、换进新版）：这次改名作罢
@@ -141,7 +208,7 @@ function renderHistory() {
       renamingTyped = false;
     }
     const input = $("#history .history-rename");
-    if (input) {
+    if (input && input !== editing) {
       // 用单行输入框实际显示的初值作基准；重画时先续上初值，再放回改到一半的字。
       input.defaultValue = typed ? typed.initial : input.value;
       if (typed) input.value = typed.value;

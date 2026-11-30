@@ -464,16 +464,57 @@ function workSyncChangeReply() {
   if (work.mode === "changes") workResetRows();
   return true;
 }
-// 同一答再次改了同一件：列表刷新时，正显示着的那份 diff 也换到新的一笔；别的页签、草稿与滚动都不动。
+/** 按序列化后的节点签就地对齐改动块：未变的那几步不动，选区、折叠与横向滚动都留着。 @param {Element} diffRoot @param {Element} nextRoot */
+function syncDiffChildren(diffRoot, nextRoot) {
+  const pool = new Map();
+  for (const el of diffRoot.children) {
+    const anyEl = /** @type {any} */ (el);
+    const sig = anyEl._diffSig ?? (anyEl._diffSig = el.outerHTML);
+    let bucket = pool.get(sig);
+    if (!bucket) pool.set(sig, (bucket = []));
+    bucket.push(el);
+  }
+  let cursor = diffRoot.firstElementChild;
+  for (const next of [...nextRoot.children]) {
+    const anyNext = /** @type {any} */ (next),
+      sig = (anyNext._diffSig = next.outerHTML),
+      reused = pool.get(sig)?.shift(),
+      el = reused || next;
+    if (el === cursor) cursor = cursor.nextElementSibling;
+    else diffRoot.insertBefore(el, cursor);
+  }
+  while (cursor) {
+    const stale = cursor;
+    cursor = cursor.nextElementSibling;
+    stale.remove();
+  }
+}
+// 同一答再次改了同一件：列表刷新时，正显示着的那份 diff 也换到新的一笔；没变的整块跳过、新添的接在后面，不闪也不丢选区。
 function workPaintOpenDiff() {
   const tab = work.tabs[work.active];
   if (!tab?.diff || !work.open || !stageShown()) return;
   const stage = $("#fileViewerStage"),
     message = latestChangeReply(currentConversation());
   if (!message || !stage?.querySelector(".change-diff")) return;
-  const scroll = stage.scrollTop;
-  stage.innerHTML = workDiffHtml(message, tab.path);
-  stage.scrollTop = scroll;
+  const html = workDiffHtml(message, tab.path);
+  if (stage._workDiffHtml === html) return;
+  const scrollTop = stage.scrollTop,
+    scrollLeft = stage.scrollLeft,
+    diffRoot = stage.querySelector(".change-diff");
+  if (canSyncDom(stage) && canSyncDom(diffRoot) && diffRoot.parentElement === stage) {
+    const nextRoot = elementFrom(html);
+    if (nextRoot?.classList?.contains("change-diff")) {
+      syncDiffChildren(diffRoot, nextRoot);
+      stage._workDiffHtml = html;
+      stage.scrollTop = scrollTop;
+      if (typeof scrollLeft === "number") stage.scrollLeft = scrollLeft;
+      return;
+    }
+  }
+  stage._workDiffHtml = html;
+  stage.innerHTML = html;
+  stage.scrollTop = scrollTop;
+  if (typeof scrollLeft === "number") stage.scrollLeft = scrollLeft;
 }
 // 一层只要一层（depth: 1）；改动直接查这一答碰过的件。
 async function workRefresh() {
@@ -498,18 +539,12 @@ async function workRefresh() {
         if (rev !== work.rev) return;
       }
       if (rev !== work.rev) return;
-      const active = work.tabs[work.active],
-        changedPresence = active?.diff && work.changeEntries.get(active.path)?.kind !== entries.get(active.path)?.kind;
       work.changeEntries = entries;
       work.changeFiles = files;
       work.full = true;
       work.error = "";
-      // 当前文件在/不在的提示随这趟查询一起换，已经打开的历史改动也不能留着旧提示。
-      if (changedPresence && work.open) workActivate(work.active);
-      else {
-        workPaint();
-        workPaintOpenDiff();
-      }
+      workPaint();
+      workPaintOpenDiff();
       return;
     }
     const data = await bridge(
@@ -698,21 +733,111 @@ function workRowHtml(row, depth = 0) {
   }
   return `<div class="work-row" role="button" tabindex="0" data-work-file="${path}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron"></span><span>${fileFigure(row.name, "", row.state)}</span><span class="work-name"><strong>${name}</strong>${row.where ? `<small>${escapeHtml(row.where)}</small>` : ""}${work.mode !== "list" && row.note ? `<small>${escapeHtml(row.note)}</small>` : ""}</span></div>`;
 }
+/** @param {WorkRow[]} rows @param {number} [depth] @returns {Part[]} */
+function workRowParts(rows, depth = 0) {
+  return rows.map((row, index) => {
+    const html = workRowHtml(row, depth);
+    if (row.dir) {
+      return {
+        key: `dir:${row.path}`,
+        sig: html,
+        html: () => html,
+        paint: (el, created) => {
+          if (created) return;
+          const head = /** @type {HTMLElement|null} */ (el.firstElementChild),
+            expanded = work.expanded.has(row.path),
+            freshHead = elementFrom(html).firstElementChild;
+          if (head && freshHead) {
+            head.setAttribute("aria-expanded", String(expanded));
+            head.setAttribute("title", freshHead.getAttribute("title") || "");
+            head.setAttribute("style", freshHead.getAttribute("style") || "");
+          }
+          let box = el.children[1];
+          if (!expanded) {
+            if (box) box.remove();
+            return;
+          }
+          if (!box) {
+            box = document.createElement("div");
+            box.className = "work-children";
+            el.append(box);
+          }
+          const branch = work.branches.get(row.path);
+          if (branch?.loading && !branch.ready) setHtmlIfChanged(box, escapeHtml(t("正在翻…")));
+          else if (branch?.error) setHtmlIfChanged(box, escapeHtml(branch.error));
+          else if (branch) {
+            const childRows = workDirectoryRows(row.path, branch.dirs, branch.entries);
+            if (childRows.length) {
+              const parts = workRowParts(childRows, depth + 1);
+              if (branch.truncated) parts.push({ key: "truncated", sig: "1", html: () => `<small>${t("目录列表已截断")}</small>` });
+              syncList(box, parts);
+            } else setHtmlIfChanged(box, `${escapeHtml(t("此层尚空"))}${branch.truncated ? `<small>${t("目录列表已截断")}</small>` : ""}`);
+          } else setHtmlIfChanged(box, "");
+        }
+      };
+    }
+    return {
+      key: work.mode === "search" ? `search:${index}:${row.path}` : `file:${row.path}`,
+      sig: html,
+      html: () => html,
+      paint: (el, created) => {
+        if (created) return;
+        // 同一行内容真变了（大小、状态）也只在原地改细节，保住整行节点，双击才不会被吃掉。
+        const fresh = elementFrom(html),
+          icon = el.children[1],
+          nextIcon = fresh.children[1],
+          nameBox = el.children[2],
+          nextName = fresh.children[2];
+        el.setAttribute("title", fresh.getAttribute("title") || "");
+        el.setAttribute("style", fresh.getAttribute("style") || "");
+        if (icon && nextIcon && icon.innerHTML !== nextIcon.innerHTML) icon.innerHTML = nextIcon.innerHTML;
+        if (nameBox && nextName && nameBox.innerHTML !== nextName.innerHTML) nameBox.innerHTML = nextName.innerHTML;
+      }
+    };
+  });
+}
+/** @param {any} tab @param {number} index */
+function workTabHtml(tab, index) {
+  const title =
+    tab.path + (tab.pinned ? "" : " · " + t("双击或 Shift+Enter 固定页签")) + (!tab.diff && workDirty(tab.path) ? " · " + t("未保存") : "");
+  return `<div class="work-tab${tab.pinned ? "" : " work-tab-preview"}${index === work.active ? " on" : ""}"><button type="button" role="tab" data-work-tab="${index}" aria-selected="${index === work.active}" title="${escapeHtml(title)}">${tab.diff ? brushIcon("workdiff") : fileFigure(tab.path.split("/").pop())}<span>${escapeHtml(tab.path.split("/").pop())}</span>${!tab.diff && workDirty(tab.path) ? '<i class="work-dirty-dot" aria-hidden="true"></i>' : ""}</button><button type="button" data-work-tab-close="${index}" aria-label="${t("关闭")}">×</button></div>`;
+}
 function workPaintTabs() {
   const tabs = $("#workTabs"),
     mode = $("#workDocMode");
   if (!tabs || !mode) return;
-  const html = work.tabs
-    .map((tab, index) => {
-      return `<div class="work-tab${tab.pinned ? "" : " work-tab-preview"}"><button type="button" role="tab" data-work-tab="${index}" title="${escapeHtml(tab.path + (tab.pinned ? "" : " · " + t("双击或 Shift+Enter 固定页签")) + (!tab.diff && workDirty(tab.path) ? " · " + t("未保存") : ""))}">${tab.diff ? brushIcon("workdiff") : fileFigure(tab.path.split("/").pop())}<span>${escapeHtml(tab.path.split("/").pop())}</span>${!tab.diff && workDirty(tab.path) ? '<i class="work-dirty-dot" aria-hidden="true"></i>' : ""}</button><button type="button" data-work-tab-close="${index}" aria-label="${t("关闭")}">×</button></div>`;
+  syncList(
+    tabs,
+    work.tabs.map((tab, index) => {
+      const html = workTabHtml(tab, index);
+      return {
+        key: `${tab.diff ? "diff" : "file"}:${tab.path}`,
+        sig: html,
+        html: () => html,
+        paint: (el, created) => {
+          if (created) return;
+          const button = /** @type {HTMLElement|null} */ (el.children[0]),
+            close = /** @type {HTMLElement|null} */ (el.children[1]),
+            selected = index === work.active;
+          el.classList.toggle("work-tab-preview", !tab.pinned);
+          el.classList.toggle("on", selected);
+          if (button) {
+            button.dataset.workTab = String(index);
+            button.setAttribute("aria-selected", String(selected));
+            button.title =
+              tab.path +
+              (tab.pinned ? "" : " · " + t("双击或 Shift+Enter 固定页签")) +
+              (!tab.diff && workDirty(tab.path) ? " · " + t("未保存") : "");
+            const hasDot = !tab.diff && workDirty(tab.path),
+              dot = button.querySelector(".work-dirty-dot");
+            if (hasDot && !dot) button.insertAdjacentHTML("beforeend", '<i class="work-dirty-dot" aria-hidden="true"></i>');
+            else if (!hasDot && dot) dot.remove();
+          }
+          if (close) close.dataset.workTabClose = String(index);
+        }
+      };
     })
-    .join("");
-  stageSetHtml(tabs, html);
-  for (const button of tabs.querySelectorAll("[data-work-tab]")) {
-    const selected = Number(/** @type {HTMLElement} */ (button).dataset.workTab) === work.active;
-    button.setAttribute("aria-selected", String(selected));
-    button.parentElement.classList.toggle("on", selected);
-  }
+  );
   const active = work.tabs[work.active],
     kind = active && fileKind(active.path).view;
   const editing = active && !active.diff && workDrafts.has(active.path);
@@ -767,16 +892,23 @@ function workPaint() {
   else if (!work.root && work.mode === "list") empty = t("选择文件夹…");
   else if (!work.full) empty = t("正在翻…");
   else if (work.mode === "changes") empty = t("这一答还没改过文件");
-  const body = rows.length ? rows.map(row => workRowHtml(row)).join("") : `<small class="work-tree-note">${escapeHtml(empty)}</small>`;
   let notice = "";
   if (work.mode === "list" && work.truncated) notice = t("目录列表已截断");
   else if (work.mode === "search" && rows.length && work.searchStatus) notice = work.searchStatus;
-  stageSetHtml($("#workStrips"), body + (notice ? `<small class="work-tree-note">${escapeHtml(notice)}</small>` : ""));
+  const parts = [
+    ...(rows.length
+      ? workRowParts(rows)
+      : [{ key: "empty", sig: empty, html: () => `<small class="work-tree-note">${escapeHtml(empty)}</small>` }]),
+    ...(notice ? [{ key: "notice", sig: notice, html: () => `<small class="work-tree-note">${escapeHtml(notice)}</small>` }] : [])
+  ];
+  syncList($("#workStrips"), parts);
   // 选中态就地更新：首次点击不能替换目录行，否则浏览器可能丢掉紧随的双击。
   const active = work.tabs[work.active];
   for (const row of document.querySelectorAll("#workStrips [data-work-file]")) {
-    const selected = active?.path === /** @type {HTMLElement} */ (row).dataset.workFile && active.diff === (work.mode === "changes");
-    row.setAttribute("aria-current", String(selected));
+    const selected = String(
+      active?.path === /** @type {HTMLElement} */ (row).dataset.workFile && active.diff === (work.mode === "changes")
+    );
+    if (row.getAttribute("aria-current") !== selected) row.setAttribute("aria-current", selected);
   }
   for (const button of document.querySelectorAll("#stageWork [data-work-mode]")) {
     const el = /** @type {HTMLElement} */ (button);
@@ -795,7 +927,9 @@ function workActivate(index, trigger = null) {
   if (tab.diff) {
     const message = latestChangeReply(currentConversation());
     if (!message) return;
-    showInFileViewer(t`${tab.path} · 这一答的改动`, workDiffHtml(message, tab.path), trigger, t("览"), "stage");
+    const html = workDiffHtml(message, tab.path);
+    showInFileViewer(t`${tab.path} · 这一答的改动`, html, trigger, t("览"), "stage");
+    $("#fileViewerStage")._workDiffHtml = html;
   } else if (workDrafts.has(tab.path)) workRenderEditor(tab, trigger);
   else return openFileViewer({ file: tab.path }, "", trigger, "stage", tab.raw);
 }

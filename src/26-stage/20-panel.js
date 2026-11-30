@@ -657,13 +657,9 @@ function stageEmptyHtml(text, action = "") {
 }
 // 隔一会儿就重画一回；比上次生成的 HTML，不比浏览器重序列化过的 innerHTML。
 // 没变就保留原节点，免得指针下的按钮、已有焦点被换掉。
-/** @type {WeakMap<Element, string>} */
-const stageRenderedHtml = new WeakMap();
-/** @param {Element} node @param {string} html */
+/** @param {Element | null | undefined} node @param {string} html */
 function stageSetHtml(node, html) {
-  if (stageRenderedHtml.get(node) === html) return;
-  node.innerHTML = html;
-  stageRenderedHtml.set(node, html);
+  return setHtmlIfChanged(node, html);
 }
 function stageRender() {
   if (!stageShown()) return;

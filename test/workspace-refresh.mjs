@@ -173,6 +173,12 @@ await waitFor(
 );
 await waitFor(`${stepNotes} === 1`, 8000);
 check("diff 先显示这一答的第一笔", await evalJs(`${stepNotes} === 1`));
+await evalJs(`
+  window.__keptRow = document.querySelector('#workStrips [data-work-file$="/b.md"]');
+  window.__keptTab = document.querySelector('#workTabs .work-tab.on');
+  window.__keptDiff = document.querySelector('#fileViewerStage .change-diff .tool-diff');
+  !!window.__keptRow && !!window.__keptTab && !!window.__keptDiff;
+`);
 // 第一笔已显示不等于假模型已收到下一轮；409 表示尚未挂起，只有成功放行才会发第二笔。
 const releaseSignal = AbortSignal.timeout(12000);
 for (;;) {
@@ -186,6 +192,14 @@ check(
   "同答再次改同一件时，开着的 diff 自动跟着换新",
   await evalJs(`${stepNotes} === 2`),
   await evalJs(`document.querySelector("#fileViewerStage").textContent.slice(0, 160)`)
+);
+check(
+  "diff 增补新一步时保住前面旧块、文件行和页签原节点不闪烁重建",
+  await evalJs(`
+    document.querySelector('#workStrips [data-work-file$="/b.md"]') === window.__keptRow &&
+    document.querySelector('#workTabs .work-tab.on') === window.__keptTab &&
+    document.querySelector('#fileViewerStage .change-diff .tool-diff') === window.__keptDiff
+  `)
 );
 await waitFor(`document.querySelector(".message.assistant")?.dataset.status === "complete"`, 10000);
 

@@ -79,7 +79,7 @@ function renderQuota() {
   const remaining = cap ? Math.max(0, cap - used) : 0,
     ratio = !p ? 0 : cap ? remaining / cap : 1,
     status = $("#quotaStatus");
-  $("#quotaInk").innerHTML = quotaInk(ratio);
+  setHtmlIfChanged($("#quotaInk"), quotaInk(ratio));
   status.querySelector(".quota-label").textContent = p && cap === null ? t("耗墨") : t("余墨");
   $("#quotaText").textContent = !p ? "" : quotaAmount(cap === null ? used : remaining);
   $("#quotaNote").textContent = !p ? t("尚未接入模型") : cap === null ? t("不设上限") : t`上限 ${quotaAmount(cap)}`;

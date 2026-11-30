@@ -162,14 +162,17 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
   $("#fileViewerOpen").classList.remove("hidden");
   $("#fileViewerName").textContent = title;
   $("#fileViewerNote").innerHTML = "";
-  $("#fileViewerStage").innerHTML = `<div class="file-viewer-empty">${t(`正在取出…`)}</div>`;
+  const stage = $("#fileViewerStage");
+  delete stage._workDiffHtml;
+  stage.innerHTML = `<div class="file-viewer-empty">${t(`正在取出…`)}</div>`;
   if (host !== "stage") $("#fileViewerClose").focus();
   try {
     const reader = await viewerReader(source);
     if (revision !== viewerRevision) return;
     const html = await fileViewerBody(reader, title, raw && (kind === "markdown" || kind === "html") ? "code" : kind, revision);
     if (revision !== viewerRevision) return;
-    $("#fileViewerStage").innerHTML = html;
+    delete stage._workDiffHtml;
+    stage.innerHTML = html;
     // 抽取说明挪到顶栏（Word、表格、文字都一样），纸上不再单占一行。文档那一份带 data-head：顶栏只取其中
     // 「内容过长」这类截断话，前面的「本机按…」与打开原件的链接不再复述（2026-11-26 用户定）；表格、文字的小注没有这个记号，整句留着。
     // 正文那一份只加「挪走」的记号、不删：独立文档页（游目里铺满整屏那份）没有顶栏，说明与打开原件的链接仍写在纸上
@@ -178,11 +181,11 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
       $("#fileViewerNote").textContent = note.hasAttribute("data-head") ? note.dataset.head : note.textContent;
       note.classList.add("moved");
     }
-    renderEnhancements($("#fileViewerStage"));
+    renderEnhancements(stage);
   } catch (error) {
     if (revision !== viewerRevision) return;
-    $("#fileViewerStage").innerHTML =
-      `<div class="file-viewer-empty">${t`未能预览：${escapeHtml(String(error.message || error).slice(0, 120))}`}<br><button type="button" class="outline-btn" data-viewer-download>${t(`下载查看`)}</button></div>`;
+    delete stage._workDiffHtml;
+    stage.innerHTML = `<div class="file-viewer-empty">${t`未能预览：${escapeHtml(String(error.message || error).slice(0, 120))}`}<br><button type="button" class="outline-btn" data-viewer-download>${t(`下载查看`)}</button></div>`;
   }
 }
 // 认不得、或只抽得出结构的文件：交给 Windows 的默认程序打开原件（卷宗与落了盘的附件都走桥接），不逐类去补预览
@@ -962,7 +965,9 @@ function closeFileViewer(stop = false) {
   hideWithFade($("#fileViewer"));
   setTimeout(() => {
     if (revision === viewerRevision) {
-      $("#fileViewerStage").innerHTML = "";
+      const stage = $("#fileViewerStage");
+      delete stage._workDiffHtml;
+      stage.innerHTML = "";
       // 淡完才挪：正在淡出的那一份若立刻挂回 body，会从游目跳到整页去
       if (viewerHost === "stage") placeViewer("page");
     }
@@ -989,7 +994,9 @@ function showInFileViewer(title, html, trigger = null, seal = t("览"), host = "
   $("#fileViewerOpen").classList.add("hidden");
   $("#fileViewerName").textContent = title;
   $("#fileViewerNote").innerHTML = "";
-  $("#fileViewerStage").innerHTML = html;
+  const stage = $("#fileViewerStage");
+  delete stage._workDiffHtml;
+  stage.innerHTML = html;
   if (host !== "stage") $("#fileViewerClose").focus();
 }
 let imageViewerRevision = 0;
