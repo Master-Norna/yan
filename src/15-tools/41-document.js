@@ -97,7 +97,11 @@ defineTool({
         return { ok: false, content: t`没有第 ${args.page} 页，共 ${pageCount || 1} 页`, display: "页码超出" };
       }
       step.note = noteOf(`第 ${args.page} 页`);
-      return { ok: true, content: noted(page.text.slice(0, 20000) + (partial ? "\n[仅在已抽取部分内读取]" : "")), display: `第 ${args.page} 页 · ${page.text.length} 字` };
+      return {
+        ok: true,
+        content: noted(page.text.slice(0, 20000) + (partial ? "\n[仅在已抽取部分内读取]" : "")),
+        display: `第 ${args.page} 页 · ${page.text.length} 字`
+      };
     }
     if (args.query) {
       const needle = args.query.toLowerCase(),
@@ -110,8 +114,16 @@ defineTool({
       }
       step.note = noteOf(`关键词「${args.query}」`);
       return hits.length
-        ? { ok: true, content: noted(hits.map((hit, i) => t`片段 ${i + 1}：…${hit}…`).join("\n\n") + (partial ? "\n[仅检索已抽取部分]" : "")), display: `${hits.length} 处匹配` }
-        : { ok: !partial, content: noted(partial ? "已抽取部分未匹配，尚未检索全文。" : t`全文未出现「${args.query}」`), display: "无匹配" };
+        ? {
+            ok: true,
+            content: noted(hits.map((hit, i) => t`片段 ${i + 1}：…${hit}…`).join("\n\n") + (partial ? "\n[仅检索已抽取部分]" : "")),
+            display: `${hits.length} 处匹配`
+          }
+        : {
+            ok: !partial,
+            content: noted(partial ? "已抽取部分未匹配，尚未检索全文。" : t`全文未出现「${args.query}」`),
+            display: "无匹配"
+          };
     }
     // 技能的说明与参考是写给模型照做的，截了后半便照不全（长的有三万来字）；按页码翻对 md 也无从说起
     const limit = doc.skill ? 60000 : 12000;
@@ -124,10 +136,10 @@ defineTool({
         partial
           ? text.slice(0, limit) + "\n\n[这里只是已抽取的开头，原件总字数和页数未知。]"
           : headNote
-          ? t`${text.slice(0, limit)}\n\n[这里只是开头：${headNote}；要其余部分，用 query 检索某个词即可]`
-          : text.length > limit
-            ? t`${text.slice(0, limit)}\n\n[文档共 ${text.length} 字${pageCount ? t`、${pageCount} 页` : ""}，此处只给出开头；可用 page 或 query 参数读取其余部分]`
-            : text
+            ? t`${text.slice(0, limit)}\n\n[这里只是开头：${headNote}；要其余部分，用 query 检索某个词即可]`
+            : text.length > limit
+              ? t`${text.slice(0, limit)}\n\n[文档共 ${text.length} 字${pageCount ? t`、${pageCount} 页` : ""}，此处只给出开头；可用 page 或 query 参数读取其余部分]`
+              : text
       ),
       display: `${Math.min(text.length, limit)} 字`
     };
