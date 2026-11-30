@@ -1,7 +1,7 @@
 // 言 · 桥接的候 · 等时刻：模型约好几点叫醒自己（set_timer），桥接记着，到点把那一回落进 存储根/候/到点/ 再交给页面——
 // 无人领取的到点记录和未到点的约定都写盘，供关页后读回及桥接重启后续排。由 server.js 装配：require("./server/timers.js")({ home, known })
 //   约.json         约好的时刻：几点叫、叫哪段对话的哪一步、附什么话、隔多久再叫。启动时读回，错过的当场补叫并记下迟了多久
-//   到点/<编号>.json 到了点、还没被页面取走的那一回；页面经 /api/timer/wait 等着、/api/timer/take 认领（响应在途先保留正本，写完即改名认领，几页同等也只一页拿到）
+//   到点/<编号>.json 到了点、还没被页面取走的那一回；页面经 /api/timer/wait 等着、/api/timer/take 认领（响应在途及短时认领保留正本，页面确认回报落盘才经 /api/timer/ack 清理）
 // 定时放在桥接而不交系统的计划任务：到点的那一回本就要经桥接送进页面，桥接不在，到点也送不到
 "use strict";
 const fs = require("node:fs");
@@ -14,6 +14,7 @@ const MAX_DELAY = 2 ** 31 - 1;
 // 页面的长等：这么久没有新的就空手回，页面随即再等——顺带让它重新看一眼先前跳过的（那时那段对话别处正在答）
 const WAIT_MS = 60000;
 const RETRY_MS = 5000;
+const TAKE_MS = 60000;
 
 /** @typedef {{ id: string, to: string, step: string, note: string, due: number, every?: number, created: number }} Timer */
 /** @typedef {{ seq: number, timers: Timer[] }} Book */
@@ -51,7 +52,7 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
     bookFile = () => path.join(home(), "约.json");
   /** @type {Set<() => void>} 正等着的页面 */
   const waiters = new Set(),
-    reserved = new Set(), // 响应在途或已写完但凭据尚未落盘；按完整路径认，换根也不串
+    reserved = new Map(), // 响应在途、暂领或确认尚未落盘；按完整路径认，换根也不串
     completed = new Map(); // 只重试持久化凭据，不再把同一回递给页面
   let claimRetry = null;
 
@@ -103,14 +104,19 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
     for (const wake of [...waiters]) wake();
     return next;
   }
+  function expireReservations() {
+    const now = Date.now();
+    for (const [file, claim] of reserved) if (!completed.has(file) && claim.until <= now) reserved.delete(file);
+  }
   function pending() {
+    expireReservations();
     return firedNames()
       .filter(name => name.endsWith(".json") && !reserved.has(path.join(firedDir(), name)))
       .map(name => readJsonFile(path.join(firedDir(), name)))
       .filter(Boolean)
       .sort((a, b) => a.at - b.at);
   }
-  // 回报已写完才落认领凭据。失败时保留内存中的认领，只有凭据落稳或正本确已不在才释放。
+  // 页面确认回报已落盘才落认领凭据。失败时保留内存中的认领，只有凭据落稳或正本确已不在才释放。
   function persistClaims() {
     clearTimeout(claimRetry);
     claimRetry = null;
@@ -161,29 +167,45 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
   const handleTake = route((body, req, res) => {
     if (!bookCorrupt && fs.existsSync(bookFile()) && !validBook(readJsonFile(bookFile()))) bookCorrupt = true;
     sync();
-    const scope = home(),
-      ids = Array.isArray(body.ids) ? body.ids.map(String) : [],
-      fired = [];
+    expireReservations();
+    const ids = Array.isArray(body.ids) ? body.ids.map(String) : [],
+      fired = [],
+      claims = new Map();
     for (const id of ids) {
       if (!/^[\w-]{1,40}$/.test(id)) continue;
       const file = firedFile(id);
       if (reserved.has(file)) continue;
       const item = readJsonFile(file);
       if (!item) continue;
-      reserved.add(file);
+      const claim = { until: Infinity };
+      reserved.set(file, claim);
+      claims.set(file, claim);
       fired.push(item);
     }
     if (fired.length)
       onResponseSettled(res, finished => {
-        for (const { id } of fired) {
-          const file = path.join(scope, "到点", `${id}.json`);
-          if (finished) completed.set(file, { scope, id });
+        for (const [file, claim] of claims) {
+          if (reserved.get(file) !== claim || completed.has(file)) continue;
+          if (finished) claim.until = Date.now() + TAKE_MS;
           else reserved.delete(file);
         }
-        if (finished) persistClaims();
         for (const wake of [...waiters]) wake();
       });
     return { fired };
+  });
+
+  // 确认可重试：回音丢失或桥接重启后，正本已不存在也算确认；失败的凭据继续走原有重试。
+  const handleAck = route(body => {
+    const scope = home(),
+      ids = (Array.isArray(body.ids) ? body.ids.map(String) : []).filter(id => /^[\w-]{1,40}$/.test(id));
+    for (const id of ids) {
+      const file = firedFile(id);
+      if (!completed.has(file)) completed.set(file, { scope, id });
+      reserved.set(file, { until: Infinity });
+    }
+    persistClaims();
+    for (const wake of [...waiters]) wake();
+    return { acknowledged: ids.filter(id => !completed.has(firedFile(id))) };
   });
 
   // ---------- 约好的时刻 ----------
@@ -378,7 +400,8 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
       "POST /api/timer/cancel": handleCancel,
       "POST /api/timer/list": handleList,
       "POST /api/timer/wait": handleWait,
-      "POST /api/timer/take": handleTake
+      "POST /api/timer/take": handleTake,
+      "POST /api/timer/ack": handleAck
     }
   };
 };

@@ -75,7 +75,7 @@ module.exports = function createFiles(work) {
       // 空文件不拦。判据用 stat 的字节数：几百 MB 的旧件为这一句整份读进来太贵，而 read_file 只读到 8 MB，
       // 这么大的文件本来就算「没读过」
       if (body.unseen === true && existing?.size)
-        throw Error(`${body.path} 已存在（${existing.size} 字节），整份覆盖前请先 read_file 看过`);
+        throw Error(`${body.path} 已存在（${existing.size} 字节），整份覆盖前请先 read_file 看过全文`);
       await verify();
       await fs.promises.mkdir(path.dirname(file), { recursive: true }).catch(error => {
         throw Error(describeFsError(error, path.dirname(String(body.path))));
@@ -181,13 +181,15 @@ module.exports = function createFiles(work) {
     const slice = lines.slice(offset - 1, offset - 1 + limit);
     let text = slice.map((line, i) => `${String(offset + i).padStart(4)}| ${line}`).join("\n");
     // limit 最小就是 1 行；单行本身就超上限时，再读一次也还是同一行、同一处截断，教模型改走指令
-    if (text.length > WORK_FILE_LIMIT)
+    const truncated = text.length > WORK_FILE_LIMIT;
+    if (truncated)
       text = `${text.slice(0, WORK_FILE_LIMIT)}\n…（内容过长已截断；单行超过 ${WORK_FILE_LIMIT} 字时 read_file 取不到余下的，可改用 run_command 分段取）`;
     return {
       path: shownPath(workdir, file),
       totalLines: lines.length,
       offset,
       shown: slice.length,
+      truncated,
       text,
       encoding: decoded.encoding,
       sig: fingerprint(buffer)
@@ -248,11 +250,18 @@ module.exports = function createFiles(work) {
       const output = encodeText(result, decoded.encoding);
       if (output.length > maxBytes) throw Error("单个文件不超过 32 MB");
       await verify();
-      await writeTextAtomic(file, output, signal).catch(error => {
+      const before = fingerprint(raw);
+      await writeTextAtomic(file, output, signal, async () => {
+        await verify();
+        const current = await fs.promises.readFile(file).catch(error => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        return !!current && fingerprint(current) === before;
+      }).catch(error => {
         throw Error(describeFsError(error, String(body.path)));
       });
-      const line = source.slice(0, source.indexOf(needle)).split(/\r?\n/).length,
-        before = fingerprint(raw);
+      const line = source.slice(0, source.indexOf(needle)).split(/\r?\n/).length;
       // 读过之后被别人改过、要改的这段原文却还对得上：照改（原文比对已兜住这一处），捎回改前的指纹，页面据此说是谁动过、别处的现状它没看过
       return {
         path: shownPath(workdir, file),

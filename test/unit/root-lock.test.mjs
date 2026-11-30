@@ -15,16 +15,17 @@ test("同一根不能重复认领，其他根不受影响，释放后可重新�
     acquireRoot(path.join(root, "other"))();
     release();
     acquireRoot(root)();
-    assert.deepEqual(fs.readdirSync(path.join(root, "桥接占用")), []);
+    assert.deepEqual(fs.readdirSync(acquireRoot.lockDir(root)), []);
   } finally {
+    fs.rmSync(acquireRoot.lockDir(root), { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
 test("仅清理确定已退出进程的独立标记", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "yan-root-lock-"));
-  const dir = path.join(root, "桥接占用");
-  fs.mkdirSync(dir);
+  const dir = acquireRoot.lockDir(root);
+  fs.mkdirSync(dir, { recursive: true });
   const marker = "12345-00000000-0000-0000-0000-000000000000";
   fs.writeFileSync(path.join(dir, marker), "");
   t.mock.method(process, "kill", () => {
@@ -34,6 +35,7 @@ test("仅清理确定已退出进程的独立标记", t => {
     acquireRoot(root)();
     assert.deepEqual(fs.readdirSync(dir), []);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

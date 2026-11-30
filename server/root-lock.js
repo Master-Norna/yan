@@ -1,8 +1,9 @@
 // 言 · 同一存储根只由一个本机桥接持有。每次启动有独立标记，清理死进程不可能删到后来者的标记。
 "use strict";
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, createHash } = require("node:crypto");
 
 function alive(pid) {
   try {
@@ -13,8 +14,17 @@ function alive(pid) {
   }
 }
 
-module.exports = function acquireRoot(root) {
-  const dir = path.join(root, "桥接占用");
+// 标记不放存储根里：免得被换根的非空检查、整份备份与迁移带走；按根路径取一个固定的临时目录。
+function lockDir(root) {
+  const key = createHash("sha1")
+    .update(process.platform === "win32" ? path.resolve(root).toLowerCase() : path.resolve(root))
+    .digest("hex")
+    .slice(0, 20);
+  return path.join(os.tmpdir(), "yan-root-locks", key);
+}
+
+function acquireRoot(root) {
+  const dir = lockDir(root);
   fs.mkdirSync(dir, { recursive: true });
   const name = `${process.pid}-${randomUUID()}`,
     file = path.join(dir, name);
@@ -41,4 +51,6 @@ module.exports = function acquireRoot(root) {
     release();
     throw error;
   }
-};
+}
+module.exports = acquireRoot;
+acquireRoot.lockDir = lockDir;

@@ -32,21 +32,23 @@ module.exports = async function writeTextAtomic(file, content, signal, verify) {
     }
     if (original) await fs.promises.chmod(temporary, original.mode);
     // 停止要盖住写临时文件与刷盘的等待，原件在最后一步才替换。
-    signal?.throwIfAborted();
-    if (verify && !(await verify())) throw Object.assign(Error("原件在保存途中被别处改动"), { code: "YAN_STALE" });
-    await replace(temporary, target);
+    await replace(temporary, target, signal, verify);
   } finally {
     await fs.promises.rm(temporary, { force: true }).catch(() => {});
   }
 };
 // 替换原件。Windows 上目标文件被索引器、杀毒程序或同步盘短暂打开时，rename 会回 EPERM / EACCES / EBUSY：
 // 等几个很短的间隔再试同一份临时文件；永久错误仍原样交给调用方（与 server/http.js 的 replaceFile 同口径）
-async function replace(temporary, target) {
-  for (let attempt = 0; ; attempt++)
+async function replace(temporary, target, signal, verify) {
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    if (verify && !(await verify())) throw Object.assign(Error("原件在保存途中被别处改动"), { code: "YAN_STALE" });
+    signal?.throwIfAborted();
     try {
       return await fs.promises.rename(temporary, target);
     } catch (error) {
       if (attempt >= 3 || !["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
       await new Promise(resolve => setTimeout(resolve, 15 * 2 ** attempt));
     }
+  }
 }

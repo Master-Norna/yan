@@ -153,7 +153,7 @@ const DOCUMENT_LIST_LIMIT = 60;
 /** @param {Step} step */
 function documentList(step, docs) {
   const attached = docs.filter(d => !d.archive && d.kind !== "skill"),
-    skills = docs.filter(d => d.kind === "skill" && !d.manual),
+    skills = docs.filter(d => d.kind === "skill"),
     archived = docs.filter(d => d.archive).sort((a, b) => new Date(b.modifiedAt || 0).getTime() - new Date(a.modifiedAt || 0).getTime());
   step.title ||= t("可读文档");
   // 同名的标上大小，模型与人都分得清是哪一件（名字一样的两件，光看名字没法指）
@@ -179,7 +179,19 @@ function availableDocuments(conversation) {
   /** @type {any[]} */
   const docs = [],
     seen = new Set();
-  for (const file of (conversation?.messages || []).flatMap(m => m.attachments || []))
+  const messages = conversation?.messages || [],
+    current = messages.slice(
+      Math.max(
+        0,
+        messages.findLastIndex(message => message.role === "user")
+      )
+    ),
+    namedNotes = current.flatMap(message =>
+      (message.steps || [])
+        .filter(step => step.name === "user_note" && step.status === "done")
+        .flatMap(step => (step.attachments || []).filter(file => file.skill))
+    );
+  for (const file of [...messages.flatMap(m => m.attachments || []), ...namedNotes])
     if (file.id && !seen.has(`att:${file.id}`) && (file.kind === "text" || (file.kind === "file" && file.extracted))) {
       seen.add(`att:${file.id}`);
       docs.push(file);
@@ -189,8 +201,14 @@ function availableDocuments(conversation) {
     seen.add(`arc:${entry.path}`);
     docs.push({ name: entry.name, archive: entry.path, size: entry.size, modifiedAt: entry.modifiedAt, kind: "archive" });
   }
+  // 只凭点名的技能不参加自动匹配；这一问点名后才可继续翻它的参考。
+  const named = new Set(
+    [...current.flatMap(message => message.attachments || []), ...namedNotes]
+      .filter(file => file.skill)
+      .map(file => file.skill.toLowerCase())
+  );
   for (const doc of skillDocuments())
-    if (!seen.has(`skill:${doc.name}`)) {
+    if ((!doc.manual || named.has(doc.skill.toLowerCase())) && !seen.has(`skill:${doc.name}`)) {
       seen.add(`skill:${doc.name}`);
       docs.push(doc);
     }
