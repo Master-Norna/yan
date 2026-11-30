@@ -267,7 +267,7 @@ test("旧页面的清扫和删除不能移除其他页面已落盘引用的附�
 });
 
 for (const reply of [null, { removed: 0, kept: ["kept"] }]) {
-  test("未确认删除时保留浏览器暂存", async () => {
+  test(`删除回执为 ${reply ? "仍引用" : "失败"} 时保留浏览器暂存`, async () => {
     const removed = [],
       f = load([
         "deleteAttachment",
@@ -288,3 +288,48 @@ for (const reply of [null, { removed: 0, kept: ["kept"] }]) {
     assert.deepEqual(removed, []);
   });
 }
+
+test("真实磁盘对话、冷行迹及草稿共同保护附件，任一正本读不全则不清", async t => {
+  let store, chats;
+  const { base, filesHome, bridge, disk } = await serveAttachments(
+    t,
+    undefined,
+    () => new Set([...chats.attachmentRefs(), ...store.draftAttachmentRefs()])
+  );
+  const previous = process.env.YAN_HOME;
+  try {
+    process.env.YAN_HOME = base;
+    store = require("../../server/store.js")();
+  } finally {
+    if (previous === undefined) delete process.env.YAN_HOME;
+    else process.env.YAN_HOME = previous;
+  }
+  const paths = store.paths();
+  chats = require("../../server/chats.js")({ chatsHome: () => paths.chats });
+  fs.mkdirSync(paths.chats);
+  const chat = path.join(paths.chats, "chat.json"),
+    text = JSON.stringify({
+      conversation: {
+        id: "c",
+        messages: [{ attachments: [{ id: "used" }], cold: { files: [{ id: "cold" }] } }],
+        threads: [{ messages: [{ steps: [{ sub: { steps: [{ attachments: [{ id: "nested" }] }] } }] }] }]
+      }
+    });
+  fs.writeFileSync(chat, text);
+  fs.writeFileSync(paths.config, JSON.stringify({ drafts: { c: { attachments: [{ id: "draft" }] } } }));
+  const old = new Date(Date.now() - 2 * 86400000),
+    kept = ["used", "cold", "nested", "draft"];
+  for (const id of [...kept, "unused"]) {
+    disk.meta(id, `${id}.txt`);
+    disk.file(`${id}.txt`, id);
+    for (const name of [`${id}.json`, `${id}.txt`]) fs.utimesSync(path.join(filesHome, name), old, old);
+  }
+  assert.deepEqual((await bridge("/api/files/delete", { ids: kept })).kept, kept);
+  fs.writeFileSync(chat, "{");
+  await assert.rejects(bridge("/api/files/clean", { keep: [] }));
+  assert.ok(fs.existsSync(path.join(filesHome, "unused.txt")));
+  fs.writeFileSync(chat, text);
+  await bridge("/api/files/clean", { keep: [] });
+  assert.equal(fs.existsSync(path.join(filesHome, "unused.txt")), false);
+  for (const id of kept) assert.ok(fs.existsSync(path.join(filesHome, `${id}.txt`)));
+});
