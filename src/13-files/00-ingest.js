@@ -108,13 +108,12 @@ async function ingestFile(original) {
     } else unreadable = t("浏览器解不开这种图片（HEIC 之类），没法转成模型收的格式；可先另存成 JPG 再置入");
   }
   /** @type {Attachment["kind"]} */
-  const kind =
-      image
-        ? "image"
-        : file.size <= INLINE_FILE_BYTES && (isTextFile(file) || (fileKind(file.name) === OTHER_FILE && (await sniffText(file))))
-          ? "text"
-          : "file",
-    id = uid();
+  let kind = "file";
+  if (image) kind = "image";
+  else if (file.size <= INLINE_FILE_BYTES && (isTextFile(file) || (fileKind(file.name) === OTHER_FILE && (await sniffText(file))))) {
+    kind = "text";
+  }
+  const id = uid();
   // 文本读成正文（GBK 的也转成 UTF-8 存）；别的不读进页面，原件径直交给桥接（见 putAttachment）
   const text = kind === "text" ? await readFile(file, "text") : "";
   const metadata = {
