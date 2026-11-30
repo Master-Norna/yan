@@ -3,12 +3,7 @@ import assert from "node:assert/strict";
 import { load } from "./harness.mjs";
 
 function fixture(send) {
-  const f = load([
-    "stage",
-    "stageSend",
-    "stageMessage",
-    `setup: send => { stage.ws = { readyState: 1, send }; }`
-  ]);
+  const f = load(["stage", "stageSend", "stageMessage", `setup: send => { stage.ws = { readyState: 1, send }; }`]);
   f.setup(send);
   return f;
 }
