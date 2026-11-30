@@ -76,8 +76,19 @@ test("目录超过 2000 件文件：后面的改动、新增、删除也改变�
   const { root, print, clean } = folder();
   try {
     for (let i = 0; i < 2005; i++) fs.writeFileSync(path.join(root, `${String(i).padStart(4, "0")}.txt`), "a");
+    const last = path.join(root, "2004.txt"),
+      fixed = new Date("2025-01-01T00:00:00Z");
+    fs.utimesSync(last, fixed, fixed);
+    const prior = fs.statSync(last);
     let before = await print();
     assert.equal(await print(), before);
+    fs.writeFileSync(last, "b");
+    fs.utimesSync(last, fixed, fixed);
+    assert.equal(fs.statSync(last).size, prior.size);
+    assert.equal(fs.statSync(last).mtimeMs, prior.mtimeMs);
+    const sameSize = await print();
+    assert.notEqual(sameSize, before);
+    before = sameSize;
     fs.writeFileSync(path.join(root, "2004.txt"), "changed");
     const changed = await print();
     assert.notEqual(changed, before);

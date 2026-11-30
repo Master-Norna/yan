@@ -91,7 +91,7 @@ check("sources list the old talk, read", JSON.stringify(sources) === JSON.string
 check(
   "the main model's writes are saved without a separate memory model",
   (await memory()).items.length === 2 &&
-    (await memory()).items.some(i => i.category === "偏好" && i.text === "用户偏好中文交流\n用户偏好 PowerShell")
+    (await memory()).items.some(i => i.category === "偏好" && i.text === "【交流】用户偏好中文交流\n用户偏好 PowerShell")
 );
 await sendMain("MEMORY-SNAP", 2);
 check(
@@ -118,7 +118,7 @@ await evalJs(`document.querySelector('#settingsContent [data-memory-cat="偏好"
 await sleep(150);
 check(
   "a category shows its whole text, read-only",
-  await evalJs(`document.querySelector("#settingsContent .memory-body")?.textContent === "用户偏好中文交流\\n用户偏好 PowerShell"`)
+  await evalJs(`document.querySelector("#settingsContent .memory-body")?.textContent === "【交流】用户偏好中文交流\\n用户偏好 PowerShell"`)
 );
 await shot("memory-settings.png");
 check(
@@ -176,7 +176,7 @@ await sleep(200);
 check(
   "renaming to an existing category merges into it",
   await evalJs(
-    `(m => m.items.length === 1 && m.items[0].category === "工作" && m.items[0].text === "用户在做言的记忆模块\\n用户偏好中文交流\\n改过的一行")(__yanState().memory)`
+    `(m => m.items.length === 1 && m.items[0].category === "工作" && m.items[0].text === "【项目】用户在做言的记忆模块\\n用户偏好中文交流\\n改过的一行")(__yanState().memory)`
   )
 );
 // 另起一类：写名回车即就地写全文；没写就离开，这一类随之消失

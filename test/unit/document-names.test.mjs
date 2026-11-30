@@ -37,3 +37,17 @@ test("卷宗里两份 README.md、附件里两份同名：都在表里，列出�
   assert.match(listed.content, /卷宗 a\/README\.md（11 B）/);
   assert.match(listed.content, /卷宗 b\/README\.md（22 B）/);
 });
+
+test("翻阅文档：错误名字不读唯一文档，模糊匹配歧义不猜，附件编号可精确选", async () => {
+  const f = load([
+    "run: (args, conversation) => TOOLS.get('read_document').run({}, args, { conversation })",
+    "setup: () => { archiveEntries = []; skillDocuments = () => []; getAttachmentMeta = async id => ({ kind: 'text', data: id }); }"
+  ]);
+  f.setup();
+  const conversation = { messages: [{ attachments: [{ id: "a1", name: "report-one.md", kind: "text" }] }] };
+  assert.equal((await f.run({ name: "missing" }, conversation)).ok, false);
+  conversation.messages[0].attachments.push({ id: "a2", name: "report-two.md", kind: "text" });
+  assert.equal((await f.run({ name: "report" }, conversation)).ok, false);
+  assert.equal((await f.run({ name: "att:a1" }, conversation)).content, "a1");
+  assert.equal((await f.run({ name: "report-two.md" }, conversation)).content, "a2");
+});

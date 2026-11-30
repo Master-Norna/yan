@@ -437,7 +437,12 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       )
         changes.push({ path: `${dir}/`, kind: "added" });
     changes.sort((a, b) => (a.path < b.path ? -1 : 1));
-    return { changes, dirs: then.dirs };
+    // 用户确认的是这份清单及其中各件的当前版本；同名同类的再次修改也须重新确认。
+    const version = crypto
+      .createHash("sha256")
+      .update(JSON.stringify(changes.map(change => [change, now.files.get(change.path), now.modes.get(change.path)])))
+      .digest("hex");
+    return { changes, dirs: then.dirs, version };
   }
   // 补回、改回之前，从根往下逐层看那条路：那一刻的夹此刻成了链接（目录联接、符号链接）的拆掉链接、建回真夹——
   // 不然 mkdir 与写入会顺着链接落到目录之外；成了文件的、或别的说不清的，宁可这一件不动
@@ -452,13 +457,24 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     }
     return dir;
   }
-  async function restore(rootDir, key) {
+  async function restore(rootDir, key, confirmed) {
     const store = storeOf(rootDir);
     return serial(store, async () => {
-      const { changes, dirs } = await changesOf(store, key),
-        failed = [];
+      const { changes, dirs, version } = await changesOf(store, key);
+      if (version !== confirmed) throw Error("目录在确认后已有变动，请重新退回");
+      const failed = [];
       let restored = 0,
         removed = 0;
+      // 先验要恢复的对象，再动工作目录；坏对象不能让本来还在的新增文件先消失。
+      for (const change of changes) {
+        if (!change.hash) continue;
+        try {
+          if ((await fileHash(objectPath(store, change.hash))) !== change.hash) throw Error("检查点文件对象内容与编号不符");
+        } catch (error) {
+          failed.push(`${change.path}：${errorText(error, 80)}`);
+        }
+      }
+      if (failed.length) return { restored, removed, failed };
       // 先删后补：文件被换成同名的夹（或反过来）时，占着那条路的先让开
       for (const change of [...changes.filter(c => c.kind === "added"), ...changes.filter(c => c.kind !== "added")]) {
         const rel = change.path.replace(/\/$/, ""),
@@ -614,13 +630,13 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       ),
       "POST /api/checkpoint/diff": scoped(
         async body => {
-          const { changes } = await changesOf(storeOf(rootOf(body)), keyOf(body));
-          return { changes: changes.map(({ path: file, kind }) => ({ path: file, kind })) };
+          const { changes, version } = await changesOf(storeOf(rootOf(body)), keyOf(body));
+          return { changes: changes.map(({ path: file, kind }) => ({ path: file, kind })), version };
         },
         error => errorText(error, 200)
       ),
       "POST /api/checkpoint/restore": scoped(
-        body => restore(rootOf(body), keyOf(body)),
+        body => restore(rootOf(body), keyOf(body), body.version),
         error => `未能退回：${errorText(error, 200)}`
       )
     }
