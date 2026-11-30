@@ -161,9 +161,8 @@ test("记忆注入不因更新时间改变顺序", () => {
 
 test("迁移与写入使用同一类名规整，规整后同名只留一类", () => {
   const f = setup();
-  const next = f.normalizeStoreData({
-    memory: { items: [{ ...seed(), category: "  a   b  " }, { ...seed(), id: "m2", category: "a b", text: "新增" }] }
-  });
+  const items = [{ ...seed(), category: "  a   b  " }, { ...seed(), id: "m2", category: "a b", text: "新增" }];
+  const next = f.normalizeStoreData({ memory: { items } });
   assert.equal(next.memory.items.length, 1);
   assert.equal(next.memory.items[0].category, "a b");
   assert.match(next.memory.items[0].text, /新增/);
