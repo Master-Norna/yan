@@ -16,6 +16,7 @@ const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { spawn, execFileSync } = require("node:child_process");
 const PACKS = require("./packs.js");
+const { managedEnv } = require("./variables.js");
 const { pickSource } = require("../mirror.js");
 
 const PYTHON = "3.12",
@@ -108,8 +109,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       mirror = MIRRORS[state.mirror] || MIRRORS.china,
       installed = PACKS.filter(pack => state.packs.includes(pack.id)),
       key = Object.keys(base).find(name => name.toUpperCase() === "PATH") || "PATH";
-    return {
-      ...base,
+    return managedEnv(base, {
       [key]: [
         d.bin,
         path.join(d.py, "Scripts"),
@@ -121,13 +121,16 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
         .join(path.delimiter),
       VIRTUAL_ENV: d.py,
       PIP_INDEX_URL: mirror.pypi,
+      PIP_CONFIG_FILE: "NUL",
       NODE_PATH: path.join(d.node, "node_modules"),
       npm_config_prefix: d.node,
       npm_config_registry: mirror.npm,
       npm_config_cache: path.join(d.cache, "npm"),
+      npm_config_userconfig: path.join(d.home, "npmrc"),
+      npm_config_globalconfig: path.join(d.node, "etc", "npmrc"),
       ...uvVars(mirror),
       ...Object.assign({}, ...installed.map(pack => pack.vars?.(d.home, mirror) || {}))
-    };
+    });
   }
 
   function status() {
@@ -166,8 +169,14 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       // 上回装了、这回不要的：去掉仍被别组或「另装」用着的
       pipDrop = unique([...dropped.flatMap(pack => pack.pip || []), ...(before?.pip || [])]).filter(name => !pipPackages.includes(name)),
       npmDrop = unique([...dropped.flatMap(pack => pack.npm || []), ...(before?.npm || [])]).filter(name => !npmPackages.includes(name)),
-      env = { ...process.env, ...uvVars(m) },
-      npmEnv = { ...process.env, npm_config_prefix: d.node, npm_config_registry: m.npm, npm_config_cache: path.join(d.cache, "npm") },
+      env = managedEnv(process.env, uvVars(m)),
+      npmEnv = managedEnv(process.env, {
+        npm_config_prefix: d.node,
+        npm_config_registry: m.npm,
+        npm_config_cache: path.join(d.cache, "npm"),
+        npm_config_userconfig: path.join(d.home, "npmrc"),
+        npm_config_globalconfig: path.join(d.node, "etc", "npmrc")
+      }),
       python = path.join(d.py, "Scripts", "python.exe");
     step("取 uv");
     const uv = await ensureUv(m, say);
@@ -222,7 +231,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute }) {
       }
     }
     for (const pack of chosen) for (const [name, target] of Object.entries(pack.links || {})) link(name, target, say, pack.exe);
-    const version = execFileSync(python, ["--version"], { encoding: "utf8", windowsHide: true }).trim();
+    const version = execFileSync(python, ["--version"], { env, encoding: "utf8", windowsHide: true }).trim();
     const state = { 言: "环境", python: version, packs: chosen.map(pack => pack.id), pip, npm, mirror, at: new Date().toISOString() };
     fs.writeFileSync(path.join(d.home, STATE_FILE), JSON.stringify(state, null, 1));
     step("已备好");
