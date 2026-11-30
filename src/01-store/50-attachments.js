@@ -122,7 +122,8 @@ async function putAttachment(record, body = null, files = "") {
   }
   const data = record.data ?? (body ? await readFile(body, record.kind === "text" ? "text" : "data") : undefined),
     rawData = record.rawData ?? (body && record.kind === "text" ? await readFile(body, "data") : undefined);
-  await fileStoreRequest("readwrite", db => db.put({ ...record, data, rawData, id: attachmentSpillKey(root, record.id) }));
+  const spill = { ...record, data, ...(rawData !== undefined ? { rawData } : {}), id: attachmentSpillKey(root, record.id) };
+  await fileStoreRequest("readwrite", db => db.put(spill));
   if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
   return "browser";
 }
