@@ -19,7 +19,7 @@ const {
 
 module.exports = function createArchive({ archiveHome, playable, lockFile = createLocks().lockFile, scratchBusy = () => false }) {
   const failed = error => errorText(error, 300);
-  // ---- 卷宗目录：页面上的卷宗即这一目录的视图。列出可见文件与子目录（跳过隐藏项、链接和 WORK_SKIP，受文件与目录合计条目上限约束），收入 / 取出 / 挪动 / 移出都限定在目录内 ----
+  // ---- 卷宗目录：页面上的卷宗即这一目录的视图。列出可见文件与子目录（跳过隐藏项、链接，受文件与目录合计条目上限约束），收入 / 取出 / 挪动 / 移出都限定在目录内 ----
   const ARCHIVE_LIST_LIMIT = 3000,
     ARCHIVE_FILE_LIMIT = 256 * 1024 * 1024;
   // 卷宗根：请求里带 root 就用它（须是完整限定的绝对路径，与工作目录同一套规矩），否则默认位置。
@@ -39,10 +39,9 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
     if (!rel) throw Error("请给出文件路径");
     return resolveInside(root, rel);
   }
-  // 卷宗与工作区认同一批可见项，数量不把不列出的隐藏项、链接与忽略目录算进去。
+  // 卷宗是资料库，构建产物也可收藏；工作区另按代码目录的规则筛选。
   /** @param {import("node:fs").Dirent} entry */
-  const archiveVisible = entry =>
-    !entry.name.startsWith(".") && !entry.isSymbolicLink() && !(entry.isDirectory() && WORK_SKIP.has(entry.name));
+  const archiveVisible = entry => !entry.name.startsWith(".") && !entry.isSymbolicLink();
   // 工作区只数子夹的直属项，不读文件内容、不继续下钻；读不到的数量留空，不冒充空夹。
   async function folderFacts(full, visible = archiveVisible) {
     const stat = await fs.promises.lstat(full).catch(() => null);
@@ -72,7 +71,7 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         dirs.push({ path: relPath(root, full), name: entry.name });
-        if (!shallow) await walkArchive(root, full, out, dirs);
+        if (!shallow) await walkArchive(root, full, out, dirs, false, visible);
         continue;
       }
       const stat = await fs.promises.stat(full).catch(() => null);

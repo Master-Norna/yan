@@ -24,8 +24,16 @@ function mailReport(conversation, item) {
   // 这一段已不在 store 里（删了、目录正重读）时不比——没有「眼前这一条路」可比，照旧寄给手里这份
   if (live && !stepInPath(live, item.step)) return;
   const job = requestJob(conversation.id);
-  if (job) return void deliverInline(conversation, job, item);
   const bag = mailbags.get(conversation.id);
+  const delivery = item.relay?.delivery;
+  if (
+    delivery &&
+    (timerReportSeen(conversation, delivery, true) ||
+      job?.queue?.some(queued => queued.relay?.delivery === delivery) ||
+      bag?.some(queued => queued.relay?.delivery === delivery))
+  )
+    return;
+  if (job) return void deliverInline(conversation, job, item);
   if (bag) return void bag.push(item);
   mailbags.set(conversation.id, [item]);
   setTimeout(() => {
@@ -118,7 +126,20 @@ async function wakeWithReports(conversation, items) {
   if (!live) return;
   conversation = live;
   // 等认领时也能切版本：逐份重验来源，共用前文里挂的候仍照常递。
-  items = items.filter(item => stepInPath(conversation, item.step));
+  const seenDeliveries = new Set();
+  items = items.filter(item => {
+    const delivery = item.relay?.delivery;
+    if (!stepInPath(conversation, item.step)) return false;
+    if (!delivery) return true;
+    if (
+      seenDeliveries.has(delivery) ||
+      timerReportSeen(conversation, delivery, true) ||
+      requestJob(conversation.id)?.queue?.some(queued => queued.relay?.delivery === delivery)
+    )
+      return false;
+    seenDeliveries.add(delivery);
+    return true;
+  });
   if (!items.length) return;
   // 攒着的这一会儿里有人开了一答（用户发了话、上一答收尾时补言另起了一问）：交给它
   const job = requestJob(conversation.id);
