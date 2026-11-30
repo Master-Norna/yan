@@ -97,7 +97,13 @@ async function resumeAnswer(c, message, profile) {
   // 只等这一条消息的上一趟收尾，不占发送闸；人仍可去别的对话开工或切版本。
   const settling = replySettlements.get(message);
   if (settling) await settling.catch(() => {});
-  if (!c.messages.includes(message) || !(await preparing(() => prepareTurn(c))) || !c.messages.includes(message)) return;
+  if (
+    !c.messages.includes(message) ||
+    !(await preparing(() => prepareTurn(c))) ||
+    !c.messages.includes(message) ||
+    conversationRunning(c.id)
+  )
+    return;
   foldRelayTail(c, message);
   message.status = "streaming";
   message.error = "";
@@ -115,7 +121,8 @@ async function regenerateAt({ c, index }) {
   if (userIndex < 0) return;
   const profile = composeProfile(c);
   if (!profile) return;
-  if (!(await preparing(() => prepareTurn(c)))) return;
+  const target = c.messages[index];
+  if (!(await preparing(() => prepareTurn(c))) || c.messages[index] !== target || conversationRunning(c.id)) return;
   forkTail(c, userIndex + 1);
   const assistant = newAssistant(profile);
   c.messages.push(assistant);
@@ -138,7 +145,8 @@ async function saveEditedMessage(conversation, index, value) {
     renderConversation(false);
     return;
   }
-  if (!(await preparing(() => prepareTurn(conversation)))) return;
+  if (!(await preparing(() => prepareTurn(conversation))) || conversation.messages[index] !== old || conversationRunning(conversation.id))
+    return;
   // 旧问题连同它后面的回答整段留作一个版本；新问题沿用原来的引文，附件除去改问时摘掉的
   forkTail(conversation, index);
   const message = { ...old, id: uid(), content: text, ...(old.attachments ? { attachments } : {}), timestamp: now() };

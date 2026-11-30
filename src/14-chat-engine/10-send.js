@@ -374,22 +374,24 @@ function settleSupplements(conversation, assistant, job, profile) {
       attachments: users.flatMap(u => u.attachments || []),
       ...(quote ? { quote } : {})
     };
-    setTimeout(() => {
-      const live = store.conversations.find(item => item.id === conversation.id);
-      // 删除不复活；换版、同步换对象、另一答开工或开始回退，都不能再往旧路径写。
-      if (!live) return;
-      if (
-        live !== conversation ||
-        live.messages.at(-1) !== assistant ||
-        requestJob(live.id) ||
-        runningElsewhere(live.id) ||
-        rewindingOver(live)
-      ) {
+    setTimeout(async () => {
+      const live = () => store.conversations.find(item => item.id === conversation.id);
+      // 认领前后都核对路径：删除不复活，换版、同步换对象或另一答开工也不能再往旧路径写。
+      const ready = () =>
+        live() === conversation &&
+        conversation.messages.at(-1) === assistant &&
+        !requestJob(conversation.id) &&
+        !runningElsewhere(conversation.id) &&
+        !rewindingOver(conversation);
+      const started = await preparing(async () => {
+        if (!ready() || !(await claimTurn(conversation, { quiet: true })) || !ready()) return false;
+        void startTurn(conversation, user, profile, { follow: false });
+        return true;
+      });
+      if (!started && live()) {
         putBack();
         saveStore();
-        return;
       }
-      void startTurn(live, user, profile, { follow: false });
     }, 0);
     mail();
     return true;
