@@ -112,15 +112,27 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
           continue;
         }
         const client = result.value;
-        // 服务报过工具变了：交回页面的必须是变后的那一份。调用时内部重拉的那一份页面还没拿到，不算交接完，
-        // 所以这里把标记兑现成一次重拉（拉的时候又变了就再来一回，至多两回）
-        for (let round = 0; round < 2 && client.toolsChanged; round++) {
-          client.toolsChanged = false;
+        // 服务端重拉不等于页面已拿到。只有稳定的一份清单才清掉交接标记。
+        if (client.toolsChanged) {
           try {
-            client.tools = await client.listTools();
+            const revision = await client.refreshTools();
+            client.toolsChanged = client.toolsRevision !== revision;
           } catch {
-            client.toolsChanged = true; // 拉不到：留着旧表与标记，下一回再试
-            break;
+            // 拉不到就留着旧表与标记，下一回再试（与主干同口径）；一次抖动不该把整台服务摘掉。
+            out[name] = {
+              ok: true,
+              server: client.server,
+              instructions: client.instructions,
+              tools: client.tools.map(({ name, title, description, inputSchema, annotations }) => ({
+                name,
+                title,
+                description,
+                inputSchema,
+                annotations
+              }))
+            };
+            client.toolsChanged = true;
+            continue;
           }
         }
         out[name] = {
@@ -168,7 +180,8 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
       const result = await client.call(body.tool, body.arguments || {}, {
         // setTimeout 超过 2^31-1 毫秒会溢出成立刻到时：封顶
         timeout: Number(body.timeout) > 0 ? Math.min(Number(body.timeout) * 1000, 2 ** 31 - 1) : undefined,
-        signal
+        signal,
+        expected: body.expected
       });
       // 补图用实际起连接的那一份配置：游目只递几项选择，command / cwd 是 prepareMcp 展开后挂进 client.config 的，
       // 拿原始选择项（没有 command）会直接跳过，命名截图就只剩一行链接
