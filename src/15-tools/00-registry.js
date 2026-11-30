@@ -147,10 +147,13 @@ function toolAccessDenied(step, ctx) {
   const tool = TOOLS.get(step.name);
   if (!tool?.run) return { ok: false, content: t`未知工具 ${step.name}`, display: "未知工具" };
   // 没交给它的工具，它也可能照着名字调（旁注只查不改、预设只挑了几组、帮手拿不到只给主模型的）：给哪些就只认哪些
-  if ((ctx.offered && !ctx.offered.has(step.name)) || (ctx.conversation && !presetAllows(presetOf(ctx.conversation), tool)))
+  if (ctx.offered && !ctx.offered.has(step.name))
     return step.scope && tool.mainOnly
       ? { ok: false, content: t`${step.name} 只有主模型可用；需要它做的事写进回报里，由主模型决定。`, display: "帮手无权" }
       : { ok: false, content: t`此处没有提供 ${step.name}，只能用这一轮给出的工具。`, display: "此处未提供" };
+  // 作答途中预设改了：这一步还在旧工具表里，但已不属于当前预设，不再执行。
+  if (ctx.conversation && !presetAllows(presetOf(ctx.conversation), tool))
+    return { ok: false, content: t`${step.name} 所在的工具组已不在当前预设里，这一步不再执行。`, display: "预设已改" };
   if (ctx.offeredMcp?.has(step.name) && ctx.offeredMcp.get(step.name) !== tool.mcpIdentity)
     return { ok: false, content: t("MCP 工具定义已变，请重新发送这一问以刷新清单。"), display: "工具已变" };
   return null;
