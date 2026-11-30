@@ -474,19 +474,17 @@ function syncDiffChildren(diffRoot, nextRoot) {
     if (!bucket) pool.set(sig, (bucket = []));
     bucket.push(el);
   }
-  let cursor = diffRoot.firstElementChild;
-  for (const next of [...nextRoot.children]) {
+  const desired = Array.from(nextRoot.children, next => {
     const anyNext = /** @type {any} */ (next),
-      sig = (anyNext._diffSig = next.outerHTML),
-      reused = pool.get(sig)?.shift(),
-      el = reused || next;
+      sig = (anyNext._diffSig = next.outerHTML);
+    return pool.get(sig)?.shift() || next;
+  });
+  // 先撤不再需要的块（例如缺件提示），免得游标卡在旧块上，把不必挪的后续节点挨个搬动、丢掉选区。
+  for (const bucket of pool.values()) for (const stale of bucket) stale.remove();
+  let cursor = diffRoot.firstElementChild;
+  for (const el of desired) {
     if (el === cursor) cursor = cursor.nextElementSibling;
     else diffRoot.insertBefore(el, cursor);
-  }
-  while (cursor) {
-    const stale = cursor;
-    cursor = cursor.nextElementSibling;
-    stale.remove();
   }
 }
 // 同一答再次改了同一件：列表刷新时，正显示着的那份 diff 也换到新的一笔；没变的整块跳过、新添的接在后面，不闪也不丢选区。
@@ -711,6 +709,23 @@ function workCrumbsHtml() {
     })
     .join("");
 }
+/** 夹里的提示和文件同行对齐，不能留下 syncList 看不到的裸文本。 @param {string} path @param {number} depth @returns {Part[]} */
+function workBranchParts(path, depth) {
+  const branch = work.branches.get(path);
+  if (!branch) return [];
+  const note = branch.loading && !branch.ready ? t("正在翻…") : branch.error;
+  if (note) return [{ key: "status", sig: note, html: () => `<span>${escapeHtml(note)}</span>` }];
+  const parts = workRowParts(workDirectoryRows(path, branch.dirs, branch.entries), depth + 1);
+  if (!parts.length) {
+    const empty = t("此层尚空");
+    parts.push({ key: "status", sig: empty, html: () => `<span>${escapeHtml(empty)}</span>` });
+  }
+  if (branch.truncated) {
+    const notice = t("目录列表已截断");
+    parts.push({ key: "truncated", sig: notice, html: () => `<small>${escapeHtml(notice)}</small>` });
+  }
+  return parts;
+}
 /** @param {WorkRow} row @param {number} [depth] */
 function workRowHtml(row, depth = 0) {
   const name = escapeHtml(row.name),
@@ -719,17 +734,12 @@ function workRowHtml(row, depth = 0) {
     indent = Math.min(depth, 30) * 14;
   if (row.dir) {
     const expanded = work.expanded.has(row.path),
-      branch = work.branches.get(row.path);
-    let children = "";
-    if (expanded) {
-      if (branch?.loading && !branch.ready) children = t("正在翻…");
-      else if (branch?.error) children = escapeHtml(branch.error);
-      else if (branch) {
-        const rows = workDirectoryRows(row.path, branch.dirs, branch.entries);
-        children = rows.map(child => workRowHtml(child, depth + 1)).join("") || t("此层尚空");
-      }
-    }
-    return `<div data-work-branch="${path}"><div class="work-row" role="button" tabindex="0" data-work-dir="${path}" aria-expanded="${expanded}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron">›</span><span>${caseFigure()}</span><strong>${name}</strong></div>${expanded ? `<div class="work-children">${children}${branch?.truncated ? `<small>${t("目录列表已截断")}</small>` : ""}</div>` : ""}</div>`;
+      children = expanded
+        ? workBranchParts(row.path, depth)
+            .map(part => part.html())
+            .join("")
+        : "";
+    return `<div data-work-branch="${path}"><div class="work-row" role="button" tabindex="0" data-work-dir="${path}" aria-expanded="${expanded}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron">›</span><span>${caseFigure()}</span><strong>${name}</strong></div>${expanded ? `<div class="work-children">${children}</div>` : ""}</div>`;
   }
   return `<div class="work-row" role="button" tabindex="0" data-work-file="${path}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron"></span><span>${fileFigure(row.name, "", row.state)}</span><span class="work-name"><strong>${name}</strong>${row.where ? `<small>${escapeHtml(row.where)}</small>` : ""}${work.mode !== "list" && row.note ? `<small>${escapeHtml(row.note)}</small>` : ""}</span></div>`;
 }
@@ -762,17 +772,7 @@ function workRowParts(rows, depth = 0) {
             box.className = "work-children";
             el.append(box);
           }
-          const branch = work.branches.get(row.path);
-          if (branch?.loading && !branch.ready) setHtmlIfChanged(box, escapeHtml(t("正在翻…")));
-          else if (branch?.error) setHtmlIfChanged(box, escapeHtml(branch.error));
-          else if (branch) {
-            const childRows = workDirectoryRows(row.path, branch.dirs, branch.entries);
-            if (childRows.length) {
-              const parts = workRowParts(childRows, depth + 1);
-              if (branch.truncated) parts.push({ key: "truncated", sig: "1", html: () => `<small>${t("目录列表已截断")}</small>` });
-              syncList(box, parts);
-            } else setHtmlIfChanged(box, `${escapeHtml(t("此层尚空"))}${branch.truncated ? `<small>${t("目录列表已截断")}</small>` : ""}`);
-          } else setHtmlIfChanged(box, "");
+          syncList(box, workBranchParts(row.path, depth));
         }
       };
     }
