@@ -7,7 +7,10 @@ const deferred = () => Promise.withResolvers();
 const where = root => ({ root, chats: `${root}/对话`, archive: `${root}/卷宗`, files: `${root}/附件` });
 const initial = { state: { packs: ["office"] }, packs: [{ id: "office", name: "办公" }], job: { running: true } };
 
-function page({ call = async () => null, confirm = async () => true } = {}) {
+function page({
+  call = async route => (route === "/api/store/config/load" ? { config: {}, savedAt: 0 } : null),
+  confirm = async () => true
+} = {}) {
   const requests = [],
     toasts = [];
   const f = load([
@@ -87,7 +90,7 @@ for (const action of ["status", "prepare", "clear"]) {
       const moving = f.move("B"); // 新处配置尚未对齐完成，旧状态和旧候已同步清掉。
       assert.deepEqual(f.snapshot(), { status: null, timer: 0 });
       assert.equal(before._destroyed, true);
-      loaded.resolve(null);
+      loaded.resolve({ config: {}, savedAt: 0 });
       await moving;
       await f.move("A");
       gate.resolve(initial);
@@ -96,7 +99,7 @@ for (const action of ["status", "prepare", "clear"]) {
       assert.deepEqual(f.toasts, []);
     } finally {
       gate.resolve(null);
-      loaded.resolve(null);
+      loaded.resolve({ config: {}, savedAt: 0 });
       f.resetEnvStatus();
     }
   });

@@ -7,12 +7,15 @@
 const SKILL_FILE = "SKILL.md";
 /** @type {{ home: string, skills: Skill[] }|null} */
 let skillSet = null;
+let skillRefreshEpoch = 0;
+let skillViewEpoch = 0;
 // 每答开工前取一回：增删了技能下一问就认，扫一处目录不过几毫秒；取不到沿用上回的
 async function refreshSkills() {
-  const scope = bootstrap.store;
+  const scope = bootstrap.store,
+    epoch = ++skillRefreshEpoch;
   try {
     const data = await storeBridge("/api/skills/list", {}, AbortSignal.timeout(5000));
-    if (bootstrap.store !== scope) return;
+    if (bootstrap.store !== scope || epoch !== skillRefreshEpoch) return;
     skillSet = { home: data.home || "", skills: data.skills || [] };
   } catch {}
 }
@@ -292,6 +295,7 @@ function bindSkillSettings() {
     if (field) field.setSelectionRange(field.value.length, field.value.length);
   };
   $("#addSkill")?.addEventListener("click", async () => {
+    ++skillViewEpoch;
     await settleSkillEditor();
     if (skillEditing) return;
     skillViewing = null;
@@ -302,12 +306,15 @@ function bindSkillSettings() {
   // 看一份：正文现取（SKILL.md 去了头的那段），取到才摊开
   for (const button of document.querySelectorAll("[data-skill-edit]"))
     button.addEventListener("click", async () => {
+      const epoch = ++skillViewEpoch,
+        scope = bootstrap.store;
       await settleSkillEditor();
-      if (skillEditing) return;
+      if (skillEditing || epoch !== skillViewEpoch || scope !== bootstrap.store) return;
       const skill = skillList().find(item => item.dir === /** @type {HTMLElement} */ (button).dataset.skillEdit);
       if (!skill) return;
       try {
         const { text } = await storeBridge("/api/skills/read", { dir: skill.dir, path: SKILL_FILE }, AbortSignal.timeout(15000));
+        if (epoch !== skillViewEpoch || scope !== bootstrap.store || skillEditing) return;
         skillViewing = { dir: skill.dir, body: String(text) };
       } catch (error) {
         return toast(tr(String(error.message || error)));
@@ -317,6 +324,7 @@ function bindSkillSettings() {
   // 看着的那份：点字收起（划选字时不收），「改」换成输入框
   $("[data-skill-collapse]")?.addEventListener("click", () => {
     if (String(window.getSelection()).trim()) return;
+    ++skillViewEpoch;
     skillViewing = null;
     renderSettings();
   });
@@ -396,6 +404,7 @@ function bindSkillSettings() {
     const scope = bootstrap.store,
       ok = await askConfirm({ title: t`删去 Skill「${name}」？`, body: t`连同目录里的脚本与参考一并删去：${dir}`, ok: t("删去") });
     if (!ok || scope !== bootstrap.store) return;
+    ++skillViewEpoch;
     try {
       await storeBridge("/api/skills/remove", { dir }, AbortSignal.timeout(15000));
     } catch (error) {
