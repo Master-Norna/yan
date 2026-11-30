@@ -32,14 +32,14 @@ defineTool({
     const exact = docs.filter(d => keys(d).includes(wanted)),
       byId = docs.find(d => d.id && `att:${d.id}` === requested),
       byPath = exact.find(d => d.archive && String(d.archive).toLowerCase() === wanted),
-      partial = docs.filter(d => keys(d).some(key => key.includes(wanted))),
-      doc = byId || byPath || exact.filter(d => d.id).at(-1) || exact.at(-1) || (partial.length === 1 ? partial[0] : null);
+      partialMatches = docs.filter(d => keys(d).some(key => key.includes(wanted))),
+      doc = byId || byPath || exact.filter(d => d.id).at(-1) || exact.at(-1) || (partialMatches.length === 1 ? partialMatches[0] : null);
     if (!doc) {
-      const listed = documentList(step, partial.length ? partial : docs);
+      const listed = documentList(step, partialMatches.length ? partialMatches : docs);
       return {
         ok: false,
         content:
-          partial.length > 1
+          partialMatches.length > 1
             ? `匹配多件文档，请指定完整路径或附件编号。${listed.content}`
             : t`未找到文档「${args.name}」。${listed.content}`,
         display: "未找到"
