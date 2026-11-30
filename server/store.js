@@ -240,8 +240,13 @@ module.exports = function createStore({
   function draftAttachmentRefs() {
     const file = paths().config,
       ids = new Set();
-    if (!fs.existsSync(file)) return ids;
-    const config = parseJsonText(fs.readFileSync(file, "utf8"));
+    let config;
+    try {
+      config = parseJsonText(fs.readFileSync(file, "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") return ids;
+      throw error;
+    }
     if (!config || typeof config !== "object" || Array.isArray(config)) throw Error("配置读不出来");
     for (const draft of Object.values(config?.drafts || {}))
       for (const attachment of draft?.attachments || []) if (attachment?.id) ids.add(String(attachment.id));
