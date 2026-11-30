@@ -708,7 +708,7 @@ check(
 );
 await evalJs(`document.querySelector('#libraryGrid [data-library-dir="课程"] [data-library-action="remove"]').click(); true`);
 await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
-check("deleting a folder says what goes with it", /连同其中/.test(await evalJs(`document.querySelector("#confirmModal").textContent`)));
+check("deleting a folder says what goes with it", /全部内容（含隐藏项）/.test(await evalJs(`document.querySelector("#confirmModal").textContent`)));
 await evalJs(`document.querySelector("#confirmOk").click(); true`);
 await waitFor(`!document.querySelector('#libraryGrid [data-library-dir="课程"]')`, 8000);
 check("the folder and everything in it is gone from disk", !existsSync(`${ARCHIVE}/课程`));
