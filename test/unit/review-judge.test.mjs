@@ -344,3 +344,21 @@ test("真实提示词：各节各起一行，无残留占位", () => {
   assert.doesNotMatch(text, /\{\{/);
   assert.doesNotMatch(text, /\n{3,}/);
 });
+
+test("标疑步骤审查失败不能当作准许", async () => {
+  const runtime = load([
+    "reviewGate",
+    `setup: () => {
+      askReviewer = async () => { throw Error("offline"); };
+      dutyFailed = () => {};
+      Object.assign(PROMPTS, { review: { denied: "{{why}}" } });
+    }`
+  ]);
+  runtime.setup();
+  const step = { name: "http_request" },
+    ctx = { assistant: { id: "a" }, signal: new AbortController().signal };
+  const result = await runtime.reviewGate(step, {}, ctx, { why: "外发" });
+  assert.equal(result.ok, false);
+  assert.match(result.content, /未执行/);
+  assert.equal(step.reviewed, undefined);
+});

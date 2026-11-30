@@ -56,6 +56,10 @@ function hinted(code, message) {
 }
 // 一个页面：授权完回到这里，告诉用户可以关掉
 function landing(title, line) {
+  const escape = text =>
+    String(text).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+  title = escape(title);
+  line = escape(line);
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title} · 言</title><style>html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#fbfaf6;color:#292724;font-family:"Noto Serif SC","Songti SC","STSong",serif}@media(prefers-color-scheme:dark){body{background:#1e1c19;color:#e6e1d6}}main{text-align:center;letter-spacing:.06em}.seal{display:inline-grid;place-items:center;width:34px;height:34px;border:1px solid #9b5540;color:#9b5540;font-size:18px;transform:rotate(-3deg)}h1{margin:18px 0 8px;font-weight:500;font-size:24px}p{margin:0;opacity:.6;font-size:13px}</style></head><body><main><span class="seal">言</span><h1>${title}</h1><p>${line}</p></main></body></html>`;
 }
 
@@ -208,7 +212,12 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
       const url = new URL(req.url || "/", redirect);
       if (url.pathname !== "/callback") return res.writeHead(404).end();
       const page = (status, title, line) => {
-        res.writeHead(status, { "Content-Type": "text/html; charset=utf-8" }).end(landing(title, line));
+        res
+          .writeHead(status, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+          })
+          .end(landing(title, line));
         // 成败都记在这一份存储根上：设置的账号行只读 status()，除了落地页，没有别处能看到原因。
         // 已被新的一次登录顶掉的回调（pending 换了人）不算，否则旧回调的失败会盖到新登录头上
         if (status < 400) lastError = null;
@@ -298,6 +307,9 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
   // 模型表：用户这个账号可用的那几个（visibility 为 list 的），记下各自认的思考档位，探档位时照表回、不必真发一趟
   const levelsByModel = new Map();
   async function models(signal = null) {
+    const scope = accountScope,
+      target = file();
+    signal?.throwIfAborted();
     // 模型表按 client_version 筛：各模型标着 Codex 客户端的最低版本（它自己的 apply_patch 之类工具要新版才有），不带就按旧版给，最新的几个看不到。
     // 言不靠 Codex 客户端的那些功能，这些模型直接调用也放行，所以带一个足够大的版本号，即「不按客户端版本筛」
     const response = await fetchUpstream(`${API}/models?client_version=999.0.0`, {
@@ -321,6 +333,9 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
     const list = (Array.isArray(data.data) ? data.data : Array.isArray(data.models) ? data.models : []).filter(
       m => m && (m.visibility === undefined || m.visibility === "list")
     );
+    signal?.throwIfAborted();
+    if (scope !== accountScope || file() !== target) throw Error("ChatGPT 的登录或存储位置已变化，请重试");
+    levelsByModel.clear();
     for (const m of list) {
       const levels = (m.supported_reasoning_levels || []).map(level => level?.effort || level).filter(Boolean);
       if (levels.length) levelsByModel.set(m.slug || m.id, levels);
@@ -340,7 +355,7 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
     headers: (config, body) => headers(config, body),
     request: payload => responsesRequest(payload),
     stream: model => responsesToOpenAiStream(model),
-    models: () => models(),
+    models: (_config, signal) => models(signal),
     levels: config => levels(config.model)
   };
   return { provider, routes, resetAccountScope };

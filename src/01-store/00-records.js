@@ -113,7 +113,7 @@ function normalizeStoreData(value) {
         id: String(group.id),
         name: String(group.name || "").trim() || t("未命名"),
         createdAt: String(group.createdAt || new Date().toISOString()),
-        presetId: String(group.presetId || ""),
+        presetId: settings.presets.some(preset => preset.id === String(group.presetId || "")) ? String(group.presetId) : "",
         workdir: String(group.workdir || "")
       }));
     // 目录组自起的名字（键：目录），只改侧栏显示、不动真实目录；空名与空键不存
@@ -142,11 +142,20 @@ function normalizeStoreData(value) {
 }
 /** @returns {Preset[]} */
 function normalizePresets(list) {
-  return (Array.isArray(list) ? list : []).filter(item => item && typeof item === "object" && item.id).map(normalizePreset);
+  const seen = new Set();
+  return (Array.isArray(list) ? list : [])
+    .filter(item => item && typeof item === "object" && item.id)
+    .map(normalizePreset)
+    .filter(preset => {
+      if (seen.has(preset.id)) return false;
+      seen.add(preset.id);
+      return true;
+    });
 }
 /** @returns {Preset} */
 function normalizePreset(value) {
-  const names = list => (Array.isArray(list) ? [...new Set(list.map(String))] : null);
+  // 旧预设缺这栏等同全给；坏格式不能把原先有限的能力扩大到全给。
+  const names = list => (list == null ? null : Array.isArray(list) ? [...new Set(list.filter(name => typeof name === "string"))] : []);
   return {
     id: String(value.id || uid()),
     name: String(value.name || "").trim() || t("未命名"),
