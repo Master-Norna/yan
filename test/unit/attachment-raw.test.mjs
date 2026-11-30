@@ -259,9 +259,32 @@ test("旧页面的清扫和删除不能移除其他页面已落盘引用的附�
   }
   const old = new Date(Date.now() - 2 * 86400000);
   for (const name of fs.readdirSync(filesHome)) fs.utimesSync(path.join(filesHome, name), old, old);
-  assert.deepEqual(await bridge("/api/files/delete", { ids: ["kept"] }), { removed: 0 });
+  assert.deepEqual(await bridge("/api/files/delete", { ids: ["kept"] }), { removed: 0, kept: ["kept"] });
   assert.deepEqual(await bridge("/api/files/clean", { keep: [] }), { removed: 1, bytes: 6 });
   assert.equal(await (await raw("kept")).text(), "kept");
   keep.clear();
   assert.deepEqual(await bridge("/api/files/delete", { ids: ["kept"] }), { removed: 1 });
 });
+
+for (const reply of [null, { removed: 0, kept: ["kept"] }]) {
+  test("未确认删除时保留浏览器暂存", async () => {
+    const removed = [],
+      f = load([
+        "deleteAttachment",
+        `setup: (post, browser) => {
+          bridge = post;
+          fileStoreRequest = browser;
+          bootstrap.store = { root: "old" };
+        }`
+      ]);
+    f.setup(
+      async () => {
+        if (!reply) throw Error("桥接不在");
+        return reply;
+      },
+      async (_mode, action) => action({ delete: key => removed.push(key) })
+    );
+    await f.deleteAttachment("kept");
+    assert.deepEqual(removed, []);
+  });
+}
