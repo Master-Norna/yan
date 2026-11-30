@@ -74,7 +74,8 @@ test("下载：名字被占而顺延出的落点也须经过完整校验", async
   const res = await download(work, { url: `http://127.0.0.1:${server.address().port}/a.txt` });
   assert.equal(res.status, 400);
   // 一次目录、一次推导出的名字、拿锁后的复查、写前校验，顺延的名字也再查一遍
-  assert.deepEqual(seen.slice(0, 5), [".", path.join(dir, "a.txt"), path.join(dir, "a.txt"), path.join(dir, "a.txt"), path.join(dir, "a (2).txt")]);
+  const first = path.join(dir, "a.txt");
+  assert.deepEqual(seen.slice(0, 5), [".", first, first, first, path.join(dir, "a (2).txt")]);
   // 被占的那一份原样留着，没有被这次下载改写
   assert.equal(await fs.readFile(path.join(dir, "a.txt"), "utf8"), "old");
 });
