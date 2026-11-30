@@ -461,12 +461,8 @@ async function download(url, file, say) {
 // PATH 里的 tar 可能是 Git 带的 GNU tar，认不得盘符：用系统自带的那个，它也解 zip；解完删掉压缩包
 async function unpack(file, to) {
   fs.mkdirSync(to, { recursive: true });
-  await run(
-    path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"),
-    ["-xf", file, "-C", to],
-    process.env,
-    () => {}
-  );
+  const tar = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+  await run(tar, ["-xf", file, "-C", to], process.env, () => {});
   fs.rmSync(file, { force: true });
 }
 // 安装器和解包共用生命周期。没有输出长达半小时才判为停滞，有进度就续时。
