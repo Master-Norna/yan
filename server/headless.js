@@ -280,7 +280,10 @@ function within(promise, signal) {
     };
     const cancel = () => done(reject, signal.reason);
     signal.addEventListener("abort", cancel, { once: true });
-    Promise.resolve(promise).then(value => done(resolve, value), error => done(reject, error));
+    Promise.resolve(promise).then(
+      value => done(resolve, value),
+      error => done(reject, error)
+    );
     if (signal.aborted) cancel();
   });
 }
