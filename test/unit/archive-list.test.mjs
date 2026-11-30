@@ -50,10 +50,8 @@ test("卷宗列表仅在 scratch 为 false 时不遍历草稿，其他字段不�
   assert.deepEqual(scratch, { count: 1, files: 1, bytes: 3, truncated: false });
   assert.ok(scanned.includes(scratchDir));
   assert.equal(visible.archive, root);
-  assert.deepEqual(
-    visible.entries.map(file => file.path).sort(),
-    ["fig.png", "node_modules/fig.png", "report/fig.png"]
-  );
+  const expectedEntries = ["fig.png", "node_modules/fig.png", "report/fig.png"];
+  assert.deepEqual(visible.entries.map(file => file.path).sort(), expectedEntries);
   const expectedDirs = ["empty", "node_modules", "report", "report/nested", "report/node_modules"];
   assert.deepEqual(visible.dirs.map(dir => dir.path).sort(), expectedDirs);
   assert.equal(visible.truncated, false);
