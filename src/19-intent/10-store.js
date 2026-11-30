@@ -214,8 +214,9 @@ async function keepHook(step, args, ctx) {
           content: prompt("work.keepBan", { id, claim: anchorLabel(key) + "未能验证：" + reason }).trim(),
           display: `守拦下 · ${id}`
         });
-      if (commandPolicyOf(ctx.conversation) === "ask" && !isReadOnlyCommand(command))
+      if (commandPolicyOf(ctx.conversation) === "ask" && !isReadOnlyCommand(command)) {
         return unavailable("问而后行不自动执行非只读测试");
+      }
       let data;
       try {
         // 钩子不是独立授权，不自动执行本来要交审查模型定夺的测试。
