@@ -47,3 +47,21 @@ test("导出识别 HTML、旧图表和流程图，命令里的代码围栏不变
   assert.ok(sources[1].includes("yan:echarts"));
   assert.ok(sources[2].includes('class="mermaid"'));
 });
+
+test("大量反引号的行迹仍能导出，不展开成函数参数", () => {
+  const title = "` ".repeat(250000);
+  const text = f.conversationMarkdown(conversation([{ role: "assistant", content: "正文", steps: [{ name: "run_command", title }] }]));
+  assert.ok(text.includes(title));
+  assert.ok(text.includes("正文"));
+});
+
+test("打包作品期间换根，不向新卷宗写入旧对话", async () => {
+  const writes = [];
+  const x = load([
+    "exportConversationMarkdown",
+    "setup: write => { bootstrap.store = { root: 'a' }; archiveDir = () => bootstrap.store.root; markdownVisuals = () => ['html']; standaloneHtmlApp = async () => { bootstrap.store = { root: 'b' }; return 'html'; }; putArchiveFile = write; toast = () => {}; }"
+  ]);
+  x.setup((...args) => writes.push(args));
+  await x.exportConversationMarkdown(conversation([{ role: "assistant", content: "正文" }]));
+  assert.equal(writes.length, 0);
+});

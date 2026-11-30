@@ -1,5 +1,13 @@
 // 言 · 对话引擎 · 上下文：两答之间压缩前文为摘要，一答之内压工具往来为工作笔记，接口说放不下时从报错里学窗口
 // 本文件是 support.js 的一段，由桥接按文件名顺序拼进同一个闭包；无需模块系统
+// 撮要转写保留首尾：长段末尾往往才是结论，明确告诉模型中间有省略。
+function compactClip(value, limit = 6000) {
+  const text = String(value || "");
+  if (text.length <= limit) return text;
+  const head = Math.floor(limit / 2),
+    tail = limit - head;
+  return `${text.slice(0, head)}\n…（中间 ${text.length - limit} 字略）…\n${text.slice(-tail)}`;
+}
 // ---------- 压缩：把上次压缩以来的往来压成一份摘要，记在新的分隔上；此后的请求只带摘要与之后的消息 ----------
 // 分隔（role: "context"）带 summary 的是压缩；不带的是旧版「另起一纸」留下的硬切，仍照旧生效
 // 正在压缩的对话：只在内存里记，页面上画一行「正在压缩」
@@ -39,7 +47,7 @@ async function compactContext(c, { auto = false, before = null, profile = active
   renderConversation();
   try {
     // 途中递进来的补言、回报按到达的位置排进这一答（见 answerParts），摘要才分得清先后；问里的引文照送给模型的样子，附件记个名
-    const clip = text => String(text || "").slice(0, 6000),
+    const clip = compactClip,
       attached = m => (m.attachments?.length ? t`（附件：${m.attachments.map(file => file.name).join("、")}）` : ""),
       transcript = (
         await Promise.all(

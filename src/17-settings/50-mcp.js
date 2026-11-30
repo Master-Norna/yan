@@ -30,7 +30,8 @@ function mcpCardHtml(name) {
             t`${state.tools.length} 件工具 · ${mcp.lazy.includes(name) ? t("按需给") : t("逐件给")}${state.server?.version ? ` · v${state.server.version}` : ""}`
           ]
         : ["err", t`连接失败：${state.error}`];
-  const where = config.command ? [config.command, ...(config.args || [])].join(" ") : config.url;
+  const masked = mcpReportMask(config),
+    where = masked.command ? [masked.command, ...(masked.args || [])].join(" ") : masked.url;
   const chips = state?.ok
     ? state.tools
         .map(tool => {
@@ -56,7 +57,7 @@ function mcpFormHtml(name) {
     `<label${full ? ' class="profile-full"' : ""}>${label}<input class="field wide" data-f="${key}" value="${escapeHtml(value ?? "")}" placeholder="${escapeHtml(hint)}" spellcheck="false" autocomplete="off"></label>`;
   const area = (label, key, value, hint) =>
     `<label class="profile-full">${label}<textarea class="field wide field-area" data-f="${key}" placeholder="${escapeHtml(hint)}" spellcheck="false">${escapeHtml(value)}</textarea></label>`;
-  const load = config.load || "auto";
+  const load = config.load === "lazy" ? "lazy" : "inline";
   const trustedReadOnly = field(
     t("受信只读工具"),
     "readOnlyTools",
@@ -68,7 +69,6 @@ function mcpFormHtml(name) {
       ? `${field(t("命令"), "command", config.command, t("npx、uvx、python，或程序的完整路径"))}${area(t("参数"), "args", (config.args || []).join("\n"), t("一行一个"))}${field(t("工作目录"), "cwd", config.cwd, t("可不填"))}${area(t("环境变量"), "env", pairs(config.env, "="), t("KEY=值，一行一个；令牌多放在这里"))}`
       : `${field(t("地址"), "url", config.url, "https://…/mcp")}${area(t("请求头"), "headers", pairs(config.headers, ": "), t("Authorization: Bearer …，一行一个"))}<label class="check profile-full"><input type="checkbox" data-f="sse"${/sse/i.test(config.type || "") ? " checked" : ""}>${t(`旧式 HTTP+SSE（未勾选时连接失败亦会自动回退）`)}</label>`
   }${field(t("单次最多等（秒）"), "timeout", config.timeout, t("默认 600"), false)}<div class="profile-cell" role="group" aria-label="${t(`交给模型`)}">${t(`交给模型`)}<div class="segmented">${[
-    ["auto", t("按多少定")],
     ["inline", t("逐件")],
     ["lazy", t("按需")]
   ]
@@ -89,6 +89,62 @@ function mcpMask(config, reveal = mcpRevealed) {
   const hide = object =>
     object && Object.fromEntries(Object.entries(object).map(([key, value]) => [key, SECRET_KEY.test(key) && value ? SECRET_MASK : value]));
   return { ...config, ...(config.env ? { env: hide(config.env) } : {}), ...(config.headers ? { headers: hide(config.headers) } : {}) };
+}
+// URL 中的用户名、密码与常见凭据参数也可能是密钥。只在卡片摘要、模型报告和审查里遮，
+// 编辑表单仍是原配置；报告原样送回来时恢复原值，不能把占位当新凭据保存。
+function mcpReportUrl(value) {
+  try {
+    const url = new URL(value);
+    let changed = false;
+    if (url.username || url.password) {
+      if (url.username) url.username = SECRET_MASK;
+      if (url.password) url.password = SECRET_MASK;
+      changed = true;
+    }
+    for (const key of new Set(url.searchParams.keys()))
+      if (SECRET_KEY.test(key)) {
+        const values = url.searchParams.getAll(key);
+        url.searchParams.delete(key);
+        for (const value of values) url.searchParams.append(key, value ? SECRET_MASK : value);
+        changed = true;
+      }
+    return changed ? url.href : value;
+  } catch {
+    return value;
+  }
+}
+function mcpReportArgs(args) {
+  let nextSecret = false;
+  return args.map(arg => {
+    if (nextSecret) {
+      nextSecret = false;
+      if (!arg.startsWith("-")) return SECRET_MASK;
+    }
+    const flag = arg.match(/^--?([\w-]+)(?:=(.*))?$/);
+    if (flag && SECRET_KEY.test(flag[1])) {
+      if (flag[2] !== undefined) return arg.slice(0, arg.indexOf("=") + 1) + SECRET_MASK;
+      nextSecret = true;
+    }
+    return mcpReportUrl(arg);
+  });
+}
+function mcpReportMask(config, reveal = false) {
+  const masked = mcpMask(config, reveal);
+  if (reveal) return masked;
+  return {
+    ...masked,
+    ...(typeof config.url === "string" ? { url: mcpReportUrl(config.url) } : {}),
+    ...(Array.isArray(config.args) && config.args.every(arg => typeof arg === "string") ? { args: mcpReportArgs(config.args) } : {})
+  };
+}
+function mcpHasReportMask(value) {
+  if (typeof value !== "string") return false;
+  if (value.includes(SECRET_MASK)) return true;
+  try {
+    return decodeURIComponent(value).includes(SECRET_MASK);
+  } catch {
+    return false;
+  }
 }
 // 显示/遮住只换值、不重画（重画会冲掉在填的）：遮着的换回原值；遮时只遮没改过的原值——新填的遮了就找不回，照旧露着
 function mcpSwapSecret(name, part, key, value) {
@@ -120,6 +176,18 @@ function mcpSwapJson(textarea) {
 }
 // 存的时候：还是遮着的值换回原来的；原来没有这个值（改了名、新添的键却填了占位）就请用户重填
 function mcpUnmask(name, config, previous) {
+  // 报告中的遮蔽值只允许原样恢复，避免改地址或重排参数后把旧凭据交给别的目标。
+  for (const key of ["url", "args"]) {
+    const value = config[key],
+      hidden = Array.isArray(value) ? value.some(mcpHasReportMask) : mcpHasReportMask(value);
+    if (!hidden) continue;
+    const original = previous?.[key],
+      expected = key === "url" ? mcpReportUrl(original) : Array.isArray(original) ? mcpReportArgs(original) : null;
+    if (JSON.stringify(value) !== JSON.stringify(expected)) {
+      throw Error(t`「${name}」的 ${key} 仍是遮蔽占位，原值已不可寻，请重填`);
+    }
+    config[key] = original;
+  }
   for (const part of ["env", "headers"])
     for (const [key, value] of Object.entries(config[part] || {})) {
       if (value !== SECRET_MASK) continue;
@@ -254,14 +322,28 @@ function mcpFormConfig(form, previous) {
     ...rest,
     ...config,
     ...(seconds > 0 ? { timeout: seconds } : {}),
-    ...(chosen !== "auto" ? { load: chosen } : {}),
+    ...(chosen === "lazy" ? { load: chosen } : {}),
     ...(approve.length ? { autoApprove: approve } : {}),
     ...(trusted.length ? { readOnlyTools: trusted } : {}),
     ...(value("note") ? { note: value("note") } : {})
   };
 }
+// 只迁移明确的改名；JSON 整体替换无从判断改名，按移除处理。全给的 null 不变。
+function syncPresetMcpReferences(before, after, renamed = "", replacement = "") {
+  for (const preset of store.settings.presets) {
+    if (!preset.mcp) continue;
+    preset.mcp = [
+      ...new Set(
+        preset.mcp
+          .map(name => (renamed && name === renamed ? replacement : name))
+          .filter(name => !Object.hasOwn(before, name) || Object.hasOwn(after, name))
+      )
+    ];
+  }
+}
 function bindMcpEvents() {
-  const commit = (servers, restart = []) => {
+  const commit = (servers, restart = [], renamed = "", replacement = "") => {
+    syncPresetMcpReferences(mcpUserConfigs(), servers, renamed, replacement);
     store.settings.mcpServers = servers;
     saveStore();
     for (const name of restart) delete mcp.servers[name];
@@ -381,7 +463,7 @@ function bindMcpEvents() {
       const validated = mcpValidateServers(servers, mcpUserConfigs());
       mcpEditing = null;
       delete mcp.servers[before];
-      commit(validated, [name]);
+      commit(validated, [name], before, name);
     } catch (problem) {
       error.textContent = String(problem.message || problem);
     }

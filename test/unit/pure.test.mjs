@@ -560,6 +560,15 @@ test("isReadOnlyCommand：git 带 --output / --ext-diff 不算只读", () => {
   assert.equal(f.isReadOnlyCommand("git log --oneline"), true);
   assert.equal(f.isReadOnlyCommand("git log --output=out.txt"), false);
   assert.equal(f.isReadOnlyCommand("git diff --ext-diff"), false);
+  assert.equal(f.isReadOnlyCommand("git diff"), false);
+  assert.equal(f.isReadOnlyCommand("git diff --no-textconv"), false);
+  assert.equal(f.isReadOnlyCommand("git diff -- --no-textconv --no-ext-diff"), false);
+  assert.equal(f.isReadOnlyCommand("git diff --no-textconv --no-ext-diff"), true);
+  assert.equal(f.isReadOnlyCommand("git show --textconv HEAD"), false);
+  assert.equal(f.isReadOnlyCommand("git log -p"), false);
+  assert.equal(f.isReadOnlyCommand("git log -p --no-textconv --no-ext-diff"), true);
+  assert.equal(f.isReadOnlyCommand("mount"), true);
+  assert.equal(f.isReadOnlyCommand("mount /dev/example /mnt/example"), false);
 });
 test("isReadOnlyCommand：带圆括号子表达式的指令不算只读", () => {
   assert.equal(f.isReadOnlyCommand("Get-ChildItem (New-Item pwn.txt -Value 1)"), false);
