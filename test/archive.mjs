@@ -381,6 +381,11 @@ check(
   )
 );
 check("sidebar count reflects the disk", (await evalJs(`document.querySelector("#libraryCount").textContent`)) === "2");
+// 清草稿须等最后一次存盘与租约都已松手，不能只看答复已显示完成。
+await waitFor(
+  `fetch("/api/chats/lease", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ owner: "archive-test-probe", ids: [] }) }).then(r => r.json()).then(r => Array.isArray(r.busy) && !r.busy.length)`,
+  30000
+);
 await evalJs(`document.querySelector("#libraryCleanScratch").click(); true`);
 await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
 await evalJs(`document.querySelector("#confirmOk").click(); true`);

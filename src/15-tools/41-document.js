@@ -75,15 +75,33 @@ defineTool({
       const record = await getAttachmentMeta(doc.id);
       text = record ? (record.kind === "text" ? record.data : record.extractedText) || "" : "";
     }
+    // 已抽正文只是预览缓存，不把缓存末尾误报成原件末尾。
+    const partial = !!fileKind(doc.name).extract && text.length >= MAX_EXTRACTED_CHARS;
+    if (partial && fileKind(doc.name).extract === "pdf" && (args.page || args.query)) {
+      try {
+        const result = await readPdfOriginal(doc, args);
+        step.note = noteOf(result.display);
+        return { ...result, content: noted(result.content) };
+      } catch (error) {
+        return { ok: false, content: noted("PDF 原件读取失败：" + String(error.message || error).slice(0, 120)), display: "读取失败" };
+      }
+    }
     if (!text) return { ok: false, content: t("该文档无可读取的文本"), display: "无文本" };
     const kind = fileKind(doc.name),
       pages = splitPages(text, kind.extract === "pdf" ? "pdf" : kind.name === "slides" ? "slide" : "plain"),
       pageCount = pages.length;
     if (args.page) {
       const page = pages.find(p => p.page === Number(args.page));
-      if (!page) return { ok: false, content: t`没有第 ${args.page} 页，共 ${pageCount || 1} 页`, display: "页码超出" };
+      if (!page) {
+        if (partial) return { ok: false, content: "已抽正文被截断，尚不能判断原件是否有这一页。", display: "未覆盖" };
+        return { ok: false, content: t`没有第 ${args.page} 页，共 ${pageCount || 1} 页`, display: "页码超出" };
+      }
       step.note = noteOf(`第 ${args.page} 页`);
-      return { ok: true, content: noted(page.text.slice(0, 20000)), display: `第 ${args.page} 页 · ${page.text.length} 字` };
+      return {
+        ok: true,
+        content: noted(page.text.slice(0, 20000) + (partial ? "\n[仅在已抽取部分内读取]" : "")),
+        display: `第 ${args.page} 页 · ${page.text.length} 字`
+      };
     }
     if (args.query) {
       const needle = args.query.toLowerCase(),
@@ -96,22 +114,32 @@ defineTool({
       }
       step.note = noteOf(`关键词「${args.query}」`);
       return hits.length
-        ? { ok: true, content: noted(hits.map((hit, i) => t`片段 ${i + 1}：…${hit}…`).join("\n\n")), display: `${hits.length} 处匹配` }
-        : { ok: true, content: noted(t`全文未出现「${args.query}」`), display: "无匹配" };
+        ? {
+            ok: true,
+            content: noted(hits.map((hit, i) => t`片段 ${i + 1}：…${hit}…`).join("\n\n") + (partial ? "\n[仅检索已抽取部分]" : "")),
+            display: `${hits.length} 处匹配`
+          }
+        : {
+            ok: !partial,
+            content: noted(partial ? "已抽取部分未匹配，尚未检索全文。" : t`全文未出现「${args.query}」`),
+            display: "无匹配"
+          };
     }
     // 技能的说明与参考是写给模型照做的，截了后半便照不全（长的有三万来字）；按页码翻对 md 也无从说起
     const limit = doc.skill ? 60000 : 12000;
-    step.note = noteOf(`${text.length} 字${pageCount ? ` · ${pageCount} 页` : ""}`);
+    step.note = noteOf(`${partial ? "已抽取 " : ""}${text.length} 字${pageCount ? ` · ${pageCount} 页` : ""}`);
     return {
       ok: true,
       content: noted(
         // 只取了开头的那份：字数只算开头这一截，别报成全文；「要其余部分」也只说 query——
         // 纯文本没有「第 n 页」，让它去翻页是条走不通的路
-        headNote
-          ? t`${text.slice(0, limit)}\n\n[这里只是开头：${headNote}；要其余部分，用 query 检索某个词即可]`
-          : text.length > limit
-            ? t`${text.slice(0, limit)}\n\n[文档共 ${text.length} 字${pageCount ? t`、${pageCount} 页` : ""}，此处只给出开头；可用 page 或 query 参数读取其余部分]`
-            : text
+        partial
+          ? text.slice(0, limit) + "\n\n[这里只是已抽取的开头，原件总字数和页数未知。]"
+          : headNote
+            ? t`${text.slice(0, limit)}\n\n[这里只是开头：${headNote}；要其余部分，用 query 检索某个词即可]`
+            : text.length > limit
+              ? t`${text.slice(0, limit)}\n\n[文档共 ${text.length} 字${pageCount ? t`、${pageCount} 页` : ""}，此处只给出开头；可用 page 或 query 参数读取其余部分]`
+              : text
       ),
       display: `${Math.min(text.length, limit)} 字`
     };
@@ -199,4 +227,41 @@ async function archiveDocumentText(doc, head = false) {
     return keep({ text: body, head: cut ? t`原件 ${formatFileSize(total)}，这里只取了开头 ${formatFileSize(bytes.length)}` : "" });
   }
   return keep({ text: await extractDocumentText(doc.name, blob), head: "" });
+}
+
+// PDF 超出预览缓存时按原件翻页；关键词逐页取，只保留返回所需的片段。
+async function readPdfOriginal(doc, args) {
+  let blob;
+  if (doc.archive) {
+    const response = await fetch(localFileUrl(archiveFile(doc.archive)), { signal: AbortSignal.timeout(60000) });
+    if (!response.ok) throw Error(t("取回失败"));
+    blob = await response.blob();
+  } else blob = await attachmentBody(doc.id);
+  if (!blob) throw Error("原件不在存储目录里");
+  const document = await openPdfText(blob);
+  try {
+    if (args.page) {
+      const number = Number(args.page);
+      if (!Number.isInteger(number) || number < 1 || number > document.numPages)
+        return { ok: false, content: "没有第 " + args.page + " 页，共 " + document.numPages + " 页", display: "页码超出" };
+      const text = await pdfPageText(document, number);
+      return { ok: true, content: pageHeading(number) + "\n" + text.slice(0, 20000), display: "第 " + number + " 页" };
+    }
+    const needle = String(args.query).toLowerCase(),
+      hits = [];
+    for (let number = 1; number <= document.numPages && hits.length < 8; number++) {
+      const text = await pdfPageText(document, number),
+        lower = text.toLowerCase();
+      let at = lower.indexOf(needle);
+      while (at >= 0 && hits.length < 8) {
+        hits.push(pageHeading(number) + "：…" + text.slice(Math.max(0, at - 300), at + needle.length + 300).trim() + "…");
+        at = lower.indexOf(needle, at + needle.length + 300);
+      }
+    }
+    return hits.length
+      ? { ok: true, content: hits.join("\n\n"), display: hits.length + " 处匹配" }
+      : { ok: true, content: "原件可抽取文字中未出现「" + args.query + "」", display: "无匹配" };
+  } finally {
+    await document.destroy();
+  }
 }

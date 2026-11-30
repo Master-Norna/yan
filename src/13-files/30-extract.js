@@ -112,41 +112,50 @@ async function bytesOf(data) {
   return data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data instanceof Uint8Array ? data : bytesFromDataUrl(data);
 }
 /** @param {Blob|string|Uint8Array} data */
-async function extractPdfText(data) {
-  // 库没载入就抽不了：说一声，别当成「这份 PDF 没内容」悄悄过去（见 00-ingest.js 的 extractionError）
+async function openPdfText(data) {
   if (!(await ensureLib("pdf"))) throw Error(t("PDF 抽取库未能载入，原件照发"));
   window.pdfjsLib.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.min.js";
   const loading = window.pdfjsLib.getDocument({
-      data: await bytesOf(data),
-      cMapUrl: "./vendor/cmaps/",
-      cMapPacked: true,
-      standardFontDataUrl: "./vendor/standard_fonts/"
-    }),
-    document = await loading.promise,
+    data: await bytesOf(data),
+    cMapUrl: "./vendor/cmaps/",
+    cMapPacked: true,
+    standardFontDataUrl: "./vendor/standard_fonts/"
+  });
+  return loading.promise;
+}
+async function pdfPageText(document, pageNumber) {
+  const page = await document.getPage(pageNumber),
+    content = await page.getTextContent();
+  let line = "",
+    output = [];
+  for (const item of content.items || []) {
+    if (item.str) line += (line ? " " : "") + item.str;
+    if (item.hasEOL && line) {
+      output.push(line);
+      line = "";
+    }
+  }
+  if (line) output.push(line);
+  return output.join("\n");
+}
+/** @param {Blob|string|Uint8Array} data */
+async function extractPdfText(data) {
+  const document = await openPdfText(data),
     pages = [];
-  let chars = 0;
+  let chars = 0,
+    length = 0;
   try {
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
-      const page = await document.getPage(pageNumber),
-        content = await page.getTextContent();
-      let line = "",
-        output = [];
-      for (const item of content.items || []) {
-        if (item.str) line += `${line ? " " : ""}${item.str}`;
-        if (item.hasEOL && line) {
-          output.push(line);
-          line = "";
-        }
-      }
-      if (line) output.push(line);
-      chars += output.join("").replace(/\s/g, "").length;
-      pages.push(`${pageHeading(pageNumber)}\n${output.join("\n")}`);
-      if (pages.join("\n\n").length >= MAX_EXTRACTED_CHARS) break;
+      const text = await pdfPageText(document, pageNumber),
+        heading = pageHeading(pageNumber) + "\n" + text;
+      chars += text.replace(/\s/g, "").length;
+      pages.push(heading);
+      length += heading.length + (pages.length > 1 ? 2 : 0);
+      if (length >= MAX_EXTRACTED_CHARS) break;
     }
   } finally {
     await document.destroy();
   }
-  // 扫描版（每页只是一张图）抽出来只剩一串「第 N 页」：不当抽到了文字，原件照发给模型自己看
   if (chars < pages.length * 10) throw Error(t("PDF 没有文字层（多半是扫描件），原件照发"));
   return pages.join("\n\n");
 }

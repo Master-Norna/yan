@@ -8,6 +8,8 @@ const path = require("node:path");
 const { jsonRoute, errorText, sendJson, sendFile, openWithSystem } = require("./http.js");
 const { openPath, reveal } = require("./platform.js");
 const { WORK_SKIP, resolveInside, pathIsInside, relPath, describeFsError } = require("./work/paths.js");
+// 取仓库内随包发布的纯解析器；不加载用户存储根里的技能脚本。
+const { parseSkill } = require("../skills/skill-creator/scripts/frontmatter.cjs");
 
 const SKILL_FILE = "SKILL.md";
 // 技能放在几层之内：拷进来的可能隔着一两层（某组/某技能/SKILL.md）
@@ -16,33 +18,6 @@ const SKILL_DEPTH = 3,
   SKILL_FILE_LIMIT = 1000,
   SKILL_READ_LIMIT = 2 * 1024 * 1024,
   DESCRIPTION_LIMIT = 1024;
-
-// SKILL.md 头上那段 YAML 只认用得着的几种写法：key: 值、引号里的值、| 与 > 的块、缩进续行
-function parseSkill(text) {
-  const match = /^﻿?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
-  if (!match) return { meta: {}, body: text.replace(/^﻿/, "") };
-  const meta = {},
-    lines = match[1].split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const kv = /^([A-Za-z][\w-]*):[ \t]*(.*)$/.exec(lines[i]);
-    if (!kv) continue;
-    let value = kv[2].trim();
-    if (/^[|>][+-]?$/.test(value)) {
-      const block = [];
-      while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) block.push(lines[++i].trim());
-      value = value[0] === "|" ? block.join("\n") : block.join(" ");
-    } else if (value[0] === '"') {
-      try {
-        value = JSON.parse(value);
-      } catch {
-        value = value.slice(1, -1);
-      }
-    } else if (value[0] === "'") value = value.slice(1, -1).replace(/''/g, "'");
-    else while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) value += ` ${lines[++i].trim()}`;
-    meta[kv[1]] = String(value).trim();
-  }
-  return { meta, body: text.slice(match[0].length) };
-}
 
 // 随言带来的几份（仓库 skills/）拷进技能目录后记在这里：人删了不再拷回，下一版新添的照拷
 const BUNDLED_LEDGER = ".言自带";
@@ -245,7 +220,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
         );
     }
     const old = from ? await fs.promises.readFile(path.join(dir, SKILL_FILE), "utf8").catch(() => "") : "",
-      head = /^﻿?---\r?\n([\s\S]*?)\r?\n---/.exec(old)?.[1] || "",
+      head = /^﻿?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(old)?.[1] || "",
       // 留下的几项：按「顶格的 key:」分段，name / description 连同它们的续行一并换掉
       kept = head.split(/\r?\n(?=[A-Za-z][\w-]*:)/).filter(entry => entry.trim() && !/^(name|description):/.test(entry));
     const file = `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\n${kept.map(entry => `${entry}\n`).join("")}---\n\n${text.trim()}\n`;
@@ -258,11 +233,11 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
     const file = path.join(await ownSkillDir(body.dir), SKILL_FILE),
       text = await fs.promises.readFile(file, "utf8"),
       eol = text.includes("\r\n") ? "\r\n" : "\n",
-      head = /^(﻿?---\r?\n)([\s\S]*?)(\r?\n---)/.exec(text),
+      head = /^(﻿?---\r?\n)([\s\S]*?)(\r?\n---[ \t]*)(?=\r?\n|$)/.exec(text),
       flag = "disable-model-invocation: true";
     let next;
     if (head) {
-      const lines = head[2].split(/\r?\n/).filter(line => !/^disable-model-invocation:/.test(line));
+      const lines = head[2].split(/\r?\n(?=[A-Za-z][\w-]*:)/).filter(entry => !/^disable-model-invocation:/.test(entry));
       if (body.manual) lines.push(flag);
       next = head[1] + lines.join(eol) + head[3] + text.slice(head[0].length);
     } else next = body.manual ? `---${eol}${flag}${eol}---${eol}${eol}${text}` : text;

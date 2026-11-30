@@ -72,3 +72,22 @@ test("真实目录与链接别名的租约互斥，尚未建立的子目录也�
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("过期的一页不能借普通报到夺回另一页接手的对话", async t => {
+  let now = 100000;
+  t.mock.method(Date, "now", () => now);
+  const lease = createChats({ chatsHome: () => "" }).routes["POST /api/chats/lease"];
+  const server = http.createServer((req, res) => lease(req, res)).listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  const post = body =>
+    fetch(`http://127.0.0.1:${server.address().port}/`, { method: "POST", body: JSON.stringify(body) }).then(r => r.json());
+  try {
+    await post({ owner: "A", ids: ["c"], claim: "c" });
+    now += 16000;
+    assert.deepEqual((await post({ owner: "B", ids: ["c"], claim: "c" })).busy, []);
+    assert.deepEqual((await post({ owner: "A", ids: ["c", "d"] })).busy, ["c"]);
+    assert.deepEqual((await post({ owner: "B", ids: ["c"] })).busy, ["d"]);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
