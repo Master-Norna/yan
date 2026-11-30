@@ -8,7 +8,7 @@ Thanks for helping build Yan. Please take a few minutes to read this page — PR
 
 1. Small fixes (typos, obvious bugs) can go straight to a PR. For new features or larger changes, open an issue first describing what and why, so we can agree on direction before you write the code.
 2. Fork the repo, branch off `main`, and open a PR against `main`.
-3. The CI jobs "单测 · 类型 · 格式" (unit · types · format) and "端到端" (end-to-end) must pass. The macOS test job and Windows Node 22 unit tests are informational.
+3. The CI jobs "单测 · 类型 · 格式" (unit · types · format) and "端到端" (end-to-end) must pass. The full macOS run and the Windows Node 22 unit tests also run, but don't block merging.
 4. A maintainer reviews before merging. PRs are squash-merged, so each PR lands as one commit on `main`.
 
 ## Running locally
@@ -20,7 +20,7 @@ npm start          # start the local bridge and open the browser (http://127.0.0
 npm run unit       # unit tests, a few seconds
 npm run check      # type check (tsc --checkJs, installed into an untracked node_modules)
 npm run format     # format with Prettier; run it before opening a PR
-npm test           # unit + end-to-end; e2e needs Edge or Chrome; Windows is the reference, and macOS is also tested
+npm test           # unit + end-to-end; e2e needs Edge or Chrome; runs on both Windows and macOS
 ```
 
 There is no build step: the bridge concatenates `prompts/`, `src/` and `styles/` in path order on each request, so a refresh picks up edits to those directories. Restart the bridge after editing its code. For the directory layout and concatenation rules, see [Code structure and development](docs/en/development.md).
@@ -33,7 +33,7 @@ There is no build step: the bridge concatenates `prompts/`, `src/` and `styles/`
 - **No defensive restrictions.** Don't add another confirmation, toggle or cap "in case something goes wrong": users know what they're asking for, and the sandbox and reviewer are the safety net.
 - **No special mechanisms for one model's quirks.** A model that degenerates or ignores formats is the model's problem; if a fallback is needed, find a design that holds for every model.
 - **Zero dependencies, no build.** Don't add npm runtime dependencies or a bundler/transpiler. If a third-party library is truly needed, it goes in `vendor/` — discuss it in an issue first.
-- **Windows first.** macOS only needs to work: anything that touches the OS (opening URLs or files, killing process trees, finding a browser) goes through `server/platform.js`, not ad-hoc code. Linux is out of scope.
+- **Windows and macOS are both first-class.** Portable packages for both ship with every release (Apple silicon for macOS). Anything that touches the OS (opening URLs or files, killing process trees, finding a browser, reading the system proxy) goes through `server/platform.js`, not ad-hoc code. Linux is out of scope.
 - **New features start from a registry.** Tools, model providers, settings tabs, file kinds, embeds… every extension point in Yan is a table, and adding something means adding one entry. If no table fits, create the table first, then add the first entry. See [Code structure and development](docs/en/development.md) for where each table lives.
 - **One writer per conversation at a time.** When several pages are open, leases decide which one writes; the others only watch. Multi-page write issues are solved within this rule, not by merging after the fact. State lives in the page; the bridge only arbitrates and relays, it doesn't host conversations.
 - **Prompts say only what's necessary.** The test is "would the model fail without this sentence?" No personality lectures, no reminders for things the structure already handles. Read [`prompts/README.md`](prompts/README.md) before editing `prompts/`.
