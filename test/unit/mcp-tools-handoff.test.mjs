@@ -315,7 +315,9 @@ test("共享池拒绝旧清单与旧连接，不打断按正本建立的服务",
     return this;
   };
   McpClient.prototype.call = async () => ({ content: [{ type: "text", text: "ok" }] });
-  const { post, close } = await serve(value => value, () => servers);
+  const prepare = value => value,
+    configured = () => servers;
+  const { post, close } = await serve(prepare, configured);
   try {
     assert.equal((await post("/api/mcp/list", { servers })).status, 200);
     assert.notEqual((await post("/api/mcp/list", { servers: {} })).status, 200);
