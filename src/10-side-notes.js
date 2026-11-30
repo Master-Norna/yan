@@ -63,9 +63,12 @@ function sideJob(thread) {
   return thread ? requestJobs.get(`side:${thread.id}`) || null : null;
 }
 // 起一条旁注：划了一段就注在那一段上；没划（text 为空）就是就整条回复而谈——同一条回复上可以有几条
-function createThread(anchor) {
-  const c = currentConversation();
+async function createThread(anchor) {
+  const c = currentConversation(),
+    scope = bootstrap.store;
   if (!c || !anchor?.messageId) return;
+  if (!(await claimTurn(c))) return;
+  if (scope !== bootstrap.store || currentConversation() !== c || !c.messages.some(m => m.id === anchor.messageId)) return;
   const whole = !String(anchor.text || "").trim();
   const thread = {
     id: uid(),
@@ -80,6 +83,7 @@ function createThread(anchor) {
     messages: []
   };
   (c.threads ||= []).push(thread);
+  markDirty(c.id);
   saveStore();
   renderConversation(false);
   openSidePanel(thread.id);
@@ -406,23 +410,7 @@ function setupSidePanel() {
     void source.offsetWidth;
     source.classList.add("flash");
   };
-  $("#sideRemove").onclick = async () => {
-    const c = currentConversation(),
-      thread = currentThread();
-    if (!c || !thread) return;
-    if (
-      thread.messages.length &&
-      !(await askConfirm({ title: t("移除这条旁注？"), body: t("旁注里的问答将一并移除，正文不受影响。"), ok: t("移除") }))
-    )
-      return;
-    const job = sideJob(thread);
-    if (job) haltJob(`side:${thread.id}`, job);
-    c.threads = threadsOf(c).filter(t => t !== thread);
-    saveStore();
-    renderConversation(false);
-    if (visibleThreads(c).length) openSideIndex(thread.anchor.messageId);
-    else closeSidePanel();
-  };
+  $("#sideRemove").onclick = () => void removeSideThread();
   $("#sideMessages").addEventListener("click", async e => {
     const button = e.target.closest("[data-action]");
     if (!button) return;
@@ -499,6 +487,27 @@ function setupSidePanel() {
     else openSideIndex(id); // 同一条消息上有几条旁注时，到目录里挑
   });
 }
+async function removeSideThread() {
+  const c = currentConversation(),
+    thread = currentThread(),
+    scope = bootstrap.store;
+  if (!c || !thread) return;
+  const live = () => scope === bootstrap.store && currentConversation() === c && currentThread() === thread;
+  if (
+    thread.messages.length &&
+    !(await askConfirm({ title: t("移除这条旁注？"), body: t("旁注里的问答将一并移除，正文不受影响。"), ok: t("移除") }))
+  )
+    return;
+  if (!live() || !(await claimTurn(c)) || !live()) return;
+  const job = sideJob(thread);
+  if (job) haltJob(`side:${thread.id}`, job);
+  c.threads = threadsOf(c).filter(t => t !== thread);
+  markDirty(c.id);
+  saveStore();
+  renderConversation(false);
+  if (visibleThreads(c).length) openSideIndex(thread.anchor.messageId);
+  else closeSidePanel();
+}
 async function sendSide() {
   const c = currentConversation(),
     thread = currentThread();
@@ -536,8 +545,9 @@ async function sendSide() {
 // 通过之后当场落值并注册作答，才把控制权交回：两次认领若同一刻回来，后一份也能看见前一份刚起的作业。
 /** @param {Conversation} c @param {Thread} thread @param {() => any} begin */
 async function withSideTurn(c, thread, begin) {
+  const scope = bootstrap.store;
   if (!(await claimTurn(c))) return;
-  if (sideJob(thread) || currentThread() !== thread || !store.conversations.includes(c)) return;
+  if (scope !== bootstrap.store || sideJob(thread) || currentThread() !== thread || !store.conversations.includes(c)) return;
   return begin();
 }
 // 就旁注里的某一问再答：截掉从 from 起的往来（那一问之后的），另起一答。编辑后重问与重新生成都走这里
