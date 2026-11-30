@@ -385,13 +385,14 @@
   },
 
   read_conversation: {
-    description: "读一段旧对话的主线（长消息会截断），可用 offset / limit 分段；id 来自 search_conversations。",
+    description: "读一段旧对话的主线，可用 offset / limit 分段；长消息按回话里的 char_offset 续读该条；id 来自 search_conversations。",
     parameters: {
       type: "object",
       properties: {
         id: { type: "string", description: "对话 id" },
         offset: { type: "number", description: "起始条数，从 1 开始" },
-        limit: { type: "number", description: "读取条数，默认 40，最大 100" }
+        limit: { type: "number", description: "读取条数，默认 40，最大 100" },
+        char_offset: { type: "number", description: "指定时只读 offset 那一条，从第几个字符开始（从 1 开始）" }
       },
       required: ["id"]
     }
