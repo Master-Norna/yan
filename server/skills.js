@@ -21,6 +21,13 @@ const SKILL_DEPTH = 3,
   SKILL_READ_LIMIT = 2 * 1024 * 1024,
   DESCRIPTION_LIMIT = 1024;
 
+// 主文件必须是普通文件：目录可以是人主动接入的链接，主文件本身不另经链接。
+async function skillMain(dir, sizeLimit = true) {
+  const file = path.join(dir, SKILL_FILE),
+    stat = await fs.promises.lstat(file).catch(() => null);
+  return stat?.isFile() && (!sizeLimit || stat.size <= SKILL_READ_LIMIT) ? file : null;
+}
+
 // 随言带来的几份（仓库 skills/）拷进技能目录后记在这里：人删了不再拷回，下一版新添的照拷
 const BUNDLED_LEDGER = ".言自带";
 
@@ -97,7 +104,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
   // 链进来的技能目录也认（常见把仓库里的技能链进来），只是不再往下钻点开头的与 node_modules 之类
   async function findSkillDirs(dir, depth, out) {
     const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
-    if (entries.some(entry => entry.name === SKILL_FILE && !entry.isDirectory())) return void out.push(dir);
+    if (depth > 0 && (await skillMain(dir, false))) return void out.push(dir);
     if (depth >= SKILL_DEPTH) return;
     for (const entry of entries) {
       if (entry.name.startsWith(".") || WORK_SKIP.has(entry.name)) continue;
@@ -109,7 +116,9 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
   // 每层先列件、后进夹：附属多到截断时，SKILL.md 与顶层的参考不被深处的素材挤掉
   async function listFiles(root, dir, out) {
     const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries.sort((a, b) => Number(a.isDirectory()) - Number(b.isDirectory()))) {
+    for (const entry of entries.sort(
+      (a, b) => Number(b.name === SKILL_FILE) - Number(a.name === SKILL_FILE) || Number(a.isDirectory()) - Number(b.isDirectory())
+    )) {
       if (out.length >= SKILL_FILE_LIMIT) return;
       if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
@@ -118,7 +127,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
         continue;
       }
       const stat = await fs.promises.stat(full).catch(() => null);
-      if (stat) out.push({ path: relPath(root, full), size: stat.size, modifiedAt: stat.mtime.toISOString() });
+      if (stat?.isFile()) out.push({ path: relPath(root, full), size: stat.size, modifiedAt: stat.mtime.toISOString() });
     }
   }
   // 同名的（隔层拷进来两份）按目录次序先到的为准
@@ -128,7 +137,9 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
       dirs = [];
     await findSkillDirs(home, 0, dirs);
     for (const skillDir of dirs.sort()) {
-      const text = await fs.promises.readFile(path.join(skillDir, SKILL_FILE), "utf8").catch(() => null);
+      const main = await skillMain(skillDir, false);
+      if (!main) continue;
+      const text = await fs.promises.readFile(main, "utf8").catch(() => null);
       if (text === null) continue;
       const { meta, body } = parseSkill(text),
         name = (meta.name || path.basename(skillDir)).trim();
@@ -214,7 +225,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
     const target = path.resolve(String(dir || ""));
     const [realHome, realDir] = await Promise.all([fs.promises.realpath(home), fs.promises.realpath(target)]).catch(() => []);
     if (!realDir || realDir === realHome || !pathIsInside(realHome, realDir)) throw Error(`不在技能目录里：${dir}`);
-    if (!(await fs.promises.stat(path.join(realDir, SKILL_FILE)).catch(() => null))?.isFile()) throw Error(`没有这份技能：${dir}`);
+    if (!(await skillMain(realDir))) throw Error(`没有这份技能：${dir}`);
     return realDir;
   }
   // 存一份（新建或改）：名字即目录名；改名时目录跟着改。头上除名字与说明外别的几项（license 之类）原样留着
@@ -234,23 +245,32 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
       from = body.dir ? await ownSkillDir(body.dir, root) : "",
       clash = (await listSkills(root, false)).find(skill => skill.name.toLowerCase() === name.toLowerCase());
     if (clash && (await fs.promises.realpath(clash.dir)) !== from) throw Error(`已有一份叫「${name}」`);
+    const old = from ? await fs.promises.readFile(path.join(from, SKILL_FILE), "utf8") : "",
+      head = /^﻿?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(old)?.[1] || "",
+      // 留下的几项：按「顶格的 key:」分段，name / description 连同它们的续行一并换掉
+      kept = head.split(/\r?\n(?=[A-Za-z][\w-]*:)/).filter(entry => entry.trim() && !/^(name|description):/.test(entry));
+    const file = `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\n${kept.map(entry => `${entry}\n`).join("")}---\n\n${text.trim()}\n`;
+    const bytes = Buffer.byteLength(file, "utf8");
+    if (bytes > SKILL_READ_LIMIT) throw Error(`文件过大（${Math.round(bytes / 1024)} KB）`);
     let dir = from || path.join(home, name);
-    if (!from && (await fs.promises.stat(dir).catch(() => null))) throw Error(`目录已在：${dir}`);
+    if (!from) {
+      // 独占创建：失效链接和并发新建也不能被当作空目录。
+      try {
+        await fs.promises.mkdir(dir);
+      } catch (error) {
+        if (error.code === "EEXIST") throw Error(`目录已在：${dir}`);
+        throw error;
+      }
+    }
     // 改名：目录名原本就是旧名字的，跟着改；挪不动（别处占着、正被打开）就留在原处，名字照改
     if (from && path.basename(from) !== name && path.dirname(from) === home) {
       const to = path.join(home, name);
-      if (!(await fs.promises.stat(to).catch(() => null)))
+      if (!(await fs.promises.lstat(to).catch(() => null)))
         dir = await fs.promises.rename(from, to).then(
           () => to,
           () => from
         );
     }
-    const old = from ? await fs.promises.readFile(path.join(dir, SKILL_FILE), "utf8") : "",
-      head = /^﻿?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(old)?.[1] || "",
-      // 留下的几项：按「顶格的 key:」分段，name / description 连同它们的续行一并换掉
-      kept = head.split(/\r?\n(?=[A-Za-z][\w-]*:)/).filter(entry => entry.trim() && !/^(name|description):/.test(entry));
-    const file = `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\n${kept.map(entry => `${entry}\n`).join("")}---\n\n${text.trim()}\n`;
-    await fs.promises.mkdir(dir, { recursive: true });
     const main = path.join(dir, SKILL_FILE);
     await writeTextAtomic(main, file, undefined, () =>
       fs.promises.readFile(main, "utf8").then(

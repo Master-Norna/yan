@@ -201,3 +201,39 @@ test("仓库里随言带来的技能：名字同目录名，何时用不过长�
   }
   assert.equal(parseSkill(fs.readFileSync(path.join(bundled, "caelison/SKILL.md"), "utf8")).meta["disable-model-invocation"], "true");
 });
+
+test("技能根只作容器；跳过过大主文件与越界主文件链接", async t => {
+  const parent = path.resolve("test/.tmp");
+  fs.mkdirSync(parent, { recursive: true });
+  const base = fs.mkdtempSync(path.join(parent, "skills-main-")),
+    home = path.join(base, "技能"),
+    outside = path.join(base, "outside.md");
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  put(path.join(home, "SKILL.md"), "根不算技能");
+  put(path.join(home, "good/SKILL.md"), "---\nname: good\n---\n正文");
+  put(path.join(home, "large/SKILL.md"), "x".repeat(2 * 1024 * 1024 + 1));
+  put(outside, "---\nname: secret\n---\n外部原件");
+  const linked = path.join(home, "linked");
+  fs.mkdirSync(linked);
+  let linkedOk = false;
+  try {
+    fs.symlinkSync(outside, path.join(linked, "SKILL.md"), "file");
+    linkedOk = true;
+  } catch (error) {
+    if (!["EPERM", "EACCES", "ENOSYS"].includes(error.code)) throw error;
+  }
+  const { routes } = createSkills({ skillsHome: () => home });
+  const listed = await call(routes["POST /api/skills/list"], {});
+  assert.deepEqual(
+    listed.data.skills.map(skill => skill.name),
+    ["good", "large"]
+  );
+  const save = routes["POST /api/skills/save"];
+  assert.equal((await call(save, { name: "too-large", body: "x".repeat(2 * 1024 * 1024) })).status, 400);
+  assert.equal(fs.existsSync(path.join(home, "too-large")), false);
+  if (linkedOk) {
+    assert.equal((await call(routes["POST /api/skills/save"], { dir: linked, name: "linked", body: "不该写" })).status, 400);
+    assert.equal((await call(routes["POST /api/skills/manual"], { dir: linked, manual: true })).status, 400);
+    assert.equal(fs.readFileSync(outside, "utf8"), "---\nname: secret\n---\n外部原件");
+  }
+});
