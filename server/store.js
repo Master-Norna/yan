@@ -69,7 +69,7 @@ module.exports = function createStore({
       // 回默认处在 macOS 上也显式写条子：旧条子删不掉时它重启后仍在，而 POINTER 优先于它，默认处照旧生效
       if (MAC) {
         fs.mkdirSync(path.dirname(POINTER), { recursive: true });
-        writeAtomic(POINTER, JSON.stringify({ 言: "位置", root: HOME_ROOT }, null, 1));
+        writeAtomic(POINTER, JSON.stringify({ 言: "位置", root: HOME_ROOT }, null, 1), true);
       } else {
         fs.rmSync(POINTER, { force: true });
       }
@@ -77,7 +77,7 @@ module.exports = function createStore({
       return;
     }
     fs.mkdirSync(path.dirname(POINTER), { recursive: true });
-    writeAtomic(POINTER, JSON.stringify({ 言: "位置", root: target }, null, 1));
+    writeAtomic(POINTER, JSON.stringify({ 言: "位置", root: target }, null, 1), true);
     dropLegacyPointer();
   }
   function initialRoot() {
@@ -179,7 +179,7 @@ module.exports = function createStore({
       const savedAt = Math.max(Number(body.savedAt) || Date.now(), current + 1);
       const next = JSON.stringify({ 言: "配置", ...body.config, savedAt }, null, 1);
       if (previous && previous !== next) backupConfig(previous);
-      writeAtomic(paths().config, next);
+      writeAtomic(paths().config, next, true);
       return { savedAt };
     },
     error => `配置未能落盘：${errorText(error, 200)}`
@@ -261,8 +261,24 @@ module.exports = function createStore({
     },
     error => `存储位置未能更换：${errorText(error, 200)}`
   );
+  function draftAttachmentRefs() {
+    const file = paths().config,
+      ids = new Set();
+    let config;
+    try {
+      config = parseJsonText(fs.readFileSync(file, "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") return ids;
+      throw error;
+    }
+    if (!config || typeof config !== "object" || Array.isArray(config)) throw Error("配置读不出来");
+    for (const draft of Object.values(config?.drafts || {}))
+      for (const attachment of draft?.attachments || []) if (attachment?.id) ids.add(String(attachment.id));
+    return ids;
+  }
   return {
     paths,
+    draftAttachmentRefs,
     sameRoot,
     claimRoot,
     releaseRoot,

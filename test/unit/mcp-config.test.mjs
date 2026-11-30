@@ -119,3 +119,12 @@ test("审而后行：改 MCP 配置交审查，交给审查的参数里密钥遮
   assert.match(seen, /已隐藏/);
   assert.ok(!seen.includes("sk-live"), "密钥不送去审查模型那里");
 });
+
+test("MCP 结果同时含说明与结构化内容时保留数据，已有同一 JSON 时不重复", () => {
+  const { mcpResultText } = load(["mcpResultText"]);
+  const structuredContent = { total: 3 };
+  assert.match(mcpResultText({ content: [{ type: "text", text: "completed" }], structuredContent }), /completed[\s\S]*"total": 3/);
+  const json = '{"total":3}';
+  assert.equal(mcpResultText({ content: [{ type: "text", text: json }], structuredContent }), json);
+  assert.equal(mcpResultText({ content: [], structuredContent: false }), "false");
+});
