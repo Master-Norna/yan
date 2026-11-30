@@ -349,3 +349,24 @@ test("同 id 再传时元数据写入失败，旧原件和旧元数据都还在"
   await bridgeUpload("/api/files/put", { record }, new Blob(["new"]));
   assert.equal(await (await raw("replace")).text(), "new");
 });
+
+test("文本附件保留 GBK 与 UTF-16 原字节，正文仍可读，备份可原样恢复", async t => {
+  const { bridge, bridgeUpload, raw } = await serveAttachments(t),
+    f = load(["attachmentBlob"]);
+  for (const [id, bytes] of [
+    ["gbk", Buffer.from([0xc4, 0xe3, 0xba, 0xc3])],
+    ["utf16", Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("你好", "utf16le")])]
+  ]) {
+    await bridgeUpload("/api/files/put", { record: { id, kind: "text", name: "原件.txt" } }, new Blob([bytes]));
+    const meta = (await bridge("/api/files/get", { id, meta: true })).record;
+    assert.equal(meta.data, "你好");
+    assert.equal(meta.rawData, undefined);
+    const whole = (await bridge("/api/files/get", { id })).record;
+    assert.equal(whole.data, "你好");
+    assert.deepEqual(Buffer.from(await f.attachmentBlob(whole).arrayBuffer()), bytes);
+    assert.deepEqual(Buffer.from(await (await raw(id)).arrayBuffer()), bytes);
+    await bridgeUpload("/api/files/put", { record: { ...whole, id: id + "-restored" } }, f.attachmentBlob(whole));
+    assert.deepEqual(Buffer.from(await (await raw(id + "-restored")).arrayBuffer()), bytes);
+  }
+  assert.equal(await f.attachmentBlob({ kind: "text", data: "旧备份" }).text(), "旧备份");
+});

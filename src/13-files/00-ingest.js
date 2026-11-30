@@ -114,7 +114,7 @@ async function ingestFile(original) {
     kind = "text";
   }
   const id = uid();
-  // 文本读成正文（GBK 的也转成 UTF-8 存）；别的不读进页面，原件径直交给桥接（见 putAttachment）
+  // 文本解成正文供模型读；落盘仍给原字节，GBK、UTF-16 与 BOM 都不改。
   const text = kind === "text" ? await readFile(file, "text") : "";
   const metadata = {
     id,
@@ -133,7 +133,7 @@ async function ingestFile(original) {
     } catch (error) {
       extractionError = String(error.message || error).slice(0, 200);
     }
-  if (kind === "text") await putAttachment({ ...metadata, data: text, extractedText, extractionError });
+  if (kind === "text") await putAttachment({ ...metadata, data: text, extractedText, extractionError }, file);
   else await putAttachment({ ...metadata, extractedText, extractionError }, file);
   // 顺手记下文字量的估算：上下文计数与「是否整份塞进提示」都按它算，不再拿文件字节数粗估（压缩过的 docx 字节数与字数没什么关系）。
   // extractionError 也带上：发给模型时照实说「本机没抽出正文」的缘由（扫描件、解不开的图、库没载入），不然它只收到一份读不懂的原件

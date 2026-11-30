@@ -17,6 +17,7 @@ const {
 } = require("./http.js");
 const fs = require("node:fs");
 const path = require("node:path");
+const { decodeText } = require("./work/text.js");
 
 module.exports = function createFiles({ filesHome, playable, route = jsonRoute, referenced = () => new Set() }) {
   const ID = /^[A-Za-z0-9_-]{1,80}$/,
@@ -68,7 +69,7 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
       return "";
     }
   }
-  // 原件直传（见 http.js 的 receiveUpload）：说明是 { record }——附件的元数据与抽出的正文，不带 data；其后是原件的字节（文本附件读回时按 UTF-8 解码）
+  // 原件直传（见 http.js 的 receiveUpload）：说明是 { record }——附件的元数据与抽出的正文，不带 data；其后是原件的字节（文本附件读回时识别编码）
   async function handlePut(req, res) {
     try {
       const dir = home();
@@ -95,7 +96,7 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
       }
       // 原件先就位、元数据最后提交。已有原件时用新名字，不先覆盖仍被旧元数据引用的字节。
       const previous = rawFileOf(dir, id, readMeta(dir, id)),
-        { data: _data, ...rest } = record;
+        { data: _data, rawData: _rawData, ...rest } = record;
       if (previous === file) file = id + ".v-" + uniqueStamp().replace(".", "-") + extensionOf(record.name);
       const target = path.join(dir, file);
       let installed = false;
@@ -135,10 +136,12 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
       if (!raw) return sendJson(res, 404, { error: "附件原件不在存储目录里" });
       const bytes = fs.readFileSync(path.join(dir, raw)),
         { 言: _mark, file: _file, bytes: _bytes, ...record } = meta;
-      record.data =
-        meta.kind === "text"
-          ? bytes.toString("utf8")
-          : `data:${meta.mime || "application/octet-stream"};base64,${bytes.toString("base64")}`;
+      if (meta.kind === "text") {
+        record.data = decodeText(bytes)?.text ?? bytes.toString("utf8");
+        // 翻阅只需要正文；整份读取（含备份）才附上不能由 UTF-8 正文还原的原字节。
+        if (!body.meta && !Buffer.from(record.data, "utf8").equals(bytes))
+          record.rawData = `data:${meta.mime || "application/octet-stream"};base64,${bytes.toString("base64")}`;
+      } else record.data = `data:${meta.mime || "application/octet-stream"};base64,${bytes.toString("base64")}`;
       return { record };
     },
     error => errorText(error, 200)
