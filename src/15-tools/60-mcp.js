@@ -1,13 +1,11 @@
 // 言 · MCP：把设置里接入的 MCP 服务的工具登记进注册表。连接、握手与协议细节都在桥接那头（server/mcp/），这里只管三件事：
-// 拉来各服务的工具、按体量决定怎么交给模型、调用时照三档权限请示。
-// 小服务逐件摊开，与内置工具无异；工具多、定义重的按需给——模型只见一张目录，外加 mcp_describe（查参数）与 mcp_call（调用）两件，
+// 拉来各服务的工具、按用户配置决定怎么交给模型、调用时照三档权限请示。
+// 默认逐件摊开，与内置工具无异；明确选按需才按需给——模型只见一张目录，外加 mcp_describe（查参数）与 mcp_call（调用）两件，
 // 每一问只多背一张目录。接一个没见过的服务只需在设置里添一条配置，这里不用改
 /**
  * @typedef {{ name: string, title?: string, description?: string, inputSchema: Record<string, any>, annotations?: Record<string, any> }} McpToolSpec
  * @typedef {{ ok: boolean, error?: string, tools?: McpToolSpec[], instructions?: string, server?: Record<string, any> }} McpServerState
  */
-// 一个服务的工具定义超过这么多字就按需给（配置里写 load: "inline" 或 "lazy" 可以指定）
-const MCP_INLINE_LIMIT = 12000;
 /** @type {{ key: string, loading: Promise<void>|null, servers: Record<string, McpServerState>, lazy: string[], retryAt: number, waitWarned: boolean }} */
 const mcp = { key: "", loading: null, servers: {}, lazy: [], retryAt: 0, waitWarned: false };
 
@@ -84,7 +82,7 @@ function registerMcpTools() {
   for (const [server, state] of Object.entries(mcp.servers)) {
     if (!state.ok) continue;
     const load = mcpConfigs()[server]?.load;
-    if (load === "lazy" || (load !== "inline" && JSON.stringify(state.tools).length > MCP_INLINE_LIMIT)) mcp.lazy.push(server);
+    if (load === "lazy") mcp.lazy.push(server);
     else
       for (const spec of uniqueBy(state.tools, spec => spec.name)) {
         const tool = mcpInlineTool(server, spec);
