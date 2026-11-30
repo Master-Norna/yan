@@ -164,3 +164,54 @@ test("外部服务迟迟不响应时，发送消息只等短窗口", async () =>
   assert.match(waits[1], /仍在连接/);
   finish({ servers: { slow: { ok: true, tools: [] } } });
 });
+
+
+test("MCP 件数上限：恰好 128 不折叠，超过才保全目录", () => {
+  const { mcpOverflowServers } = load(["mcpOverflowServers"]);
+  const inline = [
+    { server: "small", count: 20 },
+    { server: "big", count: 80 }
+  ];
+  assert.deepEqual(mcpOverflowServers(inline, 28, false), []);
+  assert.deepEqual(mcpOverflowServers(inline, 29, false), ["big"]);
+  assert.deepEqual(mcpOverflowServers(inline, 26, true), []);
+  assert.deepEqual(mcpOverflowServers(inline, 27, true), ["big"]);
+});
+
+test("MCP 超限时目录与直接调用共存，恢复后还原且不改配置", () => {
+  const f = load([
+    "TOOLS",
+    "mcp",
+    "registerMcpTools",
+    "mcpDirectory",
+    "mcpFunctionName",
+    `setup: (configs, warn) => {
+      store.settings.mcpServers = configs;
+      toast = warn;
+      stageSync = () => {};
+    }`
+  ]);
+  const configs = { big: { command: "big" }, small: { command: "small" } };
+  const notices = [],
+    spec = i => ({ name: "tool" + i, inputSchema: { type: "object" } });
+  f.setup(configs, message => notices.push(message));
+  f.mcp.servers = {
+    big: { ok: true, tools: Array.from({ length: 130 }, (_, i) => spec(i)) },
+    small: { ok: true, tools: [spec(0)] }
+  };
+  f.registerMcpTools();
+  assert.deepEqual(f.mcp.overflow, ["big"]);
+  assert.ok(f.TOOLS.has("mcp_describe") && f.TOOLS.has("mcp_call"));
+  assert.ok(f.TOOLS.has(f.mcpFunctionName("small", "tool0")));
+  assert.match(f.mcpDirectory(null), /tool129/);
+  assert.equal(configs.big.load, undefined);
+  assert.equal(notices.length, 1);
+  assert.ok([...f.TOOLS.values()].filter(tool => tool.run && tool.offer !== false).length <= 128);
+  f.registerMcpTools();
+  assert.equal(notices.length, 1);
+  f.mcp.servers.big.tools = [spec(0)];
+  f.registerMcpTools();
+  assert.deepEqual(f.mcp.overflow, []);
+  assert.ok(f.TOOLS.has(f.mcpFunctionName("big", "tool0")));
+  assert.ok(!f.TOOLS.has("mcp_describe"));
+});
