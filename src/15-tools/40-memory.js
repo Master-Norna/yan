@@ -69,7 +69,11 @@ defineTool({
       return { ok: true, content: t`已删去「${category}」`, display: "删去" };
     }
     if (!did) {
-      if (!flushed) return { ok: false, content: `「${category}」本页没有变，但尚未确认落盘。`, display: "待落盘" };
+      // 同样是「本页没变」，写与删要分开说：写可以说本页已对，删在落盘前不能宣称已删去。
+      if (!flushed)
+        return args.text.trim()
+          ? { ok: true, content: `「${category}」本页没有变，但还没写进存储目录（会自动重试）。`, display: "待落盘" }
+          : { ok: false, content: `「${category}」本页已移除，但还没写进存储目录（会自动重试），不能当作已经删去。`, display: "待落盘" };
       return { ok: true, content: t`「${category}」没有变`, display: "未变" };
     }
     if (!flushed)
