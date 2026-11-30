@@ -115,6 +115,23 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
             }))
           };
         } catch (error) {
+          // 连上了、只是刷新失败：留着旧表与标记，下一回再试；一次抖动不该把整台服务摘掉。
+          const client = entry.client;
+          if (client?.tools?.length) {
+            client.toolsChanged = true;
+            return {
+              ok: true,
+              server: client.server,
+              instructions: client.instructions,
+              tools: client.tools.map(({ name, title, description, inputSchema, annotations }) => ({
+                name,
+                title,
+                description,
+                inputSchema,
+                annotations
+              }))
+            };
+          }
           entry.retryAt ||= Date.now() + 30000;
           return { ok: false, error: String(error.message || error) };
         }

@@ -96,7 +96,9 @@ test("主模型同一答内可连续修改、增加、删除；成功结果给�
   assert.equal(deleted.ok, false, "存储目录未确认落盘，删除不应报告成功");
   assert.match(deleted.content, /还没写进存储目录/);
   assert(!f.memory().items.some(item => item.category === "计划"));
-  assert.equal((await f.write(seen, "", "计划")).ok, true);
+  const retry = await f.write(seen, "", "计划");
+  assert.equal(retry.ok, false, "重复删除仍须确认落盘");
+  assert.equal(retry.display, "待落盘");
 });
 
 for (const change of ["edit", "delete", "recreate", "add"])
@@ -212,4 +214,27 @@ test("超出工具结果上限的整类读取与冲突回话都不得取得全�
     assert(!memoryUpdates.has("偏好"));
   }
   assert.equal(f.memory().items[0].text, body);
+});
+
+test("记忆注入不因更新时间改变顺序", () => {
+  const f = setup();
+  f.memory().items = [
+    { id: "a", category: "A", text: "【A】第一类", updatedAt: "2026-01-02T00:00:00.000Z" },
+    { id: "z", category: "Z", text: "【Z】末类", updatedAt: "2026-01-01T00:00:00.000Z" }
+  ];
+  const before = f.memoryText();
+  f.memory().items.find(item => item.category === "Z").updatedAt = "2026-01-03T00:00:00.000Z";
+  assert.equal(f.memoryText(), before);
+});
+
+test("迁移与写入使用同一类名规整，规整后同名只留一类", () => {
+  const f = setup();
+  const items = [
+    { ...seed(), category: "  a   b  " },
+    { ...seed(), id: "m2", category: "a b", text: "新增" }
+  ];
+  const next = f.normalizeStoreData({ memory: { items } });
+  assert.equal(next.memory.items.length, 1);
+  assert.equal(next.memory.items[0].category, "a b");
+  assert.match(next.memory.items[0].text, /新增/);
 });

@@ -337,8 +337,8 @@ test("共享池拒绝旧清单与旧连接，不打断按正本建立的服务",
 
 test("同名工具改变定义：旧授权不执行；刷新期间再收到通知不丢失", async () => {
   const client = new McpClient({ name: "x", config: {}, version: "t", toolEnv: env => env });
-  const original = { name: "write", description: "old" },
-    changed = { name: "write", description: "new" };
+  const original = { name: "write", description: "old", inputSchema: { type: "object" } },
+    changed = { name: "write", description: "new", inputSchema: { type: "object", properties: { x: { type: "string" } } } };
   client.tools = [original];
   let lists = 0,
     calls = 0;
@@ -354,7 +354,7 @@ test("同名工具改变定义：旧授权不执行；刷新期间再收到通�
     return { content: [] };
   };
   client.receive({ method: "notifications/tools/list_changed" });
-  const expected = JSON.stringify([original.name, undefined, original.description, undefined, undefined]);
+  const expected = JSON.stringify([original.name, original.inputSchema]);
   const results = await Promise.allSettled([client.call("write", {}, { expected }), client.call("write", {}, { expected })]);
   assert.equal(lists, 2, "并发调用复用刷新；刷新期间通知触发第二次拉取");
   assert.equal(calls, 0);

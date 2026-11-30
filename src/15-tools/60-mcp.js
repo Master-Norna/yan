@@ -1,13 +1,13 @@
 // 言 · MCP：把设置里接入的 MCP 服务的工具登记进注册表。连接、握手与协议细节都在桥接那头（server/mcp/），这里只管三件事：
 // 拉来各服务的工具、按用户配置决定怎么交给模型、调用时照三档权限请示。
-// 默认逐件摊开，与内置工具无异；明确选按需才按需给——模型只见一张目录，外加 mcp_describe（查参数）与 mcp_call（调用）两件，
+// 默认逐件摊开，与内置工具无异；明确选按需或超过接口件数上限时按需给——模型只见一张目录，外加 mcp_describe（查参数）与 mcp_call（调用）两件，
 // 每一问只多背一张目录。接一个没见过的服务只需在设置里添一条配置，这里不用改
 /**
  * @typedef {{ name: string, title?: string, description?: string, inputSchema: Record<string, any>, annotations?: Record<string, any> }} McpToolSpec
  * @typedef {{ ok: boolean, pending?: boolean, error?: string, tools?: McpToolSpec[], instructions?: string, server?: Record<string, any> }} McpServerState
  */
-/** @type {{ key: string, loading: Promise<void>|null, servers: Record<string, McpServerState>, lazy: string[], retryAt: number, waitWarned: boolean }} */
-const mcp = { key: "", loading: null, servers: {}, lazy: [], retryAt: 0, waitWarned: false };
+/** @type {{ key: string, loading: Promise<void>|null, servers: Record<string, McpServerState>, lazy: string[], overflow: string[], retryAt: number, waitWarned: boolean }} */
+const mcp = { key: "", loading: null, servers: {}, lazy: [], overflow: [], retryAt: 0, waitWarned: false };
 
 /** 设置里的全部配置：{ 名字: { command, args, cwd, env } 或 { url, headers, type }，另可带 disabled / autoApprove / readOnlyTools / timeout / load / note } */
 // 游目自己的浏览器在 MCP 里的名字（设置 → 游目里开着才有，见 src/26-stage/40-settings.js）
@@ -97,21 +97,51 @@ async function mcpForTurn() {
     toast(t("外部服务仍在连接，本问先使用已就绪的工具"));
   }
 }
+// 件数超限才用已有的目录机制；优先折叠件数最多的服务，减少受影响的服务数量。
+// 不按定义字数猜测，不修改用户配置，也不截掉工具。
+/** @param {{ server: string, count: number }[]} inline @param {number} builtinCount @param {boolean} hasLazy */
+function mcpOverflowServers(inline, builtinCount, hasLazy) {
+  let count = builtinCount + inline.reduce((sum, item) => sum + item.count, 0) + (hasLazy ? 2 : 0);
+  const overflow = [];
+  for (const item of [...inline].sort((a, b) => b.count - a.count)) {
+    if (count <= 128) break;
+    if (!hasLazy && !overflow.length) count += 2;
+    overflow.push(item.server);
+    count -= item.count;
+  }
+  return overflow;
+}
 function registerMcpTools() {
   for (const [name, tool] of TOOLS) if (tool.mcp) TOOLS.delete(name);
+  const previous = mcp.overflow.join("\n"),
+    configs = mcpConfigs(),
+    inline = [];
   mcp.lazy = [];
   for (const [server, state] of Object.entries(mcp.servers)) {
-    if (!state.ok) continue;
-    const load = mcpConfigs()[server]?.load;
-    if (load === "lazy") mcp.lazy.push(server);
-    else
-      for (const spec of uniqueBy(state.tools, spec => spec.name)) {
-        const tool = mcpInlineTool(server, spec);
-        // 极少见的剩余哈希撞名也不覆盖已登记的工具；执行时另核对本答拿到的身份。
-        if (TOOLS.has(tool.name)) continue;
-        defineTool(tool);
-      }
+    if (!state.ok || !configs[server] || configs[server].disabled) continue;
+    if (configs[server].load === "lazy") mcp.lazy.push(server);
+    else inline.push({ server, specs: uniqueBy(state.tools, spec => spec.name) });
   }
+  // 与 server/model/index.js 的 TOOLS_LIMIT 对齐。按可能给出的内置工具数预留，
+  // 以免换对话、预设或旁注时更改整张注册表；只将必要的服务转为目录，不丢工具。
+  const builtinCount = [...TOOLS.values()].filter(tool => tool.run && tool.offer !== false).length;
+  mcp.overflow = mcpOverflowServers(
+    inline.map(item => ({ server: item.server, count: item.specs.length })),
+    builtinCount,
+    mcp.lazy.length > 0
+  );
+  mcp.lazy.push(...mcp.overflow);
+  for (const { server, specs } of inline) {
+    if (mcp.overflow.includes(server)) continue;
+    for (const spec of specs) {
+      const tool = mcpInlineTool(server, spec);
+      // 极少见的剩余哈希撞名也不覆盖已登记的工具；执行时另核对本答拿到的身份。
+      if (TOOLS.has(tool.name)) continue;
+      defineTool(tool);
+    }
+  }
+  if (mcp.overflow.length && mcp.overflow.join("\n") !== previous)
+    toast(t`工具件数上限 128：${mcp.overflow.join("、")} 改为按需给，所有工具仍可调用`);
   if (mcp.lazy.length) {
     const identity = JSON.stringify(mcp.lazy.map(server => [server, mcpConfigs()[server], mcp.servers[server]?.tools]));
     MCP_LAZY_TOOLS.forEach(tool => defineTool({ ...tool, mcpIdentity: identity }));
@@ -201,13 +231,13 @@ const MCP_LAZY_TOOLS = [
     offer: ctx => mcpLazyServers(ctx.preset).some(server => mcpServerTools(server, ctx.lookup).length),
     vars: ctx => ({ directory: mcpDirectory(ctx.preset, ctx.lookup) }),
     parallel: true,
-    cache: true,
+    // 目录在本机，随时可能撤权；不复用早先的参数表。
     run(step, args, ctx) {
       const state = mcpLazyServers(presetOf(ctx.conversation)).includes(args.server) ? mcp.servers[args.server] : null;
       step.title = `${args.server} · ${args.tools.join("、")}`;
-      if (!state?.ok) return mcpUnknown(args.server, "");
+      if (!state?.ok) return mcpUnknown(args.server, "", ctx);
       const found = args.tools.map(name => mcpServerTools(args.server, ctx.lookup).find(tool => tool.name === name)).filter(Boolean);
-      if (!found.length) return mcpUnknown(args.server, args.tools.join("、"));
+      if (!found.length) return mcpUnknown(args.server, args.tools.join("、"), ctx);
       const text = found
         .map(tool => {
           const mark = mcpReadOnly(tool, args.server) ? t("（只读）") : "";
@@ -228,9 +258,10 @@ const MCP_LAZY_TOOLS = [
     approval: mcpApprovalHtml,
     digest: true,
     run(step, args, ctx) {
+      if (!mcpLazyServers(presetOf(ctx.conversation)).includes(args.server)) return mcpUnknown(args.server, args.tool, ctx);
       const spec = mcp.servers[args.server]?.tools?.find(tool => tool.name === args.tool);
       step.title = `${args.server} · ${args.tool}`;
-      if (!spec) return mcpUnknown(args.server, args.tool);
+      if (!spec) return mcpUnknown(args.server, args.tool, ctx);
       if (ctx.lookup && !mcpReadOnly(spec, args.server))
         return { ok: false, content: t`旁注只查不改：${args.server} 的 ${args.tool} 不是只读的工具，此处不调`, display: "非只读" };
       // 外层只核了 server / tool；params 对着目标工具自己的参数表再理一遍
@@ -279,15 +310,16 @@ function mcpDirectory(preset, lookup = false) {
     })
     .join("\n");
 }
-function mcpUnknown(server, tool) {
-  const state = mcp.servers[server];
-  const known = state?.ok
-    ? t`${server} 有：${state.tools.map(t => t.name).join("、")}`
-    : t`已接入的服务：${
-        Object.keys(mcp.servers)
-          .filter(name => mcp.servers[name].ok)
-          .join("、") || t("无")
-      }`;
+/** @param {ToolContext} ctx */
+function mcpUnknown(server, tool, ctx) {
+  const preset = presetOf(ctx.conversation);
+  const allowed = mcpLazyServers(preset).filter(name => mcp.servers[name]?.ok && mcpServerTools(name, ctx.lookup).length);
+  let known;
+  if (allowed.includes(server)) {
+    known = t`${server} 有：${mcpServerTools(server, ctx.lookup)
+      .map(t => t.name)
+      .join("、")}`;
+  } else known = t`已接入的服务：${allowed.join("、") || t("无")}`;
   return { ok: false, content: prompt("mcp.unknown", { server, tool, known }), display: "未找到" };
 }
 // 调一件：服务标了只读的径直跑；其余在「问而后行」里请示一声（配置 autoApprove 里列了的免问），另两档照跑
@@ -299,7 +331,9 @@ async function runMcpTool(step, server, tool, args, ctx) {
   const config = mcpConfigs()[server],
     spec = mcp.servers[server]?.tools?.find(item => item.name === tool);
   // 预设没挑这个服务：照着名字调来的也不跑
-  if (!config || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server }))) return mcpUnknown(server, tool);
+  if (!config || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server }))) {
+    return mcpUnknown(server, tool, ctx);
+  }
   const readOnlyAtStart = mcpReadOnly(spec, server),
     configAtStart = JSON.stringify(config),
     identityAtStart = mcpToolIdentity(spec);
@@ -310,7 +344,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
     !step.granted &&
     !mcpReadOnly(spec, server) &&
     commandPolicyOf(ctx.conversation) === "ask" &&
-    !(config.autoApprove || []).includes(tool);
+    !(Array.isArray(config.autoApprove) && config.autoApprove.includes(tool));
   if (ask && !(await askApproval(step, ctx))) {
     step.skipped = true;
     return { ok: false, content: prompt("assistant.declined"), display: "" };
@@ -318,7 +352,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
   // 审而后行里的写操作：开了审查就交它判（见 03-review.js）；游目的浏览器只审可能把东西带出去的那几样。
   // 写操作带 kind（mcp:服务:工具）：同类外发前面审准做过几回，审查据此从严（见 reviewCase）
   if (reviewOn(ctx.conversation)) {
-    const stage = server === STAGE_SERVER ? stageReviewWhy(tool, args, ctx.conversation) : "",
+    const stage = server === STAGE_SERVER && config.stage ? stageReviewWhy(tool, args, ctx.conversation) : "",
       // 游目与别的路做同一件事时要记同一个 kind：跳长参网址与 fetch_page 同类，上传、跑代码各归各的
       stageKind =
         tool === "browser_navigate"
@@ -329,17 +363,18 @@ async function runMcpTool(step, server, tool, args, ctx) {
               ? { kind: "browser-code", label: "在网页里跑代码" }
               : null,
       flag =
-        server === STAGE_SERVER
+        server === STAGE_SERVER && config.stage
           ? stage
             ? { why: stage, ...(stageKind || { kind: "", label: "" }) }
             : null
-          : !mcpReadOnly(spec, server) && !(config.autoApprove || []).includes(tool)
+          : !mcpReadOnly(spec, server) && !(Array.isArray(config.autoApprove) && config.autoApprove.includes(tool))
             ? { why: `调外部服务 ${server} 的写操作 ${tool}`, kind: `mcp:${server}:${tool}`, label: `${server} · ${tool}` }
             : null;
     const denied = flag && (await reviewGate(step, server === STAGE_SERVER ? maskedEgressArgs(args, tool) : args, ctx, flag));
     if (denied) return denied;
   }
   // 请示与审查可能等很久；清单已变就不拿旧的准许去调用新定义。
+  if (!presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server }))) return mcpUnknown(server, tool, ctx);
   const current = mcp.servers[server]?.tools?.find(item => item.name === tool);
   if (
     !current ||
@@ -348,7 +383,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
     mcpReadOnly(current, server) !== readOnlyAtStart
   )
     return { ok: false, content: t("MCP 工具定义或配置已变，请刷新后重试。"), display: "工具已变" };
-  const expected = JSON.stringify([spec.name, spec.title, spec.description, spec.inputSchema, spec.annotations]);
+  const expected = JSON.stringify([spec.name, spec.inputSchema]);
   const data = await bridge("/api/mcp/call", { server, config, tool, arguments: args, timeout: config.timeout, expected }, ctx.signal)
     .catch(error => {
       // 桥接按当前清单拒绝了旧工具：让下一问重新拉清单，不持续展示过期工具。
@@ -454,6 +489,7 @@ function mcpResultText(result, names = []) {
 const MCP_CONFIG_WAIT = 20000;
 defineTool({
   name: "mcp_config",
+  group: "work",
   label: "MCP",
   mainOnly: true,
   sideEffect: true,

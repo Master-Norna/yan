@@ -131,14 +131,20 @@ module.exports = function createStore({
     const p = paths();
     return { ...p, parent: path.dirname(root), fresh: !fs.existsSync(p.config) };
   }
+  function readConfig(file) {
+    let data;
+    try {
+      data = parseJsonText(fs.readFileSync(file, "utf8"));
+    } catch (error) {
+      if (error.code === "ENOENT") return { config: null, savedAt: 0 };
+      throw error;
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw Error("配置读不出来");
+    const { 言: _mark, savedAt, ...config } = data;
+    return { config, savedAt: Number(savedAt) || 0 };
+  }
   const handleConfigLoad = scopedRoute(
-    () => {
-      const file = paths().config;
-      if (!fs.existsSync(file)) return { config: null, savedAt: 0 };
-      const data = parseJsonText(fs.readFileSync(file, "utf8"));
-      const { 言: _mark, savedAt, ...config } = data || {};
-      return { config, savedAt: Number(savedAt) || 0 };
-    },
+    () => readConfig(paths().config),
     error => `配置读不出来：${errorText(error, 200)}`
   );
   const handleConfigSave = scopedRoute(
@@ -151,13 +157,17 @@ module.exports = function createStore({
       let previous = "";
       try {
         previous = fs.readFileSync(paths().config, "utf8");
-        const existing = parseJsonText(previous) || {};
+        const existing = parseJsonText(previous);
+        if (!existing || typeof existing !== "object" || Array.isArray(existing)) throw Error("配置读不出来");
         current = Number(existing.savedAt) || 0;
         if (body.base !== undefined && current > (Number(body.base) || 0)) {
           const { 言: _mark, savedAt: _savedAt, ...config } = existing;
           return sendJson(res, 409, { error: "配置已在别处更新", config, savedAt: current });
         }
-      } catch {}
+      } catch (error) {
+        // 只有正本尚不存在才可立新根；损坏或暂时不可读不等于空配置。
+        if (error.code !== "ENOENT") throw error;
+      }
       const savedAt = Math.max(Number(body.savedAt) || Date.now(), current + 1);
       const next = JSON.stringify({ 言: "配置", ...body.config, savedAt }, null, 1);
       if (previous && previous !== next) backupConfig(previous);
@@ -168,7 +178,7 @@ module.exports = function createStore({
   );
   // 把 from 目录里的东西逐层拷进 to：已有的同名文件不覆盖（新根里的为准），返回拷了几个文件、哪些正被占用没拷。skip 里的名字（只看顶层）不拷。
   // 不用 fs.cpSync：Node 22 在 Windows 上拿它拷中文路径会把目录名拷成乱码、进程随之崩掉。
-  // 被占用的跳过、不让整次作废：游目的浏览器开着时，它目录里的锁与库文件拷不动
+  // 只允许游目被占用的文件跳过：核心数据复制失败时不提交迁移。
   function copyInto(from, to, skip = new Set()) {
     const busy = [];
     if (!from || !fs.existsSync(from) || path.resolve(from).toLowerCase() === path.resolve(to).toLowerCase()) return { count: 0, busy };
@@ -186,16 +196,27 @@ module.exports = function createStore({
             fs.copyFileSync(a, b);
             count += 1;
           } catch (error) {
-            if (!["EBUSY", "EPERM", "EACCES"].includes(error.code)) throw error;
-            busy.push(path.relative(from, a));
+            const relative = path.relative(from, a);
+            if (relative.split(path.sep)[0] !== "游目" || !["EBUSY", "EPERM", "EACCES"].includes(error.code)) throw error;
+            busy.push(relative);
           }
       }
     };
     walk(from, to, true);
     return { count, busy };
   }
+  // 尚未保存过配置的根可能只有初始化目录和本地环境；这两处都没有核心数据时，切回不必搬任何文件。
+  function freshShell(dir) {
+    if (!fs.existsSync(dir)) return true;
+    const names = new Set(["对话", "卷宗", "附件", "工作", "技能"]);
+    return fs.readdirSync(dir, { withFileTypes: true }).every(entry => {
+      if (!entry.isDirectory()) return false;
+      if (entry.name === "环境") return true;
+      return names.has(entry.name) && fs.readdirSync(path.join(dir, entry.name)).length === 0;
+    });
+  }
   // 换位置：parent 本身是 .yan 就用它，否则取其下的 .yan。有配置文件就接用，不合并旧根；
-  // 否则复制旧根，已有同名文件不覆盖。旧处留着（可自行删去）；未设 YAN_HOME 时用位置条子记住新根。
+  // 否则拷到同级暂存目录，完成后改名；非空无配置且并非两处空壳时拒绝接用。旧处留着；未设 YAN_HOME 时用位置条子记住新根。
   // 从忙态检查到换好根全程同步，环境作业不能插进来。
   const handleMove = scopedRoute(
     body => {
@@ -213,12 +234,24 @@ module.exports = function createStore({
       if (environment()) throw Error("有环境作业还在跑，等它结束再换");
       // 把已接收、尚未落盘的用量等批次先交代在旧根；后面拷贝与切换全程同步。
       beforeMove();
-      const existing = fs.existsSync(path.join(next, CONFIG_FILE));
+      // 接用已有根前先读稳配置，并将同一份交给页面；不能切根后把读取失败当作空配置。
+      const adoptedConfig = readConfig(path.join(next, CONFIG_FILE)),
+        existing = adoptedConfig.config !== null;
       let locked = [];
-      if (!existing) {
-        fs.mkdirSync(next, { recursive: true });
-        // 环境不拷：虚拟环境里记着绝对路径，搬过去就坏了；到新处重新准备
-        ({ busy: locked } = copyInto(root, next, new Set(["位置.json", "环境"])));
+      const emptyShells = !existing && fs.existsSync(next) && freshShell(root) && freshShell(next);
+      if (!existing && !emptyShells) {
+        // 不把尚未拷全的配置暴露在目标路径。空目标可接用；非空而无配置的目录不贸然覆盖。
+        if (fs.existsSync(next) && fs.readdirSync(next).length) throw Error("目标存储目录非空且没有配置，请选空目录");
+        fs.mkdirSync(path.dirname(next), { recursive: true });
+        const stage = fs.mkdtempSync(path.join(path.dirname(next), ".yan-move-"));
+        try {
+          // 环境不拷：虚拟环境里记着绝对路径，搬过去就坏了；到新处重新准备
+          ({ busy: locked } = copyInto(root, stage, new Set(["位置.json", "环境"])));
+          if (fs.existsSync(next)) fs.rmdirSync(next);
+          fs.renameSync(stage, next);
+        } finally {
+          fs.rmSync(stage, { recursive: true, force: true });
+        }
       }
       const previous = root;
       try {
@@ -233,7 +266,15 @@ module.exports = function createStore({
       }
       revision += 1;
       onMove();
-      return { ...describe(), moved: true, adopted: existing, previous, busy: locked.slice(0, 20), busyCount: locked.length };
+      return {
+        ...describe(),
+        moved: true,
+        adopted: existing,
+        ...(existing ? { adoptedConfig } : {}),
+        previous,
+        busy: locked.slice(0, 20),
+        busyCount: locked.length
+      };
     },
     error => `存储位置未能更换：${errorText(error, 200)}`
   );

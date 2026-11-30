@@ -129,3 +129,81 @@ test("换根成功：根换到新处，旧处那份拷过去，新处建起对�
     assert.match(fs.readFileSync(path.join(home, "配置.json"), "utf8"), /旧处那份/);
   });
 });
+
+test("核心文件被占用时不暴露半份新根，重试复制当前版本", async () => {
+  await withStore(async ({ store, base, home, post }) => {
+    const parent = path.join(base, "新处"),
+      next = path.join(parent, ".yan"),
+      file = path.join(home, "卷宗", "busy.txt"),
+      copy = fs.copyFileSync;
+    fs.writeFileSync(file, "旧");
+    try {
+      fs.copyFileSync = (source, ...args) => {
+        if (source === file) throw Object.assign(Error("busy"), { code: "EBUSY" });
+        return copy(source, ...args);
+      };
+      assert.equal((await post("/api/store/move", { parent })).status, 400);
+      assert.equal(store.describe().root, home);
+      assert.equal(fs.existsSync(next), false);
+    } finally {
+      fs.copyFileSync = copy;
+    }
+    writeConfig(home, "重试前的新配置");
+    fs.writeFileSync(file, "新");
+    const moved = await post("/api/store/move", { parent });
+    assert.equal(moved.status, 200);
+    assert.equal(moved.data.adopted, false);
+    assert.match(fs.readFileSync(path.join(next, "配置.json"), "utf8"), /重试前的新配置/);
+    assert.equal(fs.readFileSync(path.join(next, "卷宗", "busy.txt"), "utf8"), "新");
+  });
+});
+
+test("未保存配置的空壳根可往返，环境原地保留", async () => {
+  await withStore(async ({ store, base, home, post }) => {
+    fs.unlinkSync(path.join(home, "配置.json"));
+    const a = path.join(base, "A", ".yan"),
+      b = path.join(base, "B", ".yan");
+    assert.equal((await post("/api/store/move", { parent: a })).status, 200);
+    const env = path.join(a, "环境");
+    fs.mkdirSync(env);
+    fs.writeFileSync(path.join(env, "local.txt"), "keep");
+    assert.equal((await post("/api/store/move", { parent: b })).status, 200);
+    assert.equal(fs.existsSync(path.join(b, "环境")), false);
+    assert.equal((await post("/api/store/move", { parent: a })).status, 200);
+    assert.equal(store.describe().root, a);
+    assert.equal(fs.readFileSync(path.join(env, "local.txt"), "utf8"), "keep");
+    fs.writeFileSync(path.join(b, "卷宗", "data.txt"), "original");
+    assert.equal((await post("/api/store/move", { parent: b })).status, 400);
+    assert.equal(store.describe().root, a);
+    assert.equal(fs.readFileSync(path.join(b, "卷宗", "data.txt"), "utf8"), "original");
+  });
+});
+
+test("配置正本损坏时拒绝普通与强制保存，原字节保留", async () => {
+  await withStore(async ({ home, post }) => {
+    const file = path.join(home, "配置.json");
+    fs.writeFileSync(file, '{"savedAt":');
+    for (const body of [{ config: { name: "新" }, base: 1 }, { config: { name: "强制" } }]) {
+      assert.equal((await post("/api/store/config/save", body)).status, 400);
+      assert.equal(fs.readFileSync(file, "utf8"), '{"savedAt":');
+    }
+  });
+});
+
+test("接用已有根先验配置，读不出不切根；读成则随回执交给页面", async () => {
+  await withStore(async ({ store, base, home, post }) => {
+    const parent = path.join(base, "新处"),
+      next = path.join(parent, ".yan"),
+      file = path.join(next, "配置.json");
+    fs.mkdirSync(next, { recursive: true });
+    fs.writeFileSync(file, "{");
+    assert.equal((await post("/api/store/move", { parent })).status, 400);
+    assert.equal(store.describe().root, home);
+    assert.equal(fs.readFileSync(file, "utf8"), "{");
+    writeConfig(next, "新处那份");
+    const moved = await post("/api/store/move", { parent });
+    assert.equal(moved.status, 200);
+    assert.equal(moved.data.adopted, true);
+    assert.deepEqual(moved.data.adoptedConfig, { config: { name: "新处那份" }, savedAt: 1 });
+  });
+});

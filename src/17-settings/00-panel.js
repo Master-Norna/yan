@@ -215,7 +215,6 @@ function bindGeneralSettings() {
       if (!data.moved) return;
       await switchStoreRoot(data);
       void refreshEnv();
-      archiveEntries = null;
       await refreshArchive();
       renderSettings();
       toast(
