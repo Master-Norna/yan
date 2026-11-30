@@ -271,8 +271,9 @@ async function runMcpTool(step, server, tool, args, ctx) {
   const config = mcpConfigs()[server],
     spec = mcp.servers[server]?.tools?.find(item => item.name === tool);
   // 预设没挑这个服务：照着名字调来的也不跑
-  if (!config || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server })))
+  if (!config || !spec || !presetAllows(presetOf(ctx.conversation), /** @type {Tool} */ ({ server }))) {
     return mcpUnknown(server, tool, ctx);
+  }
   const readOnlyAtStart = mcpReadOnly(spec, server);
   step.title ||= spec.title || tool;
   step.code = JSON.stringify(args, null, 2);
