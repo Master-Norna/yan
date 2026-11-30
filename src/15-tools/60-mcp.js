@@ -498,7 +498,7 @@ function mcpConfigReport(reveal = false) {
           : state.ok
             ? t`已连接 · ${state.tools.length} 件工具${mcp.lazy.includes(name) ? t("（按需给）") : ""}`
             : t`连接失败：${state.error}`;
-    return `【${name}】${config.command ? t("本机") : t("远端")} · ${status}\n${JSON.stringify(mcpMask(config, reveal), null, 2)}`;
+    return `【${name}】${config.command ? t("本机") : t("远端")} · ${status}\n${JSON.stringify(mcpReportMask(config, reveal), null, 2)}`;
   });
   // 游目是随设置开合的内置服务，不在这份配置里；开着就说一句，免得模型去找它
   if (mcp.servers[STAGE_SERVER]) parts.push(t`【游目】在设置 → 游目里开合，不在这份配置里`);
@@ -508,7 +508,7 @@ function mcpConfigReport(reveal = false) {
 function mcpChangePreview(patch, remove) {
   const masked = patch
     ? Object.fromEntries(
-        Object.entries(patch).map(([name, config]) => [name, mcpMask(config && typeof config === "object" ? config : {}, false)])
+        Object.entries(patch).map(([name, config]) => [name, mcpReportMask(config && typeof config === "object" ? config : {}, false)])
       )
     : null;
   return JSON.stringify({ ...(masked ? { servers: masked } : {}), ...(remove.length ? { remove } : {}) }, null, 2);
@@ -519,7 +519,7 @@ function mcpMaskedArgs(args) {
   return {
     ...args,
     servers: Object.fromEntries(
-      Object.entries(args.servers).map(([name, config]) => [name, mcpMask(config && typeof config === "object" ? config : {}, false)])
+      Object.entries(args.servers).map(([name, config]) => [name, mcpReportMask(config && typeof config === "object" ? config : {}, false)])
     )
   };
 }
