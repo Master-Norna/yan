@@ -1,9 +1,14 @@
 // 言 · 备份：导出与导入
 // 本文件是 support.js 的一段，由桥接按文件名顺序拼进同一个闭包；无需模块系统
 async function exportData(includeFiles) {
+  const scope = bootstrap.store,
+    sameRoot = () => bootstrap.store === scope;
   // 备份不带密钥：模型与专司（审查、生图）的 API Key，MCP 配置里的环境变量与请求头（令牌多在这两处）；可选带上附件原件
   // 另存出去的行迹（见 01-store/35-cold.js）先一段段接回来；备份是整份的，不带 cold 记号——换一台机器导入，那边没有这些另存的文件
-  for (const c of store.conversations) await warmConversation(c);
+  for (const c of store.conversations) {
+    await warmConversation(c);
+    if (!sameRoot()) return toast(t("存储位置已变化，请刷新页面后重试"));
+  }
   const unwarmed = store.conversations.reduce((sum, c) => sum + everyMessage(c).filter(m => m.cold && !warmMessages.has(m)).length, 0),
     whole = (/** @type {string} */ key, /** @type {any} */ value) => (key === "cold" ? undefined : value);
   if (unwarmed) toast(t`有 ${unwarmed} 答另存的行迹没能取回，备份里缺它们的思绪与帮手经过`);
@@ -28,8 +33,11 @@ async function exportData(includeFiles) {
     // 拼成一个大字符串会超出浏览器的字符串上限、点了没反应——一件一件接进 Blob，内存里只过一件
     toast(t("正在收拢附件原件…"));
     blob = new Blob([`${JSON.stringify(safeStore, whole).slice(0, -1)},"attachments":[`], { type: "application/json" });
-    for (const id of attachmentKeepIds()) {
+    const ids = [...attachmentKeepIds()];
+    for (const id of ids) {
+      if (!sameRoot()) return toast(t("存储位置已变化，请刷新页面后重试"));
       const record = await getAttachment(id).catch(() => null);
+      if (!sameRoot()) return toast(t("存储位置已变化，请刷新页面后重试"));
       if (!record) {
         // 取不到的原件照样略过，但要照实说：不能让人以为备份是完整的（与冷行迹取不回来时的提示同一个原则）
         missing.push(attachmentNameOf(id));
@@ -41,6 +49,7 @@ async function exportData(includeFiles) {
     }
     blob = new Blob([blob, "]}"], { type: "application/json" });
   } else blob = new Blob([JSON.stringify(safeStore, whole, 2)], { type: "application/json" });
+  if (!sameRoot()) return toast(t("存储位置已变化，请刷新页面后重试"));
   downloadHref(URL.createObjectURL(blob), t`言-备份-${localISO().slice(0, 10)}.json`, true);
   toast(
     includeFiles
