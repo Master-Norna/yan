@@ -18,6 +18,7 @@ function currentBundler() {
   return bundler;
 }
 const { sendJson, stamp } = require("./server/http.js");
+const createIdleTracker = require("./server/lifecycle.js");
 const { openUrl, systemProxy } = require("./server/platform.js");
 const { hideFromTaskbar } = require("./server/taskbar.js");
 // 出网跟代理走：环境变量里设了就用它，没设再看系统代理；只交给 Node 的 fetch 与 http 全局代理，不写进 process.env——
@@ -244,22 +245,7 @@ const MCP = require("./server/mcp/index.js")({
 // 看台：替页面问出模型所用浏览器的调试地址，其余页面直连（见 server/stage.js）
 const STAGE = STAGE_LIB({ root: () => STORE.paths().root });
 // 总线：长请求的响应从页面的一条事件流回去，不再一个请求占一条浏览器连接（见 server/bus.js）
-// --exit-with-page（言.exe 这样起）：桥接没有窗口可关，最后一页关掉、过了刷新与重开浏览器的工夫还没人连回来，就自己退出。
-// 后台指令还在跑的等它跑完：页面关着时它照跑，页面再开便报到；约好的时刻记在磁盘上，桥接再起时补叫，不必守着
-let leaving = null;
-const BUS = require("./server/bus.js")({
-  dispatch,
-  onPages: count => {
-    if (!process.argv.includes("--exit-with-page")) return;
-    clearInterval(leaving);
-    if (!count)
-      leaving = setInterval(() => {
-        if (WORK.backgroundRunning() || ENV.busy()) return;
-        console.log(`${stamp()} 页面都已关闭，桥接退出`);
-        process.exit(0);
-      }, 30000);
-  }
-});
+const BUS = require("./server/bus.js")({ dispatch });
 // 模型转发：测试连接、列模型、对话；各家接口的差异都在 server/model/ 的登记表里（ChatGPT 订阅的登录凭证随存储根）
 const MODEL = require("./server/model/index.js")({ home: () => STORE.paths().root, route: STORE.scopedRoute });
 // 用量簿：按日记各类花了多少，给设置里的用量卡看（见 server/usage.js）
@@ -412,7 +398,13 @@ async function dispatch(req, res) {
     else res.end();
   }
 }
-const server = http.createServer(dispatch);
+// 总线只是传输方式：退回普通 HTTP 的页面也要保活，在途请求（包括 SSE）未结束不能退出。
+const idle = createIdleTracker();
+const exitWithPage = process.argv.includes("--exit-with-page");
+const server = http.createServer((req, res) => {
+  if (exitWithPage && trustedHost(req)) idle.track(res);
+  void dispatch(req, res);
+});
 server.on("error", async (/** @type {NodeJS.ErrnoException} */ error) => {
   if (error.code === "EADDRINUSE") {
     const address = `http://${HOST}:${PORT}`;
@@ -458,5 +450,14 @@ server.listen(PORT, HOST, () => {
   );
   console.log("  请保持此窗口开启；关闭后页面刷新、模型转发、联网与执事都会停止。按 Ctrl+C 退出。");
   console.log("  此窗口不会显示 API Key。\n");
+  if (exitWithPage) {
+    idle.touch();
+    setInterval(() => {
+      if (!idle.idle() || WORK.backgroundRunning() || CHATS.working() || ENV.busy() || SKILLS.busy() || CHECKPOINTS.busy()) return;
+      USAGE.flush();
+      console.log(`${stamp()} 页面都已关闭，桥接退出`);
+      process.exit(0);
+    }, 1000).unref();
+  }
   if (OPEN_PAGE) openUrl(address);
 });
