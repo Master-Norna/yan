@@ -54,7 +54,8 @@ test("卷宗列表仅在 scratch 为 false 时不遍历草稿，其他字段不�
     visible.entries.map(file => file.path).sort(),
     ["fig.png", "node_modules/fig.png", "report/fig.png"]
   );
-  assert.deepEqual(visible.dirs.map(dir => dir.path).sort(), ["empty", "node_modules", "report", "report/nested", "report/node_modules"]);
+  const expectedDirs = ["empty", "node_modules", "report", "report/nested", "report/node_modules"];
+  assert.deepEqual(visible.dirs.map(dir => dir.path).sort(), expectedDirs);
   assert.equal(visible.truncated, false);
 
   const skipped = await list({ scratch: false });
@@ -67,11 +68,8 @@ test("卷宗列表仅在 scratch 为 false 时不遍历草稿，其他字段不�
   for (const value of [true, null, 0, "false"]) assert.deepEqual(await list({ scratch: value }), { ...visible, scratch });
 
   const shallow = await list({ depth: 1, scratch: false });
-  assert.deepEqual(
-    scanned.sort(),
-    [root, path.join(root, "empty"), path.join(root, "node_modules"), path.join(root, "report")].sort(),
-    "只数直属项，不继续下钻"
-  );
+  const expectedScanned = [root, path.join(root, "empty"), path.join(root, "node_modules"), path.join(root, "report")].sort();
+  assert.deepEqual(scanned.sort(), expectedScanned, "只数直属项，不继续下钻");
   assert.deepEqual(
     shallow.dirs.map(dir => dir.path),
     ["empty", "node_modules", "report"]
