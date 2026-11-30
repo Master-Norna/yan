@@ -478,6 +478,7 @@ function mcpResultText(result, names = []) {
 const MCP_CONFIG_WAIT = 20000;
 defineTool({
   name: "mcp_config",
+  group: "work",
   label: "MCP",
   mainOnly: true,
   sideEffect: true,

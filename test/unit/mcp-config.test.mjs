@@ -46,6 +46,11 @@ test("看：列服务与状态，密钥遮着", async () => {
   assert.ok(!out.content.includes("sk-live"), "密钥不露出来");
 });
 
+test("mcp_config 归入指令与文件组，预设不勾这一组就不给", () => {
+  const { f } = setup({});
+  assert.equal(f.TOOLS.get("mcp_config").group, "work");
+});
+
 test("看：一个服务都没有时给出写法", async () => {
   const { f } = setup({});
   const out = await run(f, {});
