@@ -311,7 +311,9 @@ function mcpUnknown(server, tool, ctx) {
   const allowed = mcpLazyServers(preset).filter(name => mcp.servers[name]?.ok && mcpServerTools(name, ctx.lookup).length);
   let known;
   if (allowed.includes(server)) {
-    known = t`${server} 有：${mcpServerTools(server, ctx.lookup).map(t => t.name).join("、")}`;
+    known = t`${server} 有：${mcpServerTools(server, ctx.lookup)
+      .map(t => t.name)
+      .join("、")}`;
   } else known = t`已接入的服务：${allowed.join("、") || t("无")}`;
   return { ok: false, content: prompt("mcp.unknown", { server, tool, known }), display: "未找到" };
 }
