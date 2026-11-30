@@ -22,7 +22,7 @@ async function switchStoreRoot(data) {
   clearTimeout(saveTimer);
   saveTimer = null;
   resetConfigSync();
-  const { moved: _moved, adopted: _adopted, previous: _previous, busy: _busy, busyCount: _busyCount, ...where } = data;
+  const { moved: _moved, adopted: _adopted, adoptedConfig, previous: _previous, busy: _busy, busyCount: _busyCount, ...where } = data;
   bootstrap.store = { ...where, fresh: false };
   chatgptAccount = null;
   alignAttachmentCache();
@@ -83,8 +83,8 @@ async function switchStoreRoot(data) {
     pendingProfileId = "";
     pendingQuote = null;
     view = "chat";
-    const disk = await storeBridge("/api/store/config/load", {}, AbortSignal.timeout(20000)).catch(() => null);
-    adoptConfig(disk?.config || {}, Number(disk?.savedAt) || 0, "", { preserveEditor: false });
+    const disk = adoptedConfig || (await storeBridge("/api/store/config/load", {}, AbortSignal.timeout(20000)));
+    adoptConfig(disk.config, Number(disk.savedAt) || 0, "", { preserveEditor: false });
     spillsReady = await readChatSpills();
   } else saveConfigNow({ force: true });
   if (!data.adopted) await copyAttachmentSpills(previousRoot, data.root);
