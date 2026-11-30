@@ -108,10 +108,13 @@ class McpClient {
     const revision = this.toolsChanged ? await this.refreshTools() : this.toolsRevision;
     if (signal?.aborted) throw Error("已停止");
     const spec = this.tools.find(item => item.name === tool);
-    if (!spec || revision !== this.toolsRevision)
+    if (!spec || revision !== this.toolsRevision) {
       throw Object.assign(Error("MCP 工具未在当前服务清单中"), { toolsChanged: true });
-    if (expected !== undefined && JSON.stringify([spec.name, spec.title, spec.description, spec.inputSchema, spec.annotations]) !== expected)
-      throw Object.assign(Error("MCP 工具定义已变，请重新加载工具清单"), { toolsChanged: true });
+    }
+    if (expected !== undefined) {
+      const actual = JSON.stringify([spec.name, spec.title, spec.description, spec.inputSchema, spec.annotations]);
+      if (actual !== expected) throw Object.assign(Error("MCP 工具定义已变，请重新加载工具清单"), { toolsChanged: true });
+    }
     const id = nextId++;
     const onAbort = () => this.cancelRequest(id, "已停止", "用户停止");
     signal?.addEventListener("abort", onAbort, { once: true });
