@@ -52,3 +52,46 @@ test("文件工具在读取前拒绝特殊文件与超大的覆盖原件", async
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("写与改：等锁期间落点失效，重新检查并释放锁，不读写目标", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-file-recheck-")),
+    file = path.join(dir, "a.txt");
+  fs.writeFileSync(file, "old");
+  let locked = false,
+    releases = 0;
+  const routes = createFiles({
+      resolveWorkdir: () => dir,
+      targetOf: async () => {
+        if (locked) throw Error("落点已经改变");
+        return file;
+      },
+      shownPath: () => "a.txt",
+      lockFile: async () => {
+        locked = true;
+        return () => {
+          locked = false;
+          releases++;
+        };
+      },
+      failed: error => error.message
+    }),
+    server = http.createServer((req, res) => routes[`POST ${req.url}`](req, res));
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  for (const [tool, body] of [
+    ["write", { content: "new" }],
+    ["edit", { old: "old", new: "new" }]
+  ]) {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/work/${tool}`, {
+      method: "POST",
+      body: JSON.stringify({ path: "a.txt", ...body })
+    });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /落点已经改变/);
+    assert.equal(fs.readFileSync(file, "utf8"), "old");
+  }
+  assert.equal(releases, 2);
+});

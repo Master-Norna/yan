@@ -74,3 +74,16 @@ test("收口之后只多些空白：照常算完整", async () => {
   assert.equal(error, null);
   assert.equal(items.length, 1);
 });
+
+for (const contents of ['{"id":"a"}{"id":"b"}', '{"id":"a"},]', ',{"id":"a"}', '{"id":"a"},null', '{"id":"a"},,{"id":"b"}']) {
+  test(`非法附件数组不报完整：${contents}`, async () => {
+    const { error } = await read(`{"version":6,"attachments":[${contents}]}`);
+    assert.ok(error);
+  });
+}
+
+test("空附件数组仍合法", async () => {
+  const { items, error } = await read('{"version":6,"attachments":[ ]}');
+  assert.equal(error, null);
+  assert.deepEqual(items, []);
+});
