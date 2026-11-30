@@ -375,7 +375,9 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       // 开工前的认领（claim）：别处正握着这段就不给，这一页的报到也不记——两页同时开工，先到的得手
       if (claim && busy.has(claim)) return { busy: [...busy] };
       if (claim && blocked) return { busy: [...busy], blocked: true };
-      if (owner && ids.length) leases.set(owner, { ids, at: now, scopes });
+      // 普通报到也不能把别页已经接手的对话重新登记到本页名下。
+      const accepted = ids.filter(id => !busy.has(id));
+      if (owner && accepted.length) leases.set(owner, { ids: accepted, at: now, scopes });
       else if (owner) leases.delete(owner);
       return { busy: [...busy] };
     },
