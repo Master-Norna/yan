@@ -120,7 +120,11 @@ function registerMcpTools() {
   // 与 server/model/index.js 的 TOOLS_LIMIT 对齐。按可能给出的内置工具数预留，
   // 以免换对话、预设或旁注时更改整张注册表；只将必要的服务转为目录，不丢工具。
   const builtinCount = [...TOOLS.values()].filter(tool => tool.run && tool.offer !== false).length;
-  mcp.overflow = mcpOverflowServers(inline.map(item => ({ server: item.server, count: item.specs.length })), builtinCount, mcp.lazy.length > 0);
+  mcp.overflow = mcpOverflowServers(
+    inline.map(item => ({ server: item.server, count: item.specs.length })),
+    builtinCount,
+    mcp.lazy.length > 0
+  );
   mcp.lazy.push(...mcp.overflow);
   for (const { server, specs } of inline) {
     if (mcp.overflow.includes(server)) continue;
