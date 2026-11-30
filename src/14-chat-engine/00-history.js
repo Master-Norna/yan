@@ -274,6 +274,15 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
         : t`\n\n[文件 ${metadata.name} 的本机原件暂不可用：${at.error}${why}]`;
       continue;
     }
+    // 需要适配的图片保留的是原件，不把原件误送给只认常见格式和尺寸的模型。
+    if (metadata.kind === "image" && metadata.modelImage) {
+      const data = await modelImageData(metadata).catch(() => "");
+      if (data) {
+        if (place) notes += t`\n\n[图片：${metadata.name}；本机原件：${place}]`;
+        content.push({ type: "image_url", image_url: { url: data, detail: "auto" } });
+      } else notes += t`\n\n[图片 ${metadata.name} 未能适配为模型可读的格式${placeSuffix(places, metadata)}]`;
+      continue;
+    }
     // 图片与要整份送的文件取原件；文本、抽出正文的只取正文
     const file =
       metadata.data !== undefined
@@ -288,7 +297,9 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
     if (file.kind === "text") {
       notes += latest
         ? !inline(file.data)
-          ? t`\n\n[附件 ${file.name}：文本 ${String(file.data).length} 字，过长未随消息附上${placeSuffix(places, metadata)}；需要时用 read_document 按页或关键词读取]`
+          ? metadata.skill
+            ? `\n\n[点名用技能「${metadata.skill}」：说明过长未随消息附上，先用 read_document 翻阅附件 ${file.name}，再照它做。]`
+            : t`\n\n[附件 ${file.name}：文本 ${String(file.data).length} 字，过长未随消息附上${placeSuffix(places, metadata)}；需要时用 read_document 按页或关键词读取]`
           : t`\n\n--- 附件：${file.name}${place ? t`（本机原件：${place}）` : ""} ---\n${file.data}`
         : attachmentExcerpt(file.data, file.name, t("文本"), place);
       continue;

@@ -53,3 +53,17 @@ test("有一个词没出现过就整段不命中", () => {
   const { result } = search("训练 分词器");
   assert.equal(result.display, "0 段");
 });
+
+test("长消息可按字符续读，不影响原来的按消息分页", () => {
+  const f = load([
+    "TOOLS",
+    `fixture: () => { store.conversations = [{ id: "long", title: "长谈", createdAt: "2026-01-01", messages: [{ role: "user", content: "a".repeat(1499) + "😀末尾" }, { role: "assistant", content: "下一条" }] }]; }`
+  ]);
+  f.fixture();
+  const read = args => f.TOOLS.get("read_conversation").run({}, { id: "long", ...args }, { conversation: { id: "self" } });
+  assert.match(read({}).content, /char_offset=1500/);
+  assert.match(read({}).content, /下一条/);
+  const continued = read({ offset: 1, char_offset: 1500 });
+  assert.match(continued.content, /😀末尾/);
+  assert.doesNotMatch(continued.content, /下一条/);
+});

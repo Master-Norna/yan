@@ -187,15 +187,23 @@ async function handleProfileAction(profile, action, card) {
     return;
   }
   if (action === "delete") {
+    const presets = store.settings.presets.filter(preset => preset.profileId === profile.id);
     if (
       !(await askConfirm({
         title: t("删除这个模型？"),
-        body: t`「${profile.name || profile.model || t("未命名")}」的配置连同 API Key 将一并移除，无法撤销。`,
+        body: [
+          t`「${profile.name || profile.model || t("未命名")}」的配置连同 API Key 将一并移除，无法撤销。`,
+          presets.length ? `${t("预设")}：${presets.map(preset => preset.name).join("、")}` : ""
+        ]
+          .filter(Boolean)
+          .join("\n"),
         ok: t("删除")
       }))
     )
       return;
+    if (!profiles().includes(profile)) return;
     store.profiles = store.profiles.filter(p => p.id !== profile.id);
+    for (const preset of store.settings.presets) if (preset.profileId === profile.id) preset.profileId = "";
     if (store.settings.activeProfileId === profile.id) store.settings.activeProfileId = profiles().find(p => p.id !== profile.id)?.id || "";
     saveStore();
     renderSettings();

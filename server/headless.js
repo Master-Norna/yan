@@ -240,10 +240,26 @@ process.on("exit", () => {
 });
 
 // 至多同开三页；排着的直接接过腾出的那一格，不另计数
-async function acquire() {
+async function acquire(signal) {
+  signal.throwIfAborted();
   clearTimeout(idleTimer);
-  if (busy < MAX_TABS) busy++;
-  else await new Promise(resolve => waiting.push(resolve));
+  if (busy < MAX_TABS) {
+    busy++;
+    return;
+  }
+  await new Promise((resolve, reject) => {
+    const enter = () => {
+      signal.removeEventListener("abort", cancel);
+      resolve(null);
+    };
+    const cancel = () => {
+      const at = waiting.indexOf(enter);
+      if (at >= 0) waiting.splice(at, 1);
+      reject(signal.reason);
+    };
+    waiting.push(enter);
+    signal.addEventListener("abort", cancel, { once: true });
+  });
 }
 function release() {
   const next = waiting.shift();
@@ -254,18 +270,48 @@ function release() {
 }
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+// 共享的浏览器启动与 CDP 回复不能被单页的超时掐掉；只收掉该页的等待，迟到的结果仍有人接。
+/** @template T @param {Promise<T>} promise @param {AbortSignal} signal @returns {Promise<T>} */
+function within(promise, signal) {
+  return new Promise((resolve, reject) => {
+    const done = (settle, value) => {
+      signal.removeEventListener("abort", cancel);
+      settle(value);
+    };
+    const cancel = () => done(reject, signal.reason);
+    signal.addEventListener("abort", cancel, { once: true });
+    Promise.resolve(promise).then(
+      value => done(resolve, value),
+      error => done(reject, error)
+    );
+    if (signal.aborted) cancel();
+  });
+}
 // 开一页并取回至多 HTML_LIMIT 个字符。gate 由调用方传入，供 CDP Fetch 拦到的请求检查。
 // waitFor 给选择器时轮询它，到期限仍会取页；否则限时等 load，再等正文字数稳定或用完余下时间。
-/** @param {string} url @param {{ gate?: (url: URL) => Promise<unknown>, waitFor?: string, timeout?: number }} [options] */
-async function render(url, { gate, waitFor = "", timeout = 20000 } = {}) {
-  const deadline = Date.now() + timeout;
-  await acquire();
+/** @param {string} url @param {{ gate?: (url: URL) => Promise<unknown>, waitFor?: string, timeout?: number, signal?: AbortSignal }} [options] */
+async function render(url, { gate, waitFor = "", timeout = 20000, signal } = {}) {
+  const deadline = Date.now() + timeout,
+    limit = AbortSignal.timeout(timeout),
+    stop = signal ? AbortSignal.any([signal, limit]) : limit;
+  await acquire(stop);
   try {
-    const browser = await ensure(),
-      { targetId } = await browser.send("Target.createTarget", { url: "about:blank" });
+    stop.throwIfAborted();
+    const browser = await within(ensure(), stop);
+    stop.throwIfAborted();
+    const target = browser.send("Target.createTarget", { url: "about:blank" });
+    // 取消时创建请求可能仍在路上：若后来拿到了页签，仍须关闭它。
+    const { targetId } = await within(target, stop).catch(error => {
+      void target.then(({ targetId }) => browser.send("Target.closeTarget", { targetId })).catch(() => {});
+      throw error;
+    });
     try {
-      const { sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true }),
-        send = (method, params) => browser.send(method, params, sessionId);
+      stop.throwIfAborted();
+      const { sessionId } = await within(browser.send("Target.attachToTarget", { targetId, flatten: true }), stop),
+        send = async (method, params) => {
+          stop.throwIfAborted();
+          return within(browser.send(method, params, sessionId), stop);
+        };
       let loaded = null;
       const onLoad = new Promise(resolve => (loaded = resolve));
       const unlisten = browser.listen(sessionId, ({ method, params }) => {
@@ -288,20 +334,24 @@ async function render(url, { gate, waitFor = "", timeout = 20000 } = {}) {
         await send("Page.enable");
         const navigation = await send("Page.navigate", { url });
         if (navigation.errorText) throw Error(`网页打不开（${navigation.errorText}）`);
-        const probe = async expression =>
-          (await send("Runtime.evaluate", { expression, returnByValue: true }).catch(() => null))?.result?.value;
+        const probe = async expression => {
+          const result = await send("Runtime.evaluate", { expression, returnByValue: true }).catch(() => null);
+          stop.throwIfAborted();
+          return result?.result?.value;
+        };
         if (waitFor) {
           const check = `!!document.querySelector(${JSON.stringify(waitFor)})`;
-          while (Date.now() < deadline && !(await probe(check))) await pause(200);
+          // 为最后一次取正文留出少许时间，不把整个期限耗在等选择器上。
+          while (Date.now() + 1000 < deadline && !(await probe(check))) await within(pause(200), stop);
         } else {
           // load 迟迟不来的（长连接、广告位）不死等：至多十秒，之后看字数
-          await Promise.race([onLoad, pause(Math.max(0, Math.min(10000, deadline - Date.now())))]);
+          await within(Promise.race([onLoad, pause(Math.max(0, Math.min(10000, deadline - Date.now() - 1000)))]), stop);
           let last = -1;
           for (;;) {
             const size = Number(await probe("document.body ? document.body.innerText.length : 0")) || 0;
-            if ((size === last && size > 0) || Date.now() + 500 > deadline) break;
+            if ((size === last && size > 0) || Date.now() + 1500 > deadline) break;
             last = size;
-            await pause(500);
+            await within(pause(500), stop);
           }
         }
         const page = await probe(
