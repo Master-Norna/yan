@@ -34,6 +34,7 @@ let calls = 0,
   // 生图接口收到的每一问（GET /image-asks 取走并清空）
   imageAsks = [],
   workRefreshWaiters = new Set(),
+  helperScrollStreams = new Map(),
   flaky503 = 0,
   titleFailed = false,
   slowTitleFailed = false;
@@ -197,6 +198,12 @@ http
     if (req.url.endsWith("/calls") && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "text/plain" });
       return res.end(String(calls));
+    }
+    if (req.url.startsWith("/helper-scroll-grow?")) {
+      const params = new URL(req.url, "http://127.0.0.1").searchParams,
+        stream = helperScrollStreams.get(params.get("helper"));
+      if (!stream) return res.writeHead(409).end();
+      return res.end(stream(Number(params.get("lines"))));
     }
     if (req.url.endsWith("/work-refresh-release") && req.method === "GET") {
       if (!workRefreshWaiters.size) {
@@ -780,6 +787,38 @@ http
           }),
           delta({}, { usage: { total_tokens: 5 } })
         ]);
+      }
+      // HELPERSCROLL：正文先写一截，再按用例的节拍续写。让 CDP 滚轮逐次与生产代码的 350ms 绘制相遇。
+      const scrollHelper = /^HELPER-SCROLL-([AB])$/.exec(String(lastUser))?.[1];
+      if (scrollHelper) {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        const write = content => res.write(`data: ${JSON.stringify(delta({ content }))}\n\n`);
+        write(scrollHelper === "A" ? "甲起笔。\n\n" + "这段写在帮手的纸上。\n\n".repeat(55) : "乙起笔。\n\n");
+        let serial = 0;
+        const grow = lines => {
+          const marker = `续写${scrollHelper}-${++serial}。`;
+          write(`\n\n${"这段是新写的。\n\n".repeat(lines)}${marker}\n\n`);
+          return marker;
+        };
+        helperScrollStreams.set(scrollHelper, grow);
+        res.once("close", () => {
+          if (helperScrollStreams.get(scrollHelper) === grow) helperScrollStreams.delete(scrollHelper);
+        });
+        return;
+      }
+      if (firstUser.includes("HELPERSCROLL")) {
+        if (firstTurn && !toolResults.length)
+          return sse(res, [
+            delta({
+              tool_calls: ["A", "B"].map((key, i) => ({
+                index: i,
+                id: `call_helper_scroll_${key}`,
+                type: "function",
+                function: { name: "delegate", arguments: JSON.stringify({ title: i ? "乙" : "甲", task: `HELPER-SCROLL-${key}` }) }
+              }))
+            })
+          ]);
+        return sse(res, [delta({ content: "等回报。" })]);
       }
       // SLOWLONG：更慢的帮手，约 12 秒说完再回报（给呼吸、切换对话这类要在帮手做着时看的用例）
       if (typeof lastUser === "string" && lastUser.includes("SLOWLONG"))

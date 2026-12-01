@@ -69,6 +69,19 @@ let helperRunFocus = ""; // 点开它的那一趟：合起时回到这一趟的�
 /** @type {Element|null} */
 let helperReturnFocus = null; // 开窗前焦点所在，合上时交还
 const helperSeen = new Map(); // 各趟步骤的就地更新台账，趟 id → 台账（与行迹各记各的，互不干扰）
+let helperFollow = false,
+  helperScrollTop = 0,
+  helperScrollRange = 0;
+// 只把同一滚动范围内的位移当作翻阅；内容长高、收短或窗口变高，不替读者改主意。
+// 显式定位、贴底和重画后只记坐标，不拿这些程序位移重新判定跟随。
+function sampleHelperScroll(stage, reading = false) {
+  const top = stage.scrollTop,
+    range = stage.scrollHeight - stage.clientHeight;
+  if (reading && range === helperScrollRange && top !== helperScrollTop)
+    helperFollow = top > helperScrollTop && range - top <= FOLLOW_THRESHOLD;
+  helperScrollTop = top;
+  helperScrollRange = range;
+}
 /** 当前对话里帮手的每一趟，按发生先后 */
 function allDelegateSteps() {
   return helperRuns(currentConversation());
@@ -118,10 +131,12 @@ function openHelperPanel(stepId, noteId = "") {
     helperReturnFocus = document.activeElement;
     modal.focus({ preventScroll: true });
   }
-  renderHelperPanel(fresh);
   const stage = $("#helperScroll"),
-    body = $("#helperPanelBody"),
-    run = body.querySelector(`.helper-run[data-run="${CSS.escape(step.id)}"]`);
+    body = $("#helperPanelBody");
+  helperFollow = false;
+  sampleHelperScroll(stage);
+  renderHelperPanel(fresh);
+  const run = body.querySelector(`.helper-run[data-run="${CSS.escape(step.id)}"]`);
   syncSubFold(run?.querySelector(":scope > .sub-trail"), step);
   const note = noteId && body.querySelector(`[data-step-id="${CSS.escape(noteId)}"]`);
   if (note) {
@@ -130,12 +145,19 @@ function openHelperPanel(stepId, noteId = "") {
       stack.dataset.touched = "1";
       setProcessDetails(stack, true);
     }
-    requestAnimationFrame(() => note.scrollIntoView({ block: "center" }));
+    requestAnimationFrame(() => {
+      if (!helperPanelOpen() || helperPeek !== step.id || !note.isConnected) return;
+      note.scrollIntoView({ block: "center" });
+      sampleHelperScroll(stage);
+    });
     return;
   }
   // 头一趟从纸顶看起；续派的那一趟停在它的命上，前几趟在上头
   if (!run || run === body.firstElementChild) stage.scrollTop = 0;
   else stage.scrollTop += run.getBoundingClientRect().top - stage.getBoundingClientRect().top - 12;
+  sampleHelperScroll(stage);
+  // 首趟还不到一屏，纸顶就是纸底；续派、传话仍以显式落点为准。
+  helperFollow = run === body.firstElementChild && helperScrollRange <= 0;
 }
 function closeHelperPanel() {
   helperKeyOpen = "";
@@ -273,11 +295,14 @@ function toggleSubFold(id, fold) {
   // 从顶栏收起时，停回题头处
   const head = trail.querySelector(":scope > .sub-fold"),
     scroll = $("#helperScroll");
-  if (head && head.getBoundingClientRect().top < scroll.getBoundingClientRect().top)
+  if (head && head.getBoundingClientRect().top < scroll.getBoundingClientRect().top) {
+    helperFollow = false;
+    sampleHelperScroll(scroll);
     scroll.scrollTo({
       top: scroll.scrollTop + head.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12,
       behavior: "smooth"
     });
+  }
 }
 function syncHelperFoldHead() {
   const button = $("#helperFoldHead");
@@ -319,9 +344,8 @@ function renderHelperPanel(fresh = false) {
   const { status } = delegateSubState(last),
     all = helperLatestRuns(),
     at = all.findIndex(step => helperKey(step) === helperKeyOpen),
-    stage = $("#helperScroll"),
-    // 帮手做着、人停在纸底：新写的跟着往下走，同正文贴底；往上翻着看就不拽
-    follow = !fresh && status === "running" && stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 48;
+    stage = $("#helperScroll");
+  if (!fresh) sampleHelperScroll(stage, true);
   $("#helperModal").dataset.status = status;
   const title = $("#helperTitle");
   if (title && title.textContent !== (last.title || t("领命中"))) title.textContent = last.title || t("领命中");
@@ -362,7 +386,8 @@ function renderHelperPanel(fresh = false) {
     if (!helperSeen.has(step.id)) helperSeen.set(step.id, new Map());
     paintHelperTrail(run.lastElementChild, step, !blank, helperSeen.get(step.id));
   });
-  if (follow) stage.scrollTop = stage.scrollHeight;
+  if (!fresh && helperFollow && status === "running") stage.scrollTop = stage.scrollHeight;
+  sampleHelperScroll(stage);
 }
 // 正文里那一步的签；所在的行迹收着、身子还没画（见 paintStack）就先画上
 /** @param {string} stepId */
@@ -398,7 +423,23 @@ function bindHelperEvents() {
     }
   });
   $("#helperFoldHead").addEventListener("click", event => toggleSubFold(event.currentTarget.dataset.run || "", true));
-  $("#helperScroll").addEventListener("scroll", syncHelperFoldHead, { passive: true });
+  const stage = $("#helperScroll");
+  stage.addEventListener(
+    "wheel",
+    event => {
+      // 原生滚动尚未到达 scroll 事件时，下一轮绘制就可能先写回纸底。
+      if (event.deltaY < 0 && stage.scrollTop > 0 && !wheelScrollsInner(event)) helperFollow = false;
+    },
+    { passive: true }
+  );
+  stage.addEventListener(
+    "scroll",
+    () => {
+      sampleHelperScroll(stage, true);
+      syncHelperFoldHead();
+    },
+    { passive: true }
+  );
   // 工作条：左边的改动点开浮出清单，右边的帮手点开差遣面板
   $("#helperBar").addEventListener("click", event => {
     if (event.target.closest(".work-changes")) {
