@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 import readme_traffic as traffic
@@ -27,10 +28,20 @@ class TrafficTests(unittest.TestCase):
     def test_invalid_count_and_badge(self):
         with self.assertRaises(ValueError):
             traffic.merge_days({}, {"clones": [day("2026-12-01", -1)]})
-        badge = traffic.render_badge({})
+        badge = traffic.render_badge({}, 192)
         ET.fromstring(badge)
-        self.assertIn("16,939", badge)
-        self.assertIn("Nov 17, 2026", badge)
+        self.assertIn("17,131", badge)
+        self.assertIn("downloads + clones", badge)
+
+
+    def test_release_downloads_paginate_and_exclude_drafts(self):
+        release = {"draft": False, "assets": [{"download_count": 2}]}
+        draft = {"draft": True, "assets": [{"download_count": 500}]}
+        with patch.object(traffic, "fetch_json",
+                          side_effect=[[release] * 100, [release, draft]]) as api:
+            self.assertEqual(traffic.fetch_downloads("owner/repo", "token"), 202)
+            self.assertEqual(api.call_count, 2)
+            self.assertIn("page=2", api.call_args.args[1])
 
 
 if __name__ == "__main__":
