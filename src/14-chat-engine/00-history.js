@@ -73,6 +73,12 @@ function inlineTextBudget(profile = activeProfile()) {
   const window = Number(profile?.contextWindow) || 0;
   return window ? Math.max(4000, Math.floor(window * 0.15)) : 24000;
 }
+// 这一答给不给翻阅文档的工具：技能的说明过长、没随消息附上时，全靠它读全文。
+// 与 15-tools/41-document.js 的登记同源（预设挑了这一组、没关本机工具），装历史时就得知道，那时还算不出实际工具表
+/** @param {Profile} profile @param {Conversation} conversation */
+function readDocumentOffered(profile, conversation) {
+  return profile?.tools !== false && presetAllows(presetOf(conversation), TOOLS.get("read_document"));
+}
 // 一件文本附件（或文档的提取文本）在这一问里占多少 token：最新一问按预算内联、超预算只剩一行；早先的只带 HISTORY_TEXT_CHARS 字的摘要
 function attachmentTokens(file, latest, budget) {
   const tokens = Number(file.tokens) || Math.ceil(Number(file.size || 0) / 3);
@@ -126,9 +132,9 @@ function entryText(entry) {
 }
 // 补言进历史：与作答途中递给模型时同一个样子（前缀注明是途中补的）。latest：正递着的这一句，附件整份带上；往后重装历史时只带摘要
 /** @param {Message} user */
-async function supplementForApi(user, budget, { latest = false, steer = false } = {}) {
+async function supplementForApi(user, budget, { latest = false, steer = false, readable = true } = {}) {
   const places = await attachmentPlaces(user.attachments?.length ? [user] : []),
-    entry = await messageForApi(user, latest, budget, latest, places),
+    entry = await messageForApi(user, latest, budget, latest, places, readable),
     prefix = prompt(steer ? "assistant.steer" : "assistant.supplement");
   if (typeof entry.content === "string") entry.content = `${prefix}${entry.content}`;
   else entry.content[0].text = `${prefix}${entry.content[0].text}`;
@@ -196,7 +202,7 @@ function keptImageQuestion(source, current) {
 // 上次压缩以来的往来装成送给接口的历史。每一答的行迹摘要不接在助手自己的话后面——那样模型会把「［行迹］…」学成自己回复的
 // 格式，答末照样写一行出来；而是冠在下一问的开头，当作系统附上的记录。末尾的一答后面没有下一问时（旁注锚在一答上）才退回接在它话后
 // 人把目录退回过（见 80-checkpoint.js）：退回之后的头一问同样冠一句
-async function historyForApi(source, lastUserId, budget = inlineTextBudget()) {
+async function historyForApi(source, lastUserId, budget = inlineTextBudget(), readable = true) {
   const history = [],
     pictured = keptImageQuestion(source, lastUserId),
     rewinds = rewindNotes(source),
@@ -209,7 +215,7 @@ async function historyForApi(source, lastUserId, budget = inlineTextBudget()) {
       trail = settledDigest(m);
       continue;
     }
-    const entry = await messageForApi(m, m.id === lastUserId, budget, m.id === lastUserId || m.id === pictured, places);
+    const entry = await messageForApi(m, m.id === lastUserId, budget, m.id === lastUserId || m.id === pictured, places, readable);
     if (m.role === "user") {
       const head = [trail, ...rewinds.filter(r => r.at > asked && r.at <= m.timestamp).map(r => r.text)].filter(Boolean).join("\n\n");
       asked = m.timestamp || asked;
@@ -227,7 +233,7 @@ async function historyForApi(source, lastUserId, budget = inlineTextBudget()) {
   return history;
 }
 /** @param {Message} message @param {boolean} [images] 图片整份送（这一问、或最近带图的那一问，见 keptImageQuestion） */
-async function messageForApi(message, latest, budget = inlineTextBudget(), images = latest, places = {}) {
+async function messageForApi(message, latest, budget = inlineTextBudget(), images = latest, places = {}, readable = true) {
   if (message.role === "assistant") return { role: "assistant", content: message.content };
   if (message.role !== "user" || !message.attachments?.length)
     return { role: message.role, content: message.role === "user" ? quotedText(message) : message.content };
@@ -236,12 +242,24 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
   /** @type {Array<Record<string, any>>} */
   const content = [{ type: "text", text: quotedText(message) || t("请查看附件。") }];
   let notes = "";
-  const inline = text => {
+  const inline = (text, reserved = 0) => {
     const cost = estimateText(text);
-    if (cost > budget) return false;
-    budget -= cost;
+    if (cost - reserved > budget) return false;
+    budget = Math.max(0, budget - (cost - reserved));
     return true;
   };
+  // 点名的技能先占住内联预算：普通文本附件排在案上前头时，不该把技能的说明挤成一行「过长未附上」。
+  // 只按入库时的字数为它留额度（这时还没取原件），正式内联时按实际长短补扣或退回
+  /** @type {Map<string, number>} 附件 id → 先占的额度 */
+  const reserved = new Map();
+  if (latest)
+    for (const metadata of message.attachments) {
+      if (!metadata.skill) continue;
+      const cost = Number(metadata.tokens) || Math.ceil(Number(metadata.size || 0) / 3),
+        got = Math.min(budget, cost);
+      budget -= got;
+      reserved.set(metadata.id, got);
+    }
   for (const metadata of message.attachments) {
     const place = places[metadata.id] || "";
     // 模型接口通常不收压缩包；原件已经落在本机，给出可用的路径，让本机工具解包。
@@ -296,9 +314,11 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
     }
     if (file.kind === "text") {
       notes += latest
-        ? !inline(file.data)
+        ? !inline(file.data, reserved.get(metadata.id) || 0)
           ? metadata.skill
-            ? `\n\n[点名用技能「${metadata.skill}」：说明过长未随消息附上，先用 read_document 翻阅附件 ${file.name}，再照它做。]`
+            ? readable === false
+              ? `\n\n[点名用技能「${metadata.skill}」：说明过长，未随消息附上；本答没有翻阅文档的工具，读不到它的内容，只能按这个技能名与它寻常的用法行事。拿不准就照实告诉用户。]`
+              : `\n\n[点名用技能「${metadata.skill}」：说明过长未随消息附上，先用 read_document 翻阅附件 ${file.name}，再照它做。]`
             : t`\n\n[附件 ${file.name}：文本 ${String(file.data).length} 字，过长未随消息附上${placeSuffix(places, metadata)}；需要时用 read_document 按页或关键词读取]`
           : t`\n\n--- 附件：${file.name}${place ? t`（本机原件：${place}）` : ""} ---\n${file.data}`
         : attachmentExcerpt(file.data, file.name, t("文本"), place);
@@ -306,7 +326,7 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
     }
     if (file.kind !== "image" && file.extractedText) {
       notes += latest
-        ? !inline(file.extractedText)
+        ? !inline(file.extractedText, reserved.get(metadata.id) || 0)
           ? t`\n\n[附件 ${file.name}：本机提取文本 ${String(file.extractedText).length} 字，过长未随消息附上${placeSuffix(places, metadata)}；需要时用 read_document 按页或关键词读取]`
           : t`\n\n--- 附件：${file.name}（本机提取${place ? t`；本机原件：${place}` : ""}）---\n${file.extractedText}`
         : attachmentExcerpt(file.extractedText, file.name, t("本机提取"), place);

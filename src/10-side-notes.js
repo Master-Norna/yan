@@ -600,7 +600,7 @@ async function streamSideReply(conversation, thread, assistant, profile) {
       .slice(contextIndex + 1)
       .filter(m => m.status !== "error" && m.status !== "streaming" && ["user", "assistant"].includes(m.role));
     history = summaryMessages(contextIndex >= 0 ? main[contextIndex] : null);
-    history.push(...(await historyForApi(source, null)));
+    history.push(...(await historyForApi(source, null, undefined, readDocumentOffered(profile, conversation))));
     const own = thread.messages.filter(m => m.id !== assistant.id && m.status !== "error" && (m.role === "user" || m.content));
     own.forEach((m, index) =>
       history.push({
