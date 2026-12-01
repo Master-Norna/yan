@@ -55,7 +55,5 @@
     "https://github.com/umputun/ralphex/pull/487",
     "https://github.com/umputun/ralphex/pull/489"
   ],
-  "exclude": [
-    "https://github.com/xerj-org/xerj/pull/3046"
-  ]
+  "exclude": ["https://github.com/xerj-org/xerj/pull/3046"]
 }
