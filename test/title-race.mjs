@@ -112,9 +112,15 @@ check(
 await begin("SIDEBAR-MANUAL");
 await evalJs(openSidebarRename);
 await evalJs(
-  `(() => { const i = document.querySelector("#history .history-rename"); i.value = "侧栏定题"; i.dispatchEvent(new InputEvent("input", { bubbles: true })); return true; })()`
+  `(() => { const i = document.querySelector("#history .history-rename"); i.value = "侧栏定题"; i.dispatchEvent(new InputEvent("input", { bubbles: true })); i.setSelectionRange(1, 3); window.__renameEditor = i; return true; })()`
 );
 await waitFor(`__yanState().conversations[0].titled === true`, 5000);
+check(
+  "sidebar refresh keeps the live editor, selection and focus",
+  await evalJs(
+    `(() => { const i = document.querySelector("#history .history-rename"); return i === window.__renameEditor && i === document.activeElement && i.selectionStart === 1 && i.selectionEnd === 3 && !i.parentElement.draggable; })()`
+  )
+);
 await evalJs(`document.querySelector("#history .history-rename").blur(); true`);
 check(
   "sidebar rename still commits the input restored after the late auto title",

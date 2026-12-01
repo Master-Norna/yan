@@ -1,5 +1,5 @@
 // 工作区刷新：切版本换改动列表、冷读接回补文件、同答再改更新已开的 diff。
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { connect, check, sleep, PAGE, ARCHIVE, CHATS } from "./lib.mjs";
 const { send, evalJs, waitFor, close } = await connect();
@@ -173,6 +173,12 @@ await waitFor(
 );
 await waitFor(`${stepNotes} === 1`, 8000);
 check("diff 先显示这一答的第一笔", await evalJs(`${stepNotes} === 1`));
+await evalJs(`
+  window.__keptRow = document.querySelector('#workStrips [data-work-file$="/b.md"]');
+  window.__keptTab = document.querySelector('#workTabs .work-tab.on');
+  window.__keptDiff = document.querySelector('#fileViewerStage .change-diff .tool-diff');
+  !!window.__keptRow && !!window.__keptTab && !!window.__keptDiff;
+`);
 // 第一笔已显示不等于假模型已收到下一轮；409 表示尚未挂起，只有成功放行才会发第二笔。
 const releaseSignal = AbortSignal.timeout(12000);
 for (;;) {
@@ -187,7 +193,43 @@ check(
   await evalJs(`${stepNotes} === 2`),
   await evalJs(`document.querySelector("#fileViewerStage").textContent.slice(0, 160)`)
 );
+check(
+  "diff 增补新一步时保住前面旧块、文件行和页签原节点不闪烁重建",
+  await evalJs(`
+    document.querySelector('#workStrips [data-work-file$="/b.md"]') === window.__keptRow &&
+    document.querySelector('#workTabs .work-tab.on') === window.__keptTab &&
+    document.querySelector('#fileViewerStage .change-diff .tool-diff') === window.__keptDiff
+  `)
+);
 await waitFor(`document.querySelector(".message.assistant")?.dataset.status === "complete"`, 10000);
+
+// 模拟人在外面暂移原件，再切目录与改动面来重新取状态（活动 diff 页签不换）。
+const refreshChanges = () =>
+  evalJs(
+    `document.querySelector('#stageWork [data-work-mode="list"]').click(); document.querySelector('#stageWork [data-work-mode="changes"]').click(); true`
+  );
+const missingNote = `document.querySelector("#fileViewerStage .change-diff > .file-viewer-note")?.textContent.includes("文件当前不存在")`;
+renameSync(`${ROOT}/b.md`, `${ROOT}/b-away.md`);
+await refreshChanges();
+await waitFor(missingNote);
+const selectedBefore = await evalJs(`(() => {
+  const diff = document.querySelector('#fileViewerStage .change-diff .tool-diff');
+  const line = [...diff.querySelectorAll('.split-diff > .i')].find(el => el.textContent === '# B1');
+  if (!line) throw Error('第一笔 diff 没有新增侧的 # B1：' + diff.textContent);
+  const range = document.createRange(), selection = document.getSelection();
+  range.selectNodeContents(line);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return selection.toString();
+})()`);
+if (selectedBefore !== "# B1") throw Error("未能选中第一笔 diff 里的 # B1");
+renameSync(`${ROOT}/b-away.md`, `${ROOT}/b.md`);
+await refreshChanges();
+await waitFor(`!!document.querySelector('#workDocMode [data-work-current]') && !(${missingNote})`);
+check(
+  "原件恢复撤下前置提示，第一笔 diff 的选区仍在原块里",
+  await evalJs(`window.__keptDiff.contains(document.getSelection().anchorNode) && document.getSelection().toString() === '# B1'`)
+);
 
 // 冷读接回：另存的帮手行迹取回来之后，工作区要补上帮手改的件
 await evalJs(`document.querySelector('[data-conversation="refresh-cold"] .history-open').click(); true`);

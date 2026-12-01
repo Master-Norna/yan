@@ -48,14 +48,21 @@ html[data-sidebar="collapsed"] .sidebar .wide {
   margin-bottom: 18px;
 }
 .brand-mark {
+  position: relative;
   width: 26px;
   height: 26px;
   margin-left: 7px; /* 中线对着下面各入口图标那一列（40px 宽的中线） */
   transition: opacity var(--dur-quick);
 }
 .brand-mark .brush {
+  display: block;
   width: 100%;
   height: 100%;
+}
+.brand-mark-old {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 .icon-btn {
   width: 30px;

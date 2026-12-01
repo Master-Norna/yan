@@ -143,17 +143,32 @@ function renderOutline() {
     users = c && view === "chat" ? c.messages.slice(foldAt + 1).filter(m => m.role === "user" && !m.relay) : [];
   if (users.length < 2) {
     rail.classList.add("hidden");
-    rail.innerHTML = "";
+    setHtmlIfChanged(rail, "");
     return;
   }
   rail.classList.remove("hidden");
   rail.classList.toggle("dense", users.length > 18);
-  rail.innerHTML = users
-    .map(
-      (m, i) =>
-        `<button type="button" class="outline-item" data-target="${escapeHtml(m.id)}" title="${t`第 ${i + 1} 问 · ${escapeHtml(outlineLabel(m).slice(0, 80))}`}"><span class="outline-label"><span>${escapeHtml(outlineLabel(m).slice(0, 16))}</span></span><span class="outline-tick" aria-hidden="true"></span></button>`
-    )
-    .join("");
+  syncList(
+    rail,
+    users.map((m, i) => {
+      const plainTitle = t`第 ${i + 1} 问 · ${outlineLabel(m).slice(0, 80)}`,
+        labelText = outlineLabel(m).slice(0, 16),
+        titleAttr = escapeHtml(plainTitle),
+        labelHtml = escapeHtml(labelText);
+      return {
+        key: m.id,
+        sig: `${i}|${plainTitle}|${labelText}`,
+        html: () =>
+          `<button type="button" class="outline-item" data-target="${escapeHtml(m.id)}" title="${titleAttr}"><span class="outline-label"><span>${labelHtml}</span></span><span class="outline-tick" aria-hidden="true"></span></button>`,
+        paint: (el, created) => {
+          if (created) return;
+          el.setAttribute("title", plainTitle);
+          const span = el.querySelector(".outline-label > span");
+          if (span && span.textContent !== labelText) span.textContent = labelText;
+        }
+      };
+    })
+  );
   syncOutline();
 }
 function syncOutline() {

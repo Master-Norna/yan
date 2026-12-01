@@ -114,6 +114,8 @@ await waitDir("子夹");
 check("展开子目录保留父级", await evalJs(`!!${dirNamed("工作区")} && ${dirNamed("工作区")}.getAttribute("aria-expanded") === "true"`));
 await openDir("子夹");
 await waitFor(`!!document.querySelector('[data-work-file$="/深.md"]')`);
+const childText = await evalJs(`${dirNamed("子夹")}.nextElementSibling.textContent.trim()`);
+check("非空子目录加载完只留文件行，不残留加载提示", childText === "深.md", childText);
 check(
   "父级文件与子级文件同时可见",
   await evalJs(`!!document.querySelector('[data-work-file$="/深.md"]') && !!document.querySelector('[data-work-file$="/笔记.md"]')`)

@@ -37,10 +37,38 @@ function renderModeSwitch() {
   const mode = workMode() ? "work" : "chat",
     mark = $("#brandMark");
   if (!mark || (mark.dataset.mode === mode && mark.childElementCount)) return;
+  const previous = /** @type {SVGElement|null} */ (mark.querySelector?.("svg.brush:not(.brand-mark-old)") || null),
+    animate =
+      !!previous &&
+      mark.dataset.mode !== mode &&
+      !document.documentElement.hasAttribute("data-booting") &&
+      !inkMotionOff() &&
+      typeof mark.append === "function" &&
+      typeof previous.animate === "function";
+  for (const stale of mark.querySelectorAll?.(".brand-mark-old") || []) stale.remove();
   mark.dataset.mode = mode;
   mark.innerHTML = brushMark(mode === "work" ? "行" : "言");
   mark.title = mode === "work" ? t("行 · 执事：指令与改动落在工作目录") : t("言 · 对谈：产出收入卷宗");
   mark.setAttribute("aria-label", mode === "work" ? t("行 · 执事") : t("言 · 对谈"));
+  if (animate && previous) {
+    previous.classList.add("brand-mark-old");
+    mark.append(previous);
+    const fade = previous.animate(
+      [
+        { opacity: 1, transform: "none" },
+        { opacity: 0, transform: "scale(0.94)" }
+      ],
+      { duration: 180, easing: "ease", fill: "forwards" }
+    );
+    fade.onfinish = fade.oncancel = () => previous.remove();
+    mark.querySelector("svg.brush:not(.brand-mark-old)")?.animate(
+      [
+        { opacity: 0, transform: "translateY(1.5px) scale(0.96)" },
+        { opacity: 1, transform: "none" }
+      ],
+      { duration: 240, easing: "cubic-bezier(.22,.72,.2,1)" }
+    );
+  }
 }
 const COMMAND_POLICY_META = {
   ask: [t("问而后行"), t("只读指令径行，其余逐条请示")],

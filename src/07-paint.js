@@ -53,6 +53,18 @@ function syncParts(host, parts, animate = false) {
     stale.remove();
   }
 }
+/** 真实 DOM 节点可按部件就地对齐；单测里的轻桩（只接 innerHTML）退回整段比较写入。 @param {Element | null | undefined} host */
+function canSyncDom(host) {
+  return !!(host && "children" in host && typeof host.insertBefore === "function" && partTemplate?.content);
+}
+/** @param {Element | null | undefined} host @param {Part[]} parts @param {boolean} [animate] */
+function syncList(host, parts, animate = false) {
+  if (!host) return false;
+  if (!canSyncDom(host)) return setHtmlIfChanged(host, parts.map(part => part.html()).join(""));
+  renderedHtml.delete(host);
+  syncParts(host, parts, animate);
+  return true;
+}
 
 // 页上这条回复（正文或旁注里）照它此刻的样子重画；不在页上就不画。返回画到的那一条
 /** @param {Message} message @param {{ steps?: boolean }} [options] */
