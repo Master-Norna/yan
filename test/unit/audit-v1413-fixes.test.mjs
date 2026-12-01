@@ -340,17 +340,7 @@ test("availableDocuments 收录 user_note 里的普通文档附件，且仅把�
   assert.ok(docs.some(d => d.id === "n1" && d.name === "supplement.txt"));
 });
 
-test("skillAttachmentsReadable 按同问共享文本预算累加扣减", () => {
-  const f = load(["skillAttachmentsReadable", "inlineTextBudget", `setup: () => { presetOf = () => null; }`]);
-  f.setup();
-  const profile = { tools: false, contextWindow: 20000 };
-  const budget = f.inlineTextBudget(profile);
-  const normal = { id: "t1", kind: "text", tokens: Math.max(1, budget - 500), size: 100 };
-  const skill = { id: "s1", kind: "text", skill: "demo", tokens: 1000, size: 100 };
-  assert.equal(f.skillAttachmentsReadable([skill], profile, { messages: [] }), true);
-  assert.equal(f.skillAttachmentsReadable([normal, skill], profile, { messages: [] }), false);
-});
-
+// 技能的说明与普通文本附件共用内联预算，顺序见 test/unit/skills-long-invocation.test.mjs
 test("switchStoreRoot 切入新存储根时重置待发预设与权限", async () => {
   const f = load([
     "switchStoreRoot",

@@ -5,7 +5,7 @@ defineTool({
   label: t("补言"),
   offer: false,
   html: step => noteStepHtml(step),
-  replay: (step, { latest, budget }) =>
+  replay: (step, { latest, budget, readable }) =>
     supplementForApi(
       // 带引文的：与寻常一问一样拼成「> 引文」加话（旧的补言引文早已拼在 note 里，没有 quote）
       {
@@ -20,7 +20,8 @@ defineTool({
       budget,
       {
         latest,
-        steer: !!step.steer
+        steer: !!step.steer,
+        readable
       }
     )
 });

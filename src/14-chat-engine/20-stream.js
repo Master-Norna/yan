@@ -22,7 +22,9 @@ async function runStreamReply(conversation, assistant, profile, { resume = false
     assistantId: assistant.id,
     label: "",
     profile,
-    readDocument: false,
+    // 先按预设估一个：装历史、递补言都要知道这一答给不给翻阅文档（技能的说明过长时靠它读全文），
+    // 那时还没算实际工具表；下面开工时再按实际工具表校正一次
+    readDocument: readDocumentOffered(profile, conversation),
     // 作答中的上下文计数：每轮先估算，接口报了提示用量再校正（见 30-rounds.js 与 18-outline.js）。
     promptTokens: 0
   };
@@ -72,7 +74,7 @@ async function runStreamReply(conversation, assistant, profile, { resume = false
       );
       lastUserId = source.findLast(m => m.role === "user")?.id;
       const head = summaryMessages(contextIndex >= 0 ? before[contextIndex] : null);
-      head.push(...(await historyForApi(source, lastUserId, budget)));
+      head.push(...(await historyForApi(source, lastUserId, budget, job.readDocument)));
       // 这一问的首段往后各问里一字不差，标作缓存点：下一问时连它在内的整段历史都从缓存读（桥接只给 Claude 留着这个标，别家去掉）。
       // 目录记忆只附在这一问（之前的问不带，免得一份目录记忆背上几十遍），所以接在后面另起一段——冠在开头，这一问每问都变，缓存只接得到上一答之前。
       // 图也一样（见 19-intent/10-store.js）
