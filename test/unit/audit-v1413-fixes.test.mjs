@@ -92,7 +92,7 @@ test("MCP 128 超限提示：持久化已提示集合，挂起期间不误清也
   assert.equal(backing.has("yan-mcp-overflow"), false);
 });
 
-test("MCP partial 后台就绪不打断进行中的回合；工具变更仍立即生效", async () => {
+test("MCP partial 后台就绪：纯新增当场生效，会撤掉已登记的工具才等回合结束", async () => {
   const spec = i => ({ name: "tool" + i, inputSchema: { type: "object" } });
   let releaseStream, signalEntered;
   const entered = new Promise(resolve => (signalEntered = resolve));
@@ -129,20 +129,22 @@ test("MCP partial 后台就绪不打断进行中的回合；工具变更仍立�
     async path => {
       if (path !== "/api/mcp/list") return {};
       phase++;
-      if (phase === 1) {
+      if (phase === 1)
         return {
           servers: {
             fast: { ok: true, tools: Array.from({ length: 60 }, (_, i) => spec(i)) },
             slow: { ok: false, pending: true }
           }
         };
-      }
-      return {
-        servers: {
-          fast: { ok: true, tools: Array.from({ length: 60 }, (_, i) => spec(i)) },
-          slow: { ok: true, tools: Array.from({ length: 90 }, (_, i) => spec(i)) }
-        }
-      };
+      if (phase === 2)
+        return {
+          servers: {
+            fast: { ok: true, tools: Array.from({ length: 60 }, (_, i) => spec(i)) },
+            slow: { ok: true, tools: Array.from({ length: 90 }, (_, i) => spec(i)) }
+          }
+        };
+      // 第三回：fast 掉线，它那 60 件要从表里撤下
+      return { servers: { fast: { ok: false, error: "gone" }, slow: { ok: true, tools: Array.from({ length: 90 }, (_, i) => spec(i)) } } };
     },
     () => signalEntered(),
     () => new Promise(resolve => (releaseStream = resolve))
@@ -159,17 +161,24 @@ test("MCP partial 后台就绪不打断进行中的回合；工具变更仍立�
     tally: { spent: 0, storeScope: null, usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cached_tokens: 0 } }
   });
   await entered;
+  // 慢服务这刻才连上：已登记的 60 件都不动，只是多了几件——当场装上，同页另起的一问立刻可用
   f2.mcp.retryAt = Date.now() - 1;
   await f2.mcpReady();
-  assert.equal(f2.mcp.pendingRegister, true, "回合进行中延后重编 TOOLS");
+  assert.equal(f2.mcp.pendingRegister, false, "纯新增不必等回合结束");
+  assert.ok(f2.TOOLS.has("mcp__fast__tool0"), "进行中的回合内原有工具不变");
+  assert.ok(f2.TOOLS.has("mcp_call"), "新连上的服务此刻就进表（超限折叠成目录）");
+  assert.ok(f2.mcp.overflow.includes("slow"));
+  // 再下一回 fast 掉了：60 件要撤，进行中的那一答还拿着它们，须等回合归零
+  f2.mcp.retryAt = Date.now() - 1;
+  await f2.mcpReady();
+  assert.equal(f2.mcp.pendingRegister, true, "会撤掉已登记的工具时延后重编");
   assert.ok(f2.TOOLS.has("mcp__fast__tool0"), "进行中的回合内保留原有工具不被踢出");
 
   releaseStream();
   await roundPromise;
   assert.equal(f2.mcp.pendingRegister, false, "回合结束后自动刷新");
-  assert.ok(f2.TOOLS.has("mcp_call"), "回合结束后超限折叠生效");
-  assert.equal(f2.TOOLS.has("mcp__fast__tool0"), true, "仅折叠件数最多的 slow，fast 仍保留逐件");
-  assert.ok(f2.mcp.overflow.includes("slow"));
+  assert.equal(f2.TOOLS.has("mcp__fast__tool0"), false, "回合结束后撤下已掉线服务的工具");
+  assert.ok(f2.TOOLS.has("mcp__slow__tool0"), "剩下的服务件数不到上限，逐件摊开");
 });
 
 test("mcpForTurn 在 5 秒 partial 挂起后仍等足 10 秒窗口并按需提示", async () => {
@@ -340,17 +349,7 @@ test("availableDocuments 收录 user_note 里的普通文档附件，且仅把�
   assert.ok(docs.some(d => d.id === "n1" && d.name === "supplement.txt"));
 });
 
-test("skillAttachmentsReadable 按同问共享文本预算累加扣减", () => {
-  const f = load(["skillAttachmentsReadable", "inlineTextBudget", `setup: () => { presetOf = () => null; }`]);
-  f.setup();
-  const profile = { tools: false, contextWindow: 20000 };
-  const budget = f.inlineTextBudget(profile);
-  const normal = { id: "t1", kind: "text", tokens: Math.max(1, budget - 500), size: 100 };
-  const skill = { id: "s1", kind: "text", skill: "demo", tokens: 1000, size: 100 };
-  assert.equal(f.skillAttachmentsReadable([skill], profile, { messages: [] }), true);
-  assert.equal(f.skillAttachmentsReadable([normal, skill], profile, { messages: [] }), false);
-});
-
+// 技能的说明与普通文本附件共用内联预算，顺序见 test/unit/skills-long-invocation.test.mjs
 test("switchStoreRoot 切入新存储根时重置待发预设与权限", async () => {
   const f = load([
     "switchStoreRoot",

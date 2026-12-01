@@ -61,7 +61,6 @@ function mcpReady(restart = []) {
   mcp.key = key;
   mcp.retryAt = 0;
   mcp.waitWarned = false;
-  let previousServers = {};
   // 空清单也报给桥接：停用最后一个服务后，旧会话要靠这一回报才会关掉（见 server/mcp/index.js 的 drop）。
   // 不会因此多报——清单没变的调用在上面就返回了
   // 修改设置后先确认正本写入，再让共享服务池按新清单连接；未改设置的查询不额外写盘。
@@ -82,14 +81,12 @@ function mcpReady(restart = []) {
     .then(
       data => {
         if (mcp.loading !== loading) return;
-        previousServers = mcp.servers;
         mcp.servers = data.servers || {};
         if (Object.values(mcp.servers).some(state => state.pending)) mcp.retryAt = Date.now() + 1000;
         else if (Object.values(mcp.servers).some(state => !state.ok)) mcp.retryAt = Date.now() + 30000;
       },
       error => {
         if (mcp.loading !== loading) return;
-        previousServers = mcp.servers;
         // 桥接本身不认或没回话：记下原因，下一问到期再试
         mcp.retryAt = Date.now() + 30000;
         mcp.servers = Object.fromEntries(Object.keys(servers).map(name => [name, { ok: false, error: String(error.message || error) }]));
@@ -100,20 +97,14 @@ function mcpReady(restart = []) {
     .then(() => {
       if (mcp.loading !== loading) return;
       mcp.loading = null;
-      // 有对话正在回合中且仅有挂起服务刚连好时，延后到回合结束再重编 TOOLS，避免中途删改已发给模型的工具或 mcpIdentity。
-      const canDefer =
-        activeToolTurns > 0 &&
-        !restart.length &&
-        Object.keys(previousServers).length > 0 &&
-        Object.entries(previousServers).every(([name, prev]) => {
-          if (!prev?.ok) return true;
-          const cur = mcp.servers[name];
-          return !!cur?.ok && JSON.stringify(prev.tools) === JSON.stringify(cur.tools);
-        });
-      if (canDefer) mcp.pendingRegister = true;
+      // 已发出去的工具中途不能删、也不能换身份：进行中的一答按开工时的快照核对（见 00-registry.js 的 toolAccessDenied），
+      // 同页另起的一答则现取一份。所以只有新表会动到已登记的 MCP 工具时才非等回合结束不可；
+      // 只是多出几件（慢服务这时才连上）当场装无妨——跑着的那一答本就看不到新工具，别的对话却能立即用上。
+      const plan = planMcpRegister();
+      if (activeToolTurns > 0 && !mcpRegisterSafe(plan)) mcp.pendingRegister = true;
       else {
         mcp.pendingRegister = false;
-        registerMcpTools();
+        registerMcpTools({ plan });
       }
       renderMcpStatus();
       if (Object.values(mcp.servers).some(state => state.pending))
@@ -152,30 +143,65 @@ function mcpOverflowServers(inline, builtinCount, hasLazy) {
   }
   return overflow;
 }
-function registerMcpTools({ settling = false } = {}) {
-  for (const [name, tool] of TOOLS) if (tool.mcp) TOOLS.delete(name);
+// 这一回该装成什么样：哪些服务逐件摊开、哪些按需给、哪几件要折进目录，以及每一件的身份。
+// 只算不动 TOOLS——先算清楚，才知道现在装会不会动到已经发给模型的那几件（见 mcpRegisterSafe）。
+function planMcpRegister() {
   const configs = mcpConfigs(),
-    inline = [];
-  mcp.lazy = [];
+    inline = [],
+    lazy = [];
   for (const [server, state] of Object.entries(mcp.servers)) {
     if (!state.ok || !configs[server] || configs[server].disabled) continue;
-    if (configs[server].load === "lazy") mcp.lazy.push(server);
+    if (configs[server].load === "lazy") lazy.push(server);
     else inline.push({ server, specs: uniqueBy(state.tools, spec => spec.name) });
   }
   // 与 server/model/index.js 的 TOOLS_LIMIT 对齐。按可能给出的内置工具数预留，
   // 以免换对话、预设或旁注时更改整张注册表；只将必要的服务转为目录，不丢工具。
-  const builtinCount = [...TOOLS.values()].filter(tool => tool.run && tool.offer !== false).length;
-  mcp.overflow = mcpOverflowServers(
+  // 算的时候 TOOLS 里还留着上一回的 MCP 工具，不能算进内置件数。
+  const builtinCount = [...TOOLS.values()].filter(tool => !tool.mcp && tool.run && tool.offer !== false).length;
+  const overflow = mcpOverflowServers(
     inline.map(item => ({ server: item.server, count: item.specs.length })),
     builtinCount,
-    mcp.lazy.length > 0
+    lazy.length > 0
   );
-  mcp.lazy.push(...mcp.overflow);
+  lazy.push(...overflow);
+  /** @type {Map<string, string|undefined>} 名字 → 身份：装进去的每一件 */
+  const tools = new Map();
   for (const { server, specs } of inline) {
-    if (mcp.overflow.includes(server)) continue;
+    if (overflow.includes(server)) continue;
     for (const spec of specs) {
       const tool = mcpInlineTool(server, spec);
       // 极少见的剩余哈希撞名也不覆盖已登记的工具；执行时另核对本答拿到的身份。
+      if (!tools.has(tool.name)) tools.set(tool.name, tool.mcpIdentity);
+    }
+  }
+  if (lazy.length) {
+    const identity = mcpLazyIdentity(lazy);
+    MCP_LAZY_TOOLS.forEach(tool => tools.set(tool.name, identity));
+  }
+  return { inline, lazy, overflow, tools };
+}
+// 现在装安不安全：已登记的每一件 MCP 工具，新表里都还在、身份也一样。
+// 有一件要删或要换身份就不安全——进行中的那一答还拿着旧的那份（见 00-registry.js 的 toolAccessDenied），
+// 它下一步就会撞上「工具已变」，或者干脆在表里找不到。
+function mcpRegisterSafe(plan) {
+  for (const [name, tool] of TOOLS) {
+    if (!tool.mcp) continue;
+    if (!plan.tools.has(name) || plan.tools.get(name) !== tool.mcpIdentity) return false;
+  }
+  return true;
+}
+// 按需给的那两件的身份随清单变：清单变了，模型上一回查到的目录也不再作数
+function mcpLazyIdentity(lazy) {
+  return JSON.stringify(lazy.map(server => [server, mcpConfigs()[server], mcp.servers[server]?.tools]));
+}
+function registerMcpTools({ settling = false, plan = planMcpRegister() } = {}) {
+  for (const [name, tool] of TOOLS) if (tool.mcp) TOOLS.delete(name);
+  mcp.lazy = plan.lazy;
+  mcp.overflow = plan.overflow;
+  for (const { server, specs } of plan.inline) {
+    if (plan.overflow.includes(server)) continue;
+    for (const spec of specs) {
+      const tool = mcpInlineTool(server, spec);
       if (TOOLS.has(tool.name)) continue;
       defineTool(tool);
     }
@@ -198,7 +224,7 @@ function registerMcpTools({ settling = false } = {}) {
     }
   }
   if (mcp.lazy.length) {
-    const identity = JSON.stringify(mcp.lazy.map(server => [server, mcpConfigs()[server], mcp.servers[server]?.tools]));
+    const identity = mcpLazyIdentity(mcp.lazy);
     MCP_LAZY_TOOLS.forEach(tool => defineTool({ ...tool, mcpIdentity: identity }));
   }
   // 整张表重建后再同步，免得仍可用的工具闪成「跳过」。
