@@ -13,6 +13,8 @@ const REVIEW_STREAK = 3,
   REVIEW_TOTAL = 20;
 // 一答（帮手各算各的）驳了几回：键是那一答的 id 加帮手的 scope
 const reviewTally = new Map();
+/** @type {WeakSet<ToolOutcome>} 区分审查不可用与明确驳回，好让内网路径沿用具体的配置提示 */
+const reviewUnavailable = new WeakSet();
 
 /** @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx @returns {Promise<ToolOutcome|null>} 驳了即交回这一步的结果 */
 async function reviewHook(step, args, ctx) {
@@ -234,11 +236,13 @@ async function reviewGate(step, args, ctx, flag) {
     if (error.name === "AbortError" && ctx.signal.aborted) throw error;
     // 审查实际没在把关：不能把未取得裁决当作准许，尤其是没有桥接二次筛查的外发。
     dutyFailed("review", error);
-    return {
+    const outcome = {
       ok: false,
       content: prompt("review.denied", { why: "审查暂不可用，未执行标疑的操作" }),
       display: "审查未准"
     };
+    reviewUnavailable.add(outcome);
+    return outcome;
   }
   dutyOk("review");
   if (verdict.ok) {
@@ -311,7 +315,7 @@ async function bridgePrivate(path, payload, step, args, ctx) {
       kind: "private-address",
       label: "连本机或内网"
     });
-    if (denied) return { denied };
+    if (denied && !reviewUnavailable.has(denied)) return { denied };
     // 审查没成（连不上、没答准）：照没开审查的规矩，仍不连——审查只该让它更容易过，不该更容易（见 03-review.js 开头）
     if (!step.reviewed?.ok || step.reviewed.kind !== "private-address")
       return {

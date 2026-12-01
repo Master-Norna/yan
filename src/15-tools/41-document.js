@@ -78,7 +78,9 @@ defineTool({
       text = record ? (record.kind === "text" ? record.data : record.extractedText) || "" : "";
     }
     // 已抽正文只是预览缓存，不把缓存末尾误报成原件末尾。
-    const partial = !!fileKind(doc.name).extract && text.length >= MAX_EXTRACTED_CHARS;
+    const partial =
+      !!fileKind(doc.name).extract &&
+      (text.length >= MAX_EXTRACTED_CHARS || text.endsWith(t`[文档内容过长，已在本机截取前 ${MAX_EXTRACTED_CHARS} 个字符]`));
     if (partial && fileKind(doc.name).extract === "pdf" && (args.page || args.query)) {
       try {
         const result = await readPdfOriginal(doc, args);
@@ -186,12 +188,15 @@ function availableDocuments(conversation) {
         messages.findLastIndex(message => message.role === "user")
       )
     ),
-    namedNotes = current.flatMap(message =>
+    noteAttachments = messages.flatMap(message =>
+      (message.steps || []).filter(step => step.name === "user_note" && step.status === "done").flatMap(step => step.attachments || [])
+    ),
+    currentNotes = current.flatMap(message =>
       (message.steps || [])
         .filter(step => step.name === "user_note" && step.status === "done")
         .flatMap(step => (step.attachments || []).filter(file => file.skill))
     );
-  for (const file of [...messages.flatMap(m => m.attachments || []), ...namedNotes])
+  for (const file of [...messages.flatMap(m => m.attachments || []), ...noteAttachments])
     if (file.id && !seen.has(`att:${file.id}`) && (file.kind === "text" || (file.kind === "file" && file.extracted))) {
       seen.add(`att:${file.id}`);
       docs.push(file);
@@ -203,7 +208,7 @@ function availableDocuments(conversation) {
   }
   // 只凭点名的技能不参加自动匹配；这一问点名后才可继续翻它的参考。
   const named = new Set(
-    [...current.flatMap(message => message.attachments || []), ...namedNotes]
+    [...current.flatMap(message => message.attachments || []), ...currentNotes]
       .filter(file => file.skill)
       .map(file => file.skill.toLowerCase())
   );

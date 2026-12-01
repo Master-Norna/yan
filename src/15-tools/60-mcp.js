@@ -6,8 +6,34 @@
  * @typedef {{ name: string, title?: string, description?: string, inputSchema: Record<string, any>, annotations?: Record<string, any> }} McpToolSpec
  * @typedef {{ ok: boolean, pending?: boolean, error?: string, tools?: McpToolSpec[], instructions?: string, server?: Record<string, any> }} McpServerState
  */
-/** @type {{ key: string, loading: Promise<void>|null, servers: Record<string, McpServerState>, lazy: string[], overflow: string[], retryAt: number, waitWarned: boolean }} */
-const mcp = { key: "", loading: null, servers: {}, lazy: [], overflow: [], retryAt: 0, waitWarned: false };
+/** @type {{ key: string, loading: Promise<void>|null, servers: Record<string, McpServerState>, lazy: string[], overflow: string[], retryAt: number, waitWarned: boolean, pendingRegister: boolean }} */
+const mcp = { key: "", loading: null, servers: {}, lazy: [], overflow: [], retryAt: 0, waitWarned: false, pendingRegister: false };
+const MCP_OVERFLOW_KEY = "yan-mcp-overflow";
+function readMcpOverflowNotified() {
+  try {
+    return localStorage.getItem(MCP_OVERFLOW_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+function writeMcpOverflowNotified(value) {
+  try {
+    if (value) localStorage.setItem(MCP_OVERFLOW_KEY, value);
+    else localStorage.removeItem(MCP_OVERFLOW_KEY);
+  } catch {}
+}
+let mcpOverflowNotified = readMcpOverflowNotified();
+/** @type {Set<() => void>} */
+const mcpTurnWaiters = new Set();
+function notifyMcpWaiters() {
+  for (const check of [...mcpTurnWaiters]) check();
+}
+function flushPendingMcpRegister() {
+  if (!mcp.pendingRegister) return;
+  mcp.pendingRegister = false;
+  registerMcpTools();
+  renderMcpStatus();
+}
 
 /** 设置里的全部配置：{ 名字: { command, args, cwd, env } 或 { url, headers, type }，另可带 disabled / autoApprove / readOnlyTools / timeout / load / note } */
 // 游目自己的浏览器在 MCP 里的名字（设置 → 游目里开着才有，见 src/26-stage/40-settings.js）
@@ -33,12 +59,14 @@ function mcpReady(restart = []) {
   if (key !== mcp.key) {
     mcp.loading = null;
     mcp.servers = {};
-    registerMcpTools();
+    mcp.pendingRegister = false;
+    registerMcpTools({ settling: true });
     renderMcpStatus();
   }
   mcp.key = key;
   mcp.retryAt = 0;
   mcp.waitWarned = false;
+  let previousServers = {};
   // 空清单也报给桥接：停用最后一个服务后，旧会话要靠这一回报才会关掉（见 server/mcp/index.js 的 drop）。
   // 不会因此多报——清单没变的调用在上面就返回了
   // 修改设置后先确认正本写入，再让共享服务池按新清单连接；未改设置的查询不额外写盘。
@@ -59,12 +87,14 @@ function mcpReady(restart = []) {
     .then(
       data => {
         if (mcp.loading !== loading) return;
+        previousServers = mcp.servers;
         mcp.servers = data.servers || {};
         if (Object.values(mcp.servers).some(state => state.pending)) mcp.retryAt = Date.now() + 1000;
         else if (Object.values(mcp.servers).some(state => !state.ok)) mcp.retryAt = Date.now() + 30000;
       },
       error => {
         if (mcp.loading !== loading) return;
+        previousServers = mcp.servers;
         // 桥接本身不认或没回话：记下原因，下一问到期再试
         mcp.retryAt = Date.now() + 30000;
         mcp.servers = Object.fromEntries(Object.keys(servers).map(name => [name, { ok: false, error: String(error.message || error) }]));
@@ -75,8 +105,23 @@ function mcpReady(restart = []) {
     .then(() => {
       if (mcp.loading !== loading) return;
       mcp.loading = null;
-      registerMcpTools();
+      // 有对话正在回合中且仅有挂起服务刚连好时，延后到回合结束再重编 TOOLS，避免中途删改已发给模型的工具或 mcpIdentity。
+      const canDefer =
+        activeToolTurns > 0 &&
+        !restart.length &&
+        Object.keys(previousServers).length > 0 &&
+        Object.entries(previousServers).every(([name, prev]) => {
+          if (!prev?.ok) return true;
+          const cur = mcp.servers[name];
+          return !!cur?.ok && JSON.stringify(prev.tools) === JSON.stringify(cur.tools);
+        });
+      if (canDefer) mcp.pendingRegister = true;
+      else {
+        mcp.pendingRegister = false;
+        registerMcpTools();
+      }
       renderMcpStatus();
+      notifyMcpWaiters();
       if (Object.values(mcp.servers).some(state => state.pending))
         setTimeout(() => {
           if (mcp.key === key && !mcp.loading && Object.values(mcp.servers).some(state => state.pending)) void mcpReady();
@@ -87,12 +132,30 @@ function mcpReady(restart = []) {
 }
 // 首问等一个短窗口；慢或坏掉的外部服务不应挡住内置工具与正文。
 async function mcpForTurn() {
-  const loading = mcpReady();
-  if (!mcp.loading || Object.values(mcp.servers).some(state => state.ok)) return;
+  const loading = mcpReady(),
+    hasOk = () => Object.values(mcp.servers).some(state => state.ok),
+    hasPending = () => Object.values(mcp.servers).some(state => state.pending);
+  if (hasOk() || (!mcp.loading && !hasPending())) {
+    if (!mcp.loading) return loading;
+    return;
+  }
+  let releaseWaiter = () => {};
+  const waiting = new Promise(resolve => {
+    const check = () => {
+      if (hasOk() || (!mcp.loading && !hasPending())) {
+        mcpTurnWaiters.delete(check);
+        resolve(true);
+      }
+    };
+    releaseWaiter = () => mcpTurnWaiters.delete(check);
+    mcpTurnWaiters.add(check);
+    check();
+  });
   let timer;
-  const ready = await Promise.race([loading.then(() => true), new Promise(resolve => (timer = setTimeout(() => resolve(false), 10000)))]);
+  const ready = await Promise.race([waiting, new Promise(resolve => (timer = setTimeout(() => resolve(false), 10000)))]);
   clearTimeout(timer);
-  if (!ready && !mcp.waitWarned) {
+  releaseWaiter();
+  if (!ready && !hasOk() && !mcp.waitWarned) {
     mcp.waitWarned = true;
     toast(t("外部服务仍在连接，本问先使用已就绪的工具"));
   }
@@ -111,10 +174,9 @@ function mcpOverflowServers(inline, builtinCount, hasLazy) {
   }
   return overflow;
 }
-function registerMcpTools() {
+function registerMcpTools({ settling = false } = {}) {
   for (const [name, tool] of TOOLS) if (tool.mcp) TOOLS.delete(name);
-  const previous = mcp.overflow.join("\n"),
-    configs = mcpConfigs(),
+  const configs = mcpConfigs(),
     inline = [];
   mcp.lazy = [];
   for (const [server, state] of Object.entries(mcp.servers)) {
@@ -140,8 +202,22 @@ function registerMcpTools() {
       defineTool(tool);
     }
   }
-  if (mcp.overflow.length && mcp.overflow.join("\n") !== previous)
-    toast(t`工具件数上限 128：${mcp.overflow.join("、")} 改为按需给，所有工具仍可调用`);
+  const pending = settling || !!mcp.loading || Object.values(mcp.servers).some(state => state?.pending);
+  if (!pending) {
+    const overflowKey = mcp.overflow.join("\n"),
+      activeCount = Object.keys(mcpActiveConfigs()).length,
+      anyOk = Object.values(mcp.servers).some(state => state?.ok);
+    if (overflowKey) {
+      if (overflowKey !== mcpOverflowNotified) {
+        mcpOverflowNotified = overflowKey;
+        writeMcpOverflowNotified(overflowKey);
+        toast(t`工具件数上限 128：${mcp.overflow.join("、")} 改为按需给，所有工具仍可调用`);
+      }
+    } else if (mcpOverflowNotified && (!activeCount || anyOk)) {
+      mcpOverflowNotified = "";
+      writeMcpOverflowNotified("");
+    }
+  }
   if (mcp.lazy.length) {
     const identity = JSON.stringify(mcp.lazy.map(server => [server, mcpConfigs()[server], mcp.servers[server]?.tools]));
     MCP_LAZY_TOOLS.forEach(tool => defineTool({ ...tool, mcpIdentity: identity }));
@@ -356,7 +432,7 @@ async function runMcpTool(step, server, tool, args, ctx) {
       // 游目与别的路做同一件事时要记同一个 kind：跳长参网址与 fetch_page 同类，上传、跑代码各归各的
       stageKind =
         tool === "browser_navigate"
-          ? { kind: "http-get", label: "网址里带长参数往外发" }
+          ? { kind: "http-get", label: "网址参数或认证字段往外发" }
           : tool === "browser_file_upload"
             ? { kind: "browser-upload", label: "往网页上传本机文件" }
             : /^browser_(evaluate|run_code_unsafe|webmcp_call)$/.test(tool)
@@ -532,6 +608,7 @@ defineTool({
         return { ok: false, content: String(error.message || error), display: "未改" };
       }
       step.code = mcpChangePreview(patch, remove);
+      syncPresetMcpReferences(current, servers);
       store.settings.mcpServers = servers;
       saveStore();
       for (const name of touched) delete mcp.servers[name];

@@ -187,6 +187,19 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
     const target = id ? path.join(root, SCRATCH_DIR, id) : path.join(root, SCRATCH_DIR);
     // 根或草稿目录尚不存在时仍是无害的清理；不应为了检查而建目录。
     const scratch = path.join(root, SCRATCH_DIR);
+    // 整体清理不是删对话：长活可能还在用中间文件，复用租约及后台指令的运行状态。
+    if (!id && scratchBusy()) throw Error("有对话或后台指令正在运行，暂不能清理全部草稿");
+    if (!id) {
+      // 清掉先前半途失败留下的临时卸下目录，免得越攒越多且界面不可见。
+      const entries = await fs.promises.readdir(root, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries)
+        if (/^\.yan-scratch-.*\.tmp$/.test(entry.name) && entry.isDirectory()) {
+          const orphan = path.join(root, entry.name);
+          await fs.promises.rm(orphan, { recursive: true, force: true, maxRetries: 2 }).catch(error => {
+            throw Error(describeFsError(error, orphan));
+          });
+        }
+    }
     const stat = await fs.promises.lstat(scratch).catch(error => {
       if (error.code === "ENOENT") return null;
       throw error;
@@ -195,12 +208,14 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
     // 草稿根不得借链接指向别处（即使仍在卷宗内，也不能当作草稿递归删）。
     if (stat.isSymbolicLink()) throw Error("草稿目录不能是链接");
     await assertNoEscapingLink(root, target);
-    // 整体清理不是删对话：长活可能还在用中间文件，复用租约及后台指令的运行状态。
-    if (!id && scratchBusy()) throw Error("有对话或后台指令正在运行，暂不能清理全部草稿");
     if (!id) {
       // 检查与摘下目录之间不让出事件循环。新开工可建立新的草稿根，递归删除只碰摘下的旧目录。
       const detached = path.join(root, `.yan-scratch-${uniqueStamp()}.tmp`);
-      fs.renameSync(target, detached);
+      try {
+        fs.renameSync(target, detached);
+      } catch (error) {
+        throw Error(describeFsError(error, SCRATCH_DIR));
+      }
       await fs.promises.rm(detached, { recursive: true, force: true, maxRetries: 2 }).catch(error => {
         throw Error(describeFsError(error, detached));
       });

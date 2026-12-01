@@ -121,8 +121,14 @@ async function sendOrStop() {
 /** @param {Attachment[]} attachments @param {Profile} profile @param {Conversation} conversation @param {boolean} [offered] */
 function skillAttachmentsReadable(attachments, profile, conversation, offered = undefined) {
   if (offered ?? (profile.tools !== false && presetAllows(presetOf(conversation), TOOLS.get("read_document")))) return true;
-  const budget = inlineTextBudget(profile);
-  return !attachments.some(file => file.skill && (file.tokens || Math.ceil(file.size / 3)) > budget);
+  let remaining = inlineTextBudget(profile);
+  for (const file of attachments) {
+    if (!file.skill && file.kind !== "text" && !(file.kind !== "image" && file.extracted)) continue;
+    const cost = file.tokens || Math.ceil(file.size / 3);
+    if (cost <= remaining) remaining -= cost;
+    else if (file.skill) return false;
+  }
+  return true;
 }
 // 案上此刻的东西：话、附件、引文（换对话时 restoreDraft 会把附件、引文整个换成另一份，这里拿住的仍是这一份）
 function composerSnapshot(input) {

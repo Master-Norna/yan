@@ -237,13 +237,13 @@ function mcpValidateServers(servers, previous) {
       try {
         url = new URL(config.url);
       } catch {
-        throw Error(`「${name}」的 MCP 地址不是有效的网址`);
+        throw Error(t`「${name}」的 MCP 地址不是有效的网址`);
       }
-      if (!["http:", "https:"].includes(url.protocol)) throw Error(`「${name}」的 MCP 地址须以 http:// 或 https:// 开头`);
+      if (!["http:", "https:"].includes(url.protocol)) throw Error(t`「${name}」的 MCP 地址须以 http:// 或 https:// 开头`);
     }
     for (const key of ["args", "autoApprove", "readOnlyTools"])
       if (config[key] !== undefined && (!Array.isArray(config[key]) || config[key].some(value => typeof value !== "string")))
-        throw Error(`「${name}」的 ${key} 须是字符串数组`);
+        throw Error(t`「${name}」的 ${key} 须是字符串数组`);
     for (const key of ["env", "headers"])
       if (
         config[key] !== undefined &&
@@ -252,9 +252,9 @@ function mcpValidateServers(servers, previous) {
           Array.isArray(config[key]) ||
           Object.values(config[key]).some(value => typeof value !== "string"))
       )
-        throw Error(`「${name}」的 ${key} 须是「名: 值」的字符串对象`);
+        throw Error(t`「${name}」的 ${key} 须是「名: 值」的字符串对象`);
     if (config.timeout !== undefined && (typeof config.timeout !== "number" || !Number.isFinite(config.timeout) || config.timeout <= 0))
-      throw Error(`「${name}」的单次最多等须是正数`);
+      throw Error(t`「${name}」的单次最多等须是正数`);
     mcpUnmask(name, config, previous?.[name]);
   }
   return servers;
@@ -471,7 +471,7 @@ function bindMcpEvents() {
       delete mcp.servers[before];
       commit({ ...servers, [name]: validated[name] }, [name], before, name);
     } catch (problem) {
-      error.textContent = String(problem.message || problem);
+      error.textContent = tr(String(problem.message || problem));
     }
   });
 }
