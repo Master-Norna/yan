@@ -16,7 +16,7 @@ const TOOL_RESULT_CHARS = 60000;
  * @property {Map<string, string>} [offeredMcp] 本答给出的 MCP 工具身份
  * @property {boolean} [lookup] 旁注：只查不改（按需给的 MCP 只放只读的几件）
  * @property {Map<string, string>} [memory] 主答已读到的各类记忆版本，随成功写入或冲突回话更新
- * @property {Map<string, string>} [memoryUpdates] 本批工具交回的版本，整批完成后才算模型读过
+ * @property {Map<string, string>} [memoryUpdates] 本批工具交回的已读凭据（整类的版本，或按条记的那几条），整批完成后才算模型读过
  *
  * @typedef {Object} OfferContext 此处给不给某件工具，看这几样
  * @property {Conversation} conversation
@@ -330,7 +330,8 @@ async function runSteps(
     i = j;
   }
   // 同一轮预先拟好的两次写入，后一次还没看见前一次的结果，不能借它更新后的版本越过核对。
-  for (const [category, stamp] of memoryUpdates) memory?.set(category, stamp);
+  // 已读凭据按条合并：分几次读同一类，读过的每一条都留着（见 11-memory.js 的 mergeMemoryToken）
+  for (const [category, token] of memoryUpdates) memory?.set(category, mergeMemoryToken(memory.get(category), token));
   return { outcomes, images };
 }
 // 生成结束（停止、出错或中断）时，还在转圈或等待确认的步骤一并收束，不留下永远转圈的卡片。

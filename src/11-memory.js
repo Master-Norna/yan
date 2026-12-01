@@ -91,6 +91,60 @@ function hitsAll(title, messages, terms) {
 function memoryStamp(item) {
   return item ? JSON.stringify([item.id, item.text, item.updatedAt]) : "";
 }
+// 一类里某一条在本答读到的版本：带上类的 id，删后重建即不算本答读过的那一类
+/** @param {MemoryItem} item @param {{ title: string, text: string }} entry */
+function memoryEntryStamp(item, entry) {
+  return JSON.stringify([item.id, entry.title, entry.text]);
+}
+// 按条记「读过哪几条」：条数多的一类可以按标题分几次读完，再整类改写。
+// 包一层对象，与整类的版本（JSON 数组）区分开
+/** @param {MemoryItem} item @param {{ title: string, text: string }[]} entries */
+function memoryEntryToken(item, entries) {
+  return JSON.stringify({ entries: [...new Set(entries.map(entry => memoryEntryStamp(item, entry)))] });
+}
+/**
+ * 本答是否已把这一类读全：整类给过（token 是那一类的版本），或分几次按标题把每一条都读到了。
+ * 条目指纹带着类的 id 与正文，读入之后别处改过任何一条都对不上，照旧交回最新内容重写。
+ * @param {MemoryItem|null} item @param {string|undefined} token 本答记下的已读凭据（见 memoryUpdates）
+ */
+function memoryReadEnough(item, token) {
+  // 没有这一类、本答也没记过它：就是新起一类，不受此限；记过它就是说这一类被删了
+  if (!item) return !token;
+  if (!token) return false;
+  if (token === memoryStamp(item)) return true;
+  let read;
+  try {
+    read = JSON.parse(token);
+  } catch {
+    return false;
+  }
+  const readEntries = read?.entries;
+  return Array.isArray(readEntries) && memoryEntries(item.text).every(entry => readEntries.includes(memoryEntryStamp(item, entry)));
+}
+/**
+ * 本批读到的并进这一答的已读凭据：整类的版本胜过按条记的，两份按条的取并集。
+ * 分几次按标题翻同一类时，读过的每一条都得留着，否则后一批会把前一批的覆盖掉。
+ * @param {string|undefined} prev @param {string|undefined} next
+ */
+function mergeMemoryToken(prev, next) {
+  if (next === "") return ""; // 交回「此类已删去」：清掉，下一次当新类写
+  if (!prev) return next;
+  if (!next || prev === next) return prev;
+  const parse = value => {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? "whole" : Array.isArray(parsed?.entries) ? parsed.entries : null;
+    } catch {
+      return null;
+    }
+  };
+  const before = parse(prev),
+    after = parse(next);
+  if (before === "whole") return prev; // 整类读过，胜过按条记的
+  if (after === "whole") return next;
+  if (!Array.isArray(before) || !Array.isArray(after)) return next; // 认不出来的旧值以新的为准
+  return JSON.stringify({ entries: [...new Set([...before, ...after])] });
+}
 // 标题只在行首认，兼容原有【标题】、[标题] 及加粗写法；其余文字仍是一类的原件。
 const MEMORY_PREVIEW_CHARS = 96;
 /** @param {string} text */
@@ -139,7 +193,8 @@ function memoryText(seen = null, indexed = false) {
       .join("\n");
     return "「" + item.category + "」\n" + preview;
   });
-  if (hasPreview) sections.unshift("以下记忆中带省略号的只给开头；用 recall 按类或标题翻阅正文，改写一类前先翻整类。");
+  if (hasPreview)
+    sections.unshift("以下记忆中带省略号的只给开头；用 recall 按类或标题翻阅正文，改写一类前先把它读全（条目多的可以分几次）。");
   return sections.join("\n\n");
 }
 // 设置页开着「记忆」时，记忆变动要立刻反映出来；正在打字的不打断（重画会把输入框连同已打的字一起冲掉）

@@ -2,10 +2,12 @@
 // remember 只给主模型：记忆一类一份，写的是那一类改后的全文；按本答读到的版本核对（见 11-memory.js）。
 // 查旧谈、读旧谈常给：翻的是自己的对话，与记忆开不开无关
 const CONVERSATION_MESSAGE_CHARS = 1500; // read_conversation 每条消息最多给这么多字
-// 同工具结果截断口径：不能把交给模型的半份正文当作整类已读。
-function memoryReadReceipt(category, item, content, updates) {
+// 同工具结果截断口径：装得下一整份才算读过；装不下只给开头、不记已读，免得把半份正文当作读过。
+// token 是本答记下的已读凭据（这一类整份的版本，或按条记的那几条）；交回「此类已删去」时给空串，
+// 表示模型已知道这一类没了，下一次可以当新类写
+function memoryReadReceipt(category, token, content, updates) {
   if (content.length <= TOOL_RESULT_CHARS) {
-    updates?.set(category, memoryStamp(item));
+    updates?.set(category, token);
     return content;
   }
   return "此类正文超过单次工具结果上限，以下只给开头；可以按标题翻阅，整类改写前请在设置中拆分此类。\n\n" + content;
@@ -23,13 +25,14 @@ defineTool({
     if (!memoryOn(conversation)) return { ok: false, content: "记忆已关闭，没有写入。", display: "未写入" };
     if (!memory) return { ok: false, content: "本答未带入记忆，没有写入。", display: "未写入" };
     const item = memoryOf(category),
-      stamp = memoryStamp(item);
-    if ((memory.get(category) || "") !== stamp) {
-      const reason = item && !memory.has(category) ? "本答尚未完整读取" : "在本答读入后已变化",
+      seen = memory.get(category) || "";
+    // 读全了才许改写：整类给过，或分几次按标题把每一条都读到了（见 memoryReadEnough）
+    if (!memoryReadEnough(item, seen)) {
+      const reason = !item ? "在本答读入后已变化" : !seen ? "本答尚未完整读取" : "本答尚未读完，或读入之后又变了",
         content = `「${category}」${reason}，没有写入。以下是最新内容：\n${item ? item.text : "（此类已删去）"}`;
       return {
         ok: false,
-        content: memoryReadReceipt(category, item, content, memoryUpdates),
+        content: memoryReadReceipt(category, item ? memoryStamp(item) : "", content, memoryUpdates),
         display: "记忆已变化"
       };
     }
@@ -52,7 +55,7 @@ defineTool({
       refreshMemorySettings();
       return {
         ok: false,
-        content: memoryReadReceipt(category, current, content, memoryUpdates),
+        content: memoryReadReceipt(category, current ? memoryStamp(current) : "", content, memoryUpdates),
         display: "记忆已变化"
       };
     }
@@ -86,7 +89,8 @@ defineTool({
   }
 });
 
-// 翻记忆复用原登记及行迹画法；按标题翻片段，按类翻全文才能作为整类覆盖的依据。
+// 翻记忆复用原登记及行迹画法。按类翻，超出一回能交回的字数时先列全部标题、再给尽量多的几条；
+// 按标题翻给那一条的全文。读到哪些条就记哪些条，分几次读齐也能整类改写（见 11-memory.js 的 memoryReadEnough）。
 defineTool({
   name: "recall",
   group: "memory",
@@ -102,14 +106,49 @@ defineTool({
       item = memoryOf(category);
     step.title = title ? category + " · " + title : category;
     if (!item) return { ok: false, content: "没有这类记忆。", display: "未找到" };
+    const entries = memoryEntries(item.text);
     if (!title) {
-      const content = "「" + category + "」\n" + item.text;
-      return { ok: true, content: memoryReadReceipt(category, item, content, memoryUpdates), display: "" };
+      const whole = "「" + category + "」\n" + item.text;
+      if (whole.length <= TOOL_RESULT_CHARS) {
+        memoryUpdates?.set(category, memoryStamp(item));
+        return { ok: true, content: whole, display: "" };
+      }
+      // 超出一回能交回的字数：先列全部标题，再按顺序尽量多给几条完整正文——记住的只有真给出去的那几条，
+      // 余下的按标题再翻。余下的并不妨碍改写，读齐一次或分几次都算读全
+      const outline = entries.map(entry => "· " + (entry.title || "（开头未分条）")).join("\n"),
+        room = TOOL_RESULT_CHARS - outline.length - 240;
+      let body = "";
+      const kept = [];
+      for (const entry of entries) {
+        if (body.length + entry.text.length + 2 > room) break;
+        body += "\n\n" + entry.text;
+        kept.push(entry);
+      }
+      if (kept.length) memoryUpdates?.set(category, memoryEntryToken(item, kept));
+      const rest = entries.length - kept.length;
+      return {
+        ok: true,
+        content:
+          `「${category}」共 ${entries.length} 条，正文超过单次工具结果上限（${TOOL_RESULT_CHARS} 字）。\n\n${outline}` +
+          body +
+          (rest ? `\n\n（余下 ${rest} 条未给出；按标题翻阅可逐条取，分几次读齐也能改写这一类）` : ""),
+        display: `${kept.length}/${entries.length} 条`
+      };
     }
-    const hits = memoryEntries(item.text).filter(entry => entry.title === title);
-    return hits.length
-      ? { ok: true, content: hits.map(entry => entry.text).join("\n\n"), display: "" }
-      : { ok: false, content: "没有这个标题，请按类翻阅。", display: "未找到" };
+    const hits = entries.filter(entry => entry.title === title);
+    if (!hits.length) return { ok: false, content: "没有这个标题，请按类翻阅。", display: "未找到" };
+    const content = hits.map(entry => entry.text).join("\n\n");
+    if (content.length <= TOOL_RESULT_CHARS) {
+      memoryUpdates?.set(category, memoryEntryToken(item, hits));
+      return { ok: true, content, display: "" };
+    }
+    return {
+      ok: true,
+      content:
+        "［这一条超过单次工具结果上限，下面只给开头，不算读过；改写这一类前请先在设置中把它拆细，或按别的标题取］\n\n" +
+        content.slice(0, TOOL_RESULT_CHARS),
+      display: ""
+    };
   }
 });
 // 忘却旧行迹仍有画法，删一类只走 remember 写空。
