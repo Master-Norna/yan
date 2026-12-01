@@ -226,25 +226,27 @@ def wrap_title(title, width):
 
 
 def spread_projects(rows, lanes=3):
-    """Interleave projects for the moving cards, retaining every contribution.
+    """Space each project's cards evenly while keeping every contribution.
 
-    Prefer projects absent from the last two columns; among those, use the
-    largest remaining group first so prolific projects do not pile up at
-    the end. Fall back to the least recently shown project when necessary.
+    Each project's next card has a normalized midpoint in its own sequence.
+    Prefer the earliest midpoint, avoiding the preceding column when
+    possible. This prevents large projects from accumulating at the end.
     The chronological text index is unaffected.
     """
     groups = defaultdict(deque)
     for row in rows:
         groups[row["repo"].lower()].append(row)
-    recent = deque(maxlen=2 * lanes)
+    totals = {repo: len(group) for repo, group in groups.items()}
+    recent = deque(maxlen=lanes)
     ordered = []
     while groups:
         available = [repo for repo in groups if repo not in recent]
-        if available:
-            repo = max(available, key=lambda key: len(groups[key]))
-        else:
-            repo = max(groups, key=lambda key: (
-                list(reversed(recent)).index(key), len(groups[key])))
+        if not available:
+            # Avoid repeating the preceding card in the same strip if possible.
+            previous = recent[0] if len(recent) == lanes else None
+            available = [repo for repo in groups if repo != previous]
+        repo = min(available or groups, key=lambda key: (
+            (totals[key] - len(groups[key]) + 0.5) / totals[key]))
         ordered.append(groups[repo].popleft())
         recent.append(repo)
         if not groups[repo]:
