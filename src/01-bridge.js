@@ -4,6 +4,7 @@
 // 长请求走总线（bridgeFetch，交回与 fetch 一样的 Response）、短请求要 JSON（bridge）、读桥接回的报错（describeResponseError）
 // 桥接的引导信息（版本、存储根、目录、平台、shell）；notice 是页面自己写的桥接状态提示，在设置 → 模型顶部显示
 let bootstrap = { notice: "" };
+let bootBundle = "";
 // 页面是不是桥接自己开的（http://127.0.0.1:端口）：是的话桥接一定在，探测失败多半只是首次加载时被大文件挤慢了，该多等、多试
 function servedByBridge() {
   return /^https?:$/.test(location.protocol) && /^(127\.0\.0\.1|localhost)$/i.test(location.hostname);
@@ -18,11 +19,25 @@ async function connectBridge() {
     if (!response.ok || !(response.headers.get("content-type") || "").includes("application/json")) return false;
     const next = await response.json();
     bootstrap = next;
+    if (!bootBundle && typeof next.bundle === "string") bootBundle = next.bundle;
     if (next.stale) toast(t("本机桥接已更新，请关闭桥接窗口后重新运行 start.cmd"), 8000);
     return true;
   } catch {
     return false;
   }
+}
+// 桥接重启并重连后，页面脚本可能还是旧版（例如候的确认契约变了而旧页未刷新）：
+// 只探一次引导信息，不替换 bootstrap.store 引用，免得打断在途的 storeBridge 校验
+async function checkBridgeReconnect() {
+  if (location.protocol === "file:") return;
+  try {
+    const response = await fetch("/api/bootstrap", { signal: AbortSignal.timeout(servedByBridge() ? 8000 : 1400) });
+    if (!response.ok || !(response.headers.get("content-type") || "").includes("application/json")) return;
+    const next = await response.json();
+    if (next.stale) toast(t("本机桥接已更新，请关闭桥接窗口后重新运行 start.cmd"), 8000);
+    else if (bootBundle && typeof next.bundle === "string" && next.bundle && next.bundle !== bootBundle)
+      toast(t("页面脚本已更新，请刷新页面"), 8000);
+  } catch {}
 }
 // 言离不开本机桥接（模型转发、存储、工具都在它那头）：接上了才开张。接不上就只挂一句「请先运行 start.cmd」，每隔几秒再探。
 // 桥接开的页面就在桥接自己的地址上，换了 YAN_PORT 也写得对；别处打开的不知道端口，留 index.html 里写的默认地址
@@ -58,7 +73,10 @@ function busConnect() {
   busSource.onopen = () => {
     settle(true);
     // 断过又接上：断着的那会儿存的只进了浏览器，与目录再对一次（见 resyncWithDisk）
-    if (dropped) resyncWithDisk();
+    if (dropped) {
+      void checkBridgeReconnect();
+      resyncWithDisk();
+    }
     dropped = false;
   };
   // 流断了（桥接重启、关了）：在途的一律按连不上结束，与直接 fetch 时掐线一样；EventSource 自己会重连

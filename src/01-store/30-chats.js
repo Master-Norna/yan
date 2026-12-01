@@ -276,6 +276,7 @@ async function writeConversation(id) {
         if (!sameRoot()) return null;
         chatDiskStamps.set(id, pending.savedAt);
         chatBases.set(id, pending.json);
+        void flushTimerAcks(id);
         chatSaveWarned = false;
         if (!chatDeletePending(id)) {
           result = "disk";
@@ -509,6 +510,7 @@ function catchUpConversation(item, { quiet = false, localHash } = {}) {
   store.conversations[index] = next;
   chatDiskStamps.set(c.id, item.savedAt);
   chatBases.set(c.id, theirJson);
+  void flushTimerAcks(c.id);
   chatStamps.set(c.id, Math.max(stamp, item.savedAt));
   const matchesDisk = chatJson(next) === theirJson;
   if (matchesDisk) {
@@ -923,6 +925,7 @@ async function syncChatsWithDisk({ spillsReady = true } = {}) {
         chatDiskStamps.set(c.id, item.savedAt);
         const theirs = chatJson(normalizeConversation(item.conversation));
         chatBases.set(c.id, theirs);
+        void flushTimerAcks(c.id);
         if (item.savedAt < stamp || unsaved || hashText(theirs) !== hash) push.add(c.id);
         else settled.add(c.id);
         return c;
@@ -937,6 +940,7 @@ async function syncChatsWithDisk({ spillsReady = true } = {}) {
         chatDiskStamps.set(c.id, item.savedAt);
         const json = chatJson(c);
         chatBases.set(c.id, json);
+        void flushTimerAcks(c.id);
         chatHashes.set(c.id, hashText(json));
         store.conversations.push(c);
         if (!discardedChatSpills.has(c.id)) settled.add(c.id);

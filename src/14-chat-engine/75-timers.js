@@ -29,43 +29,66 @@ async function ackTimer(id) {
   const { acknowledged } = await storeBridge("/api/timer/ack", { ids: [id] });
   return Array.isArray(acknowledged) && acknowledged.includes(id);
 }
+const pendingTimers = new Map(),
+  ackingTimers = new Map();
+let pendingTimerScope = null;
+async function confirmTimerAck(id, item, scope) {
+  const samePending = () => bootstrap.store === scope && pendingTimerScope === scope && pendingTimers.get(id) === item;
+  // 两趟可以拿到同一份快照；等上一件的回话时，这一件可能已经由另一趟确认。
+  if (!samePending() || ackingTimers.has(id)) return;
+  const ack = {};
+  ackingTimers.set(id, ack);
+  try {
+    if ((await ackTimer(id)) && samePending()) pendingTimers.delete(id);
+  } finally {
+    // 换根后同一投递号可再次在途，旧请求只收自己的标记。
+    if (ackingTimers.get(id) === ack) ackingTimers.delete(id);
+  }
+}
+// 回报落盘后立即确认，不必干等下一次长等返回。
+async function flushTimerAcks(targetId = "") {
+  const scope = bootstrap.store;
+  if (pendingTimerScope !== scope) return;
+  for (const [id, item] of [...pendingTimers]) {
+    if (targetId && item.to !== targetId) continue;
+    if (remoteBusy.has(item.to) || !timerReportSaved(item.to, id)) continue;
+    try {
+      await confirmTimerAck(id, item, scope);
+    } catch {}
+    if (bootstrap.store !== scope || pendingTimerScope !== scope) break;
+  }
+}
 async function listenTimers() {
   /** @type {string[]} */
   let skip = [];
-  const pending = new Map();
-  let pendingScope = bootstrap.store;
+  pendingTimerScope = bootstrap.store;
   for (;;) {
     const scope = bootstrap.store;
     try {
-      if (pendingScope !== scope) {
-        pending.clear();
-        pendingScope = scope;
+      if (pendingTimerScope !== scope) {
+        pendingTimers.clear();
+        ackingTimers.clear();
+        pendingTimerScope = scope;
       }
-      for (const [id, item] of pending) {
-        if (remoteBusy.has(item.to)) pending.delete(id);
-        else if (timerReportSaved(item.to, id)) {
-          if (await ackTimer(id)) pending.delete(id);
-        } else {
+      for (const [id, item] of [...pendingTimers]) {
+        if (ackingTimers.has(id)) continue;
+        if (remoteBusy.has(item.to)) pendingTimers.delete(id);
+        else if (timerReportSaved(item.to, id)) await confirmTimerAck(id, item, scope);
+        else {
           const conversation = store.conversations.find(c => c.id === item.to);
           // 回报未真正递上且本页已无作业/信件：放回原有认领流程，不能永久跳过这一回。
-          if (!busyHere(item.to) && !mailbags.has(item.to) && !timerReportSeen(conversation, id, true)) pending.delete(id);
+          if (!busyHere(item.to) && !mailbags.has(item.to) && !timerReportSeen(conversation, id, true)) pendingTimers.delete(id);
         }
         if (bootstrap.store !== scope) break;
       }
       if (bootstrap.store !== scope) continue;
-      const { fired } = await storeBridge("/api/timer/wait", { skip: [...new Set([...skip, ...pending.keys()])] });
+      const { fired } = await storeBridge("/api/timer/wait", { skip: [...new Set([...skip, ...pendingTimers.keys()])] });
       if (bootstrap.store !== scope) continue;
-      const mine = fired.filter(item => !remoteBusy.has(item.to) && !pending.has(item.id));
+      const mine = fired.filter(item => !remoteBusy.has(item.to) && !pendingTimers.has(item.id));
       skip = fired.length ? fired.filter(item => remoteBusy.has(item.to)).map(item => item.id) : [];
       if (!mine.length) continue;
-      // 这页还认不出挂它的那一步（别处刚约的、这页的副本旧了，或整段对话是别处新开的）：先从目录读回再认领，
-      // 不然认领了却递不出去，这一回就丢了。读回来仍没有的（那一答已换下）才照旧认领了作罢
-      const unseen = mine.filter(item => !timerVisible(item));
-      if (unseen.length) {
-        const ids = [...new Set(unseen.map(item => item.to))];
-        if (ids.every(id => store.conversations.some(c => c.id === id))) await followConversations(ids, []);
-        else await syncChatsWithDisk();
-      }
+      // 整段对话是别处新开的，沿用全量同步把它接进来；已知的对话在认领后只补读目标。
+      if (mine.some(item => !store.conversations.some(c => c.id === item.to))) await syncChatsWithDisk();
       if (bootstrap.store !== scope) continue;
       for (const item of mine) {
         let conversation = store.conversations.find(c => c.id === item.to);
@@ -73,17 +96,21 @@ async function listenTimers() {
           skip.push(item.id);
           continue;
         }
-        // 闲着的对话也补读正本：上一次领取者可能已经落盘、只差确认就关页了。
-        if (conversation && !busyHere(item.to)) await followConversations([item.to], []);
         if (bootstrap.store !== scope) break;
-        if (!chatsOnline() || remoteBusy.has(item.to)) {
-          skip.push(item.id);
-          continue;
-        }
-        conversation = store.conversations.find(c => c.id === item.to);
-        if (conversation && !(await claimTurn(conversation, { quiet: true }))) {
-          skip.push(item.id);
-          continue;
+        // 上一次领取者可能已经落盘、只差确认就关页了。正由本页写的对话则不换对象。
+        let disk;
+        if (!busyHere(item.to)) {
+          disk = await followConversations([item.to], []);
+          if (bootstrap.store !== scope) break;
+          if (!disk || disk.skipped || !chatsOnline() || remoteBusy.has(item.to)) {
+            skip.push(item.id);
+            continue;
+          }
+          conversation = store.conversations.find(c => c.id === item.to);
+          if (conversation && !(await claimTurn(conversation, { quiet: true }))) {
+            skip.push(item.id);
+            continue;
+          }
         }
         if (bootstrap.store !== scope) break;
         const { fired: taken } = await storeBridge("/api/timer/take", { ids: [item.id] });
@@ -93,12 +120,23 @@ async function listenTimers() {
         const step = conversation && timerStepOf(conversation, item.timer.id);
         // 领取回话等待期间可能已换页接手；失去租约时也不能代另一页确认。
         if (!chatsOnline() || remoteBusy.has(item.to)) continue;
-        if (timerReportSaved(item.to, item.id) || (chatsLoaded && !chatsSkipped && (!step || step.timer?.state === "stopped"))) {
+        // 只有这一次定向读的正本能佐证撤约；内存没找到步骤不等于已换下。
+        // 整段不见而又没有墓碑时，仍须全量读齐（定向读只找标准文件名）。
+        const saved = disk?.items.find(entry => entry.id === item.to),
+          diskStep = saved && timerStepOf(saved.conversation, item.timer.id),
+          stopped = !step || step.timer?.state === "stopped",
+          dead =
+            disk &&
+            stopped &&
+            (saved
+              ? saved.savedAt >= (chatDiskStamps.get(item.to) || 0) && (!diskStep || diskStep.timer?.state === "stopped")
+              : Number(disk.deleted?.[item.to]) > (chatStamps.get(item.to) || 0) || (!conversation && chatsLoaded && !chatsSkipped));
+        if (timerReportSaved(item.to, item.id) || dead) {
           await ackTimer(item.id);
           continue;
         }
-        if (!step) continue;
-        pending.set(item.id, item);
+        if (stopped || diskStep?.timer?.state === "stopped") continue;
+        pendingTimers.set(item.id, item);
         if (!timerReportSeen(conversation, item.id, true)) deliverTimer(item);
       }
     } catch {
@@ -109,11 +147,7 @@ async function listenTimers() {
     }
   }
 }
-/** @param {{ to: string, timer: { id: string } }} fired */
-function timerVisible({ to, timer }) {
-  const conversation = store.conversations.find(c => c.id === to);
-  return !!conversation && !!timerStepOf(conversation, timer.id);
-}
+
 /** @param {{ id?: string, to: string, timer: { id: string, step: string, note: string, due: number, late: number, every?: number, next?: number } }} fired */
 function deliverTimer({ id, to, timer }) {
   const conversation = store.conversations.find(c => c.id === to),

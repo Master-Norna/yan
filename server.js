@@ -140,6 +140,7 @@ function handleBootstrap(req, res) {
   sendJson(res, 200, {
     version: APP_VERSION,
     stale: bridgeStale(),
+    bundle: createHash("sha1").update(currentBundler().scriptStamp()).digest("base64url").slice(0, 12),
     // store：存储根的位置，fresh 是这个根还没立起来（页面据此把旧数据迁进来）
     store: STORE.describe(),
     work: {
