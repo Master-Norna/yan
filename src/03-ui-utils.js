@@ -431,9 +431,59 @@ function settleDetails(details, open, onClose = null, force = false) {
     onClose?.();
   }, SETTLE_DELAY);
 }
-function setProcessDetails(details, open, animate = true) {
+// 这个元素所在的那层滚动容器（正文、差遣面板、工作区、设置页各有一处）。从它往上找第一个能滚的祖先；
+// 思绪体、指令输出这种它自己内部的滚动框不算——开合挪的是它们所在的那层。
+function foldHostOf(el) {
+  let host = el?.parentElement;
+  while (host && !/auto|scroll/.test(getComputedStyle(host).overflowY)) host = host.parentElement;
+  return host || null;
+}
+// 手点开合一块内容时，若它整块都在视口顶端之上，收起会让下方内容整体上移一段，看着像自己往上滚了；
+// 贴底跟随会再拽一次、越界的位置还会被夹回，两股力叠着更怪（2026-12-01 用户报）。
+// 这里把 scrollTop 跟着块的底边挪等量的距离：视口里正看着的内容一动不动。
+// 谁都能用：正文、差遣面板、工作区的开合各在自己的滚动容器里，按 el 往上找到它（思绪体等内层滚动不算）。
+// 手点开合是阅读动作：顺手停下跟随，要看最新就滚到底或点「回到最新」。
+function holdFoldView(el, force = false) {
+  if (!el?.isConnected) return null;
+  const host = foldHostOf(el);
+  if (!host) return null;
+  if (!force && el.getBoundingClientRect().bottom > host.getBoundingClientRect().top + 0.5) return null;
+  if (host.id === "chatScroll") {
+    followBottom = false;
+    autoScrolling = false;
+  } else if (host.id === "helperScroll") helperFollow = false;
+  const hold = { host, el, last: null, raf: 0, until: performance.now() + 900 };
+  const tick = () => {
+    hold.raf = 0;
+    if (!el.isConnected) return;
+    const bottom = el.getBoundingClientRect().bottom;
+    // 第一帧只记基准：打开时详情体从零长起，这一刻的底边才是视线该跟的起点
+    if (hold.last === null) hold.last = bottom;
+    else if (Math.abs(bottom - hold.last) > 0.5) {
+      host.scrollTop += bottom - hold.last;
+      hold.last = el.getBoundingClientRect().bottom;
+    }
+    if (performance.now() < hold.until) hold.raf = requestAnimationFrame(tick);
+  };
+  hold.raf = requestAnimationFrame(tick);
+  return hold;
+}
+function releaseFoldView(hold) {
+  if (!hold) return;
+  if (hold.raf) cancelAnimationFrame(hold.raf);
+  hold.raf = 0;
+  if (!hold.el.isConnected) return;
+  const bottom = hold.el.getBoundingClientRect().bottom;
+  if (hold.last === null) return (hold.last = bottom);
+  if (Math.abs(bottom - hold.last) > 0.5) hold.host.scrollTop += bottom - hold.last;
+  hold.last = bottom;
+}
+// keepView：手点的开合（行迹、思绪、出处）——托住视线，见 holdFoldView；程序自动开合不托，贴底照旧跟着
+function setProcessDetails(details, open, animate = true, keepView = false) {
   if (!details) return;
   if (details._motionAnimation && details._motionTarget === open) return;
+  releaseFoldView(details._foldHold);
+  details._foldHold = null;
   // 只认自己直接的那层正文：帮手卡片的「帮手 · n 步」里还套着各轮的思绪，不能抓到里头那个去动
   const body = details.querySelector(":scope > .reasoning-body, :scope > .tool-stack-body, :scope > .sub-timeline, :scope > .source-grid");
   const frame = () => {
@@ -463,7 +513,9 @@ function setProcessDetails(details, open, animate = true) {
     body.style.removeProperty("will-change");
   }
   if (!body || !animate || reducedMotion.matches || inkMotionOff() || typeof body.animate !== "function") {
+    const hold = keepView ? holdFoldView(details) : null;
     details.open = open;
+    releaseFoldView(hold);
     details._motionTarget = undefined;
     return;
   }
@@ -495,6 +547,7 @@ function setProcessDetails(details, open, animate = true) {
   const frames = [current || (open ? empty : full), open ? full : empty];
   const animation = body.animate(frames, { duration: open ? 420 : 380, easing: "cubic-bezier(.22,.72,.2,1)", fill: "both" });
   details._motionAnimation = animation;
+  if (keepView) details._foldHold = holdFoldView(details);
   animation.onfinish = () => {
     if (details._motionAnimation !== animation) return;
     if (!open) details.open = false;
@@ -504,6 +557,8 @@ function setProcessDetails(details, open, animate = true) {
     animation.cancel();
     details._motionAnimation = null;
     details._motionTarget = undefined;
+    releaseFoldView(details._foldHold);
+    details._foldHold = null;
   };
 }
 // 就地改内容时高度平滑过渡（先量旧高，改完量新高，再从旧高动到新高）：步骤输出的折起摊开、「展开全部」都走这里，
@@ -517,6 +572,9 @@ function morphHeight(el, mutate, duration = 360, find = () => el) {
   const from = el.getBoundingClientRect().height;
   // 半途反向时先量眼前的高度，再撤旧动效，才能量到真正的新高度。
   el._morph?.cancel();
+  // 整块在滚动容器顶端之上的（步骤折起、改动清单展开、工作区的 diff 重画），高度变化同样把视线内容挪走：跟住块底
+  const host = foldHostOf(el),
+    keep = !!host && el.getBoundingClientRect().bottom <= host.getBoundingClientRect().top + 0.5;
   mutate();
   el = find();
   if (!el) return;
@@ -530,8 +588,10 @@ function morphHeight(el, mutate, duration = 360, find = () => el) {
     { duration, easing: "cubic-bezier(.22,.72,.2,1)" }
   );
   el._morph = animation;
+  const hold = keep ? holdFoldView(el, true) : null;
   animation.onfinish = animation.oncancel = () => {
     if (el._morph !== animation) return;
     el._morph = null;
+    releaseFoldView(hold);
   };
 }

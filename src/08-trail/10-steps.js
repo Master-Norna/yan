@@ -373,7 +373,7 @@ function bindTrailEvents() {
     if (sources) {
       event.preventDefault();
       const details = sources.parentElement;
-      return setProcessDetails(details, details._motionAnimation ? !details._motionTarget : !details.open);
+      return setProcessDetails(details, details._motionAnimation ? !details._motionTarget : !details.open, true, true);
     }
     // 差遣的签不在此列：点它是去右侧开面板，不是折叠（见 openHelperPanel）
     const head = event.target.closest(".tool-step.foldable > .tool-step-head");
@@ -452,13 +452,13 @@ function bindTrailEvents() {
     // 其余各轮的思绪与帮手各轮的步骤留在节点上，就地更新时不再替它开合。
     if (!first && (details.classList.contains("trail-reasoning") || details.classList.contains("sub-steps"))) {
       details.dataset.touched = "1";
-      return setProcessDetails(details, nextOpen);
+      return setProcessDetails(details, nextOpen, true, true);
     }
     const id = details.closest("[data-message]")?.dataset.message,
       side = !!details.closest("#sideMessages"),
       c = currentConversation(),
       message = (side ? currentThread()?.messages : c?.messages)?.find(item => item.id === id);
-    if (!message) return setProcessDetails(details, nextOpen);
+    if (!message) return setProcessDetails(details, nextOpen, true, true);
     const reasoning = details.classList.contains("reasoning"),
       unread = reasoning && details.hasAttribute("data-cold-reasoning");
     if (first) {
@@ -473,7 +473,7 @@ function bindTrailEvents() {
       message[reasoning ? "reasoningOpen" : "toolsOpen"] = nextOpen;
     }
     saveStoreSoon();
-    setProcessDetails(details, nextOpen, !unread);
+    setProcessDetails(details, nextOpen, !unread, true);
     if (unread && nextOpen && c) void warmInView(c, message);
   };
   for (const pane of panes) pane.addEventListener("click", onProcessToggle);
