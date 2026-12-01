@@ -172,7 +172,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
   async function prepare({ packs = [], pip = [], npm = [] }, say, step) {
     const chosen = PACKS.filter(pack => pack.base || packs.includes(pack.id)),
       before = readJsonFile(repairFile()) || readManifest(),
-      dropped = PACKS.filter(pack => before?.packs.includes(pack.id) && !chosen.includes(pack)),
+      dropped = PACKS.filter(pack => (before?.packs || []).includes(pack.id) && !chosen.includes(pack)),
       d = dirs();
     let mirror = "china",
       m = MIRRORS.china;
