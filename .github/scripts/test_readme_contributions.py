@@ -139,6 +139,22 @@ class ContributionTests(unittest.TestCase):
             self.assertTrue(all(a["repo"] != b["repo"]
                                 for a, b in zip(strip, strip[1:])))
 
+    def test_spread_projects_with_uneven_realistic_counts(self):
+        counts = [1, 2, 1, 1, 1, 1, 13, 2, 4, 6, 1, 7, 1, 2, 1, 1, 2, 7]
+        rows = []
+        for group, count in enumerate(counts):
+            for _ in range(count):
+                rows.append(feed.pr_row(pr(len(rows) + 1), f"upstream/project-{group}"))
+        ordered = feed.spread_projects(rows)
+        self.assertCountEqual([row["number"] for row in ordered],
+                              [row["number"] for row in rows])
+        for i in range(len(ordered) - 5):
+            self.assertGreaterEqual(len({row["repo"] for row in ordered[i:i+6]}), 4)
+        for lane in range(3):
+            strip = ordered[lane::3]
+            self.assertTrue(all(a["repo"] != b["repo"]
+                                for a, b in zip(strip, strip[1:])))
+
     def test_spread_projects_with_dominant_project(self):
         rows = [feed.pr_row(pr(i), "upstream/major") for i in range(1, 13)]
         rows += [feed.pr_row(pr(i), "upstream/minor") for i in range(13, 15)]
