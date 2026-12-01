@@ -20,9 +20,11 @@
 <a href="https://github.com/topics/mcp"><img src="assets/readme/tag-tools.svg" alt="tools: MCP · Skills"></a>
 <a href="https://github.com/topics/openai-compatible"><img src="assets/readme/tag-api.svg" alt="API: OpenAI-compatible"></a>
 <a href="https://github.com/topics/rsi"><img src="assets/readme/tag-rsi.svg" alt="research: RSI"></a>
-<a href="https://github.com/Master-Norna/yan/releases"><img src="https://img.shields.io/github/downloads/Master-Norna/yan/total?style=flat&amp;label=downloads&amp;labelColor=57534e&amp;color=9b5540" alt="Total release downloads" height="22"></a>
+<img src="https://raw.githubusercontent.com/Master-Norna/yan/readme-contributions/assets/readme/downloads.svg" alt="Combined downloads and clones" height="22">
 
 [Download](https://github.com/Master-Norna/yan/releases/latest) · [Docs](docs/en/README.md) · [中文](README.md)
+
+<sub>Acquisitions = Release asset downloads + clones since 2026-11-17 (includes automation; not unique users).</sub>
 
 </div>
 
