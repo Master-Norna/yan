@@ -189,37 +189,39 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
     const scratch = path.join(root, SCRATCH_DIR);
     // 整体清理不是删对话：长活可能还在用中间文件，复用租约及后台指令的运行状态。
     if (!id && scratchBusy()) throw Error("有对话或后台指令正在运行，暂不能清理全部草稿");
-    if (!id) {
-      // 清掉先前半途失败留下的临时卸下目录，免得越攒越多且界面不可见。
-      const entries = await fs.promises.readdir(root, { withFileTypes: true }).catch(() => []);
-      for (const entry of entries)
-        if (/^\.yan-scratch-.*\.tmp$/.test(entry.name) && entry.isDirectory()) {
-          const orphan = path.join(root, entry.name);
-          await fs.promises.rm(orphan, { recursive: true, force: true, maxRetries: 2 }).catch(error => {
-            throw Error(describeFsError(error, orphan));
-          });
-        }
-    }
     const stat = await fs.promises.lstat(scratch).catch(error => {
       if (error.code === "ENOENT") return null;
       throw error;
     });
-    if (!stat) return { cleaned: id || SCRATCH_DIR };
-    // 草稿根不得借链接指向别处（即使仍在卷宗内，也不能当作草稿递归删）。
-    if (stat.isSymbolicLink()) throw Error("草稿目录不能是链接");
-    await assertNoEscapingLink(root, target);
+    if (stat) {
+      // 草稿根不得借链接指向别处（即使仍在卷宗内，也不能当作草稿递归删）。
+      if (stat.isSymbolicLink()) throw Error("草稿目录不能是链接");
+      await assertNoEscapingLink(root, target);
+    }
     if (!id) {
-      // 检查与摘下目录之间不让出事件循环。新开工可建立新的草稿根，递归删除只碰摘下的旧目录。
-      const detached = path.join(root, `.yan-scratch-${uniqueStamp()}.tmp`);
-      try {
-        fs.renameSync(target, detached);
-      } catch (error) {
-        throw Error(describeFsError(error, SCRATCH_DIR));
+      // 摘下之前再核一次忙态：检查到这里之间让出过事件循环的话，新开工的对话可能刚建起草稿根。
+      if (stat && scratchBusy()) throw Error("有对话或后台指令正在运行，暂不能清理全部草稿");
+      if (stat) {
+        // 检查与摘下目录之间不让出事件循环。新开工可建立新的草稿根，递归删除只碰摘下的旧目录。
+        const detached = path.join(root, `.yan-scratch-${uniqueStamp()}.tmp`);
+        try {
+          fs.renameSync(target, detached);
+        } catch (error) {
+          throw Error(describeFsError(error, SCRATCH_DIR));
+        }
+        await fs.promises.rm(detached, { recursive: true, force: true, maxRetries: 2 }).catch(error => {
+          throw Error(describeFsError(error, detached));
+        });
       }
-      await fs.promises.rm(detached, { recursive: true, force: true, maxRetries: 2 }).catch(error => {
-        throw Error(describeFsError(error, detached));
-      });
-    } else
+      // 清掉先前半途失败留下的临时卸下目录，免得越攒越多且界面不可见。
+      // 放在摘下旧草稿之后：这一段可能读一阵、退避重试，夹在忙态检查与 rename 之间会放大误删新草稿的窗口。
+      const entries = await fs.promises.readdir(root, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries)
+        if (/^\.yan-scratch-.*\.tmp$/.test(entry.name) && entry.isDirectory()) {
+          const orphan = path.join(root, entry.name);
+          await fs.promises.rm(orphan, { recursive: true, force: true, maxRetries: 2 }).catch(() => {});
+        }
+    } else if (stat)
       await fs.promises.rm(target, { recursive: true, force: true, maxRetries: 2 }).catch(error => {
         throw Error(describeFsError(error, SCRATCH_DIR));
       });
