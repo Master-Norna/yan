@@ -31,7 +31,7 @@ function exportToolTrail(message) {
   const text = steps
     .map(
       (step, index) =>
-        `${index + 1}. ${TOOLS.get(step.name)?.label || step.name} · ${step.name === "fold" ? foldTitle(step) : step.name === "update_intent" || step.name === "intent_gate" ? stepText(step.title) : step.title || stepText(step.note)} → ${stepText(step.result) || step.status || ""}`
+        `${index + 1}. ${TOOLS.get(step.name)?.label || step.name} · ${step.name === "fold" ? foldTitle(step) : step.name === "update_intent" || step.name === "intent_gate" ? stepText(step.title) : step.title || stepNoteText(step)} → ${stepText(step.result) || step.status || ""}`
     )
     .join("\n");
   let width = 3;

@@ -134,6 +134,81 @@ test("英文界面：整句、带变量的句子、单复数、桥接的报错",
     // 变量本就是中文（查的关键词）：句式照换，关键词原样留着
     assert.equal(stepText("关键词「中文」"), 'Query "中文"');
     assert.equal(stepText("关键词「中文」 · 已写入"), 'Query "中文" · Written');
+    // 复合与较新工具的步骤摘要同样不留中文原文
+    assert.equal(stepText("自 100 字 · 500 字 · 截"), "from char 100 · 500 chars · truncated");
+    assert.equal(stepText("3 步 · 改 2 个文件 · 撮要 1 回 · 5 秒"), "3 steps · 2 files changed · Summary 1× · 5s");
+    assert.equal(stepText("2 个服务"), "2 servers");
+    for (const label of ["预设已改", "工具已变", "跳转未跟", "内网未连", "审查未成", "指令为空", "未读取", "未覆盖", "笔记为空"])
+      assert.doesNotMatch(stepText(label), /[一-鿿]/, label);
+  } finally {
+    delete globalThis.YAN_EN;
+  }
+});
+
+test("翻阅网页：续读到末段或仍有后文，当前和旧行迹各段单位都对", async () => {
+  globalThis.YAN_EN = EN;
+  try {
+    const { TOOLS, stepHtml, mockPage } = load([
+      "TOOLS",
+      "stepHtml",
+      `mockPage: total => {
+        bridgePrivate = async () => ({ data: { title: "Page", url: "https://example.com", text: "x".repeat(500), total } });
+      }`
+    ]);
+    for (const [total, suffix, enSuffix] of [
+      [599, "", ""],
+      [600, " · 截", " · truncated"]
+    ]) {
+      mockPage(total);
+      const step = { id: "s1", name: "fetch_page", status: "done" };
+      const out = await TOOLS.get(step.name).run(step, { url: "https://example.com", offset: 99 }, {});
+      step.result = out.display;
+      assert.equal(step.result, `自 100 字 · 500 字${suffix}`);
+      const meta = card => stepHtml(card).match(/<span class="tool-meta" title="">([^<]*)<\/span>/)?.[1];
+      const expected = `from char 100 · 500 chars${enSuffix}`;
+      assert.equal(meta(step), expected);
+      assert.equal(meta(JSON.parse(JSON.stringify(step))), expected);
+    }
+  } finally {
+    delete globalThis.YAN_EN;
+  }
+});
+
+test("生图：当前和旧行迹的提示词照原样显示，包括恰好像摘要的字", () => {
+  globalThis.YAN_EN = EN;
+  try {
+    const { stepHtml, exportToolTrail } = load(["stepHtml", "exportToolTrail"]);
+    for (const note of ["画一张架构图，展示 2 个服务", "2 个服务", "已写入 · 2 个服务 <&>"]) {
+      const step = { id: "s1", name: "generate_image", status: "running", title: "作画", note, expanded: true };
+      const expected = note.replace("<&>", "&lt;&amp;&gt;");
+      const body = card => stepHtml(card).match(/<div class="tool-note">([^<]*)<\/div>/)?.[1];
+      assert.equal(body(step), expected);
+      const archived = JSON.parse(JSON.stringify({ ...step, status: "done", title: "图.png" }));
+      assert.equal(body(archived), expected);
+      // 没记标题的旧步骤，导出行迹也用备注原文。
+      assert.ok(exportToolTrail({ steps: [{ ...archived, title: "" }] }).includes(` · ${note} → done`));
+    }
+  } finally {
+    delete globalThis.YAN_EN;
+  }
+});
+
+test("英文表：工具静态 display 字符串均有英文译文", () => {
+  globalThis.YAN_EN = EN;
+  try {
+    const { stepText } = load(["stepText"]);
+    const root = fileURLToPath(new URL("../../src/15-tools/", import.meta.url));
+    const missing = [];
+    for (const rel of readdirSync(root, { recursive: true })) {
+      const file = String(rel).replace(/\\/g, "/");
+      if (!file.endsWith(".js")) continue;
+      const src = readFileSync(root + file, "utf8");
+      for (const m of src.matchAll(/\bdisplay:\s*"([^"\n]*[一-鿿][^"\n]*)"(?!\s*\+)/g)) {
+        const text = m[1];
+        if (/[一-鿿]/.test(stepText(text))) missing.push(`${file}：${text}`);
+      }
+    }
+    assert.deepEqual([...new Set(missing)], []);
   } finally {
     delete globalThis.YAN_EN;
   }
