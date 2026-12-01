@@ -20,6 +20,7 @@
 <a href="https://github.com/topics/mcp"><img src="assets/readme/tag-tools.svg" alt="tools: MCP · Skills"></a>
 <a href="https://github.com/topics/openai-compatible"><img src="assets/readme/tag-api.svg" alt="API: OpenAI-compatible"></a>
 <a href="https://github.com/topics/rsi"><img src="assets/readme/tag-rsi.svg" alt="research: RSI"></a>
+<a href="https://github.com/Master-Norna/yan/releases"><img src="https://img.shields.io/github/downloads/Master-Norna/yan/total?style=flat&amp;label=downloads&amp;labelColor=57534e&amp;color=9b5540" alt="Release 累计下载量" height="22"></a>
 
 [下载](https://github.com/Master-Norna/yan/releases/latest) · [文档](docs/README.md) · [English](README.en.md)
 

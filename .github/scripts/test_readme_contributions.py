@@ -35,6 +35,8 @@ class ContributionTests(unittest.TestCase):
         self.assertTrue(feed.credited(commit(login="unrelated-user")))
         self.assertTrue(feed.external("Master-Norna/another-project"))
         self.assertFalse(feed.external("master-norna/YAN"))
+        self.assertFalse(feed.external("MASTER-NORNA/TIANLAI"))
+        self.assertIsNone(feed.pr_row(pr(), "Master-Norna/tianlai"))
 
     def test_collect_and_deduplicate(self):
         first = commit()
@@ -122,6 +124,43 @@ class ContributionTests(unittest.TestCase):
         self.assertIn('viewBox="0 0 850 326"', svg)
         self.assertIn('id="strip2"', svg)
         self.assertEqual(svg.count("<animateTransform"), 3)
+
+    def test_spread_projects_across_lanes(self):
+        rows = [feed.pr_row(pr(i), f"upstream/project-{group}")
+                for group in range(7) for i in range(group * 4 + 1, group * 4 + 5)]
+        ordered = feed.spread_projects(rows)
+        self.assertCountEqual([row["number"] for row in ordered],
+                              [row["number"] for row in rows])
+        self.assertEqual(ordered, feed.spread_projects(rows))
+        for i in range(len(ordered) - 6):
+            self.assertEqual(len({row["repo"] for row in ordered[i:i+7]}), 7)
+        for lane in range(3):
+            strip = ordered[lane::3]
+            self.assertTrue(all(a["repo"] != b["repo"]
+                                for a, b in zip(strip, strip[1:])))
+
+    def test_spread_projects_with_uneven_realistic_counts(self):
+        counts = [1, 2, 1, 1, 1, 1, 13, 2, 4, 6, 1, 7, 1, 2, 1, 1, 2, 7]
+        rows = []
+        for group, count in enumerate(counts):
+            for _ in range(count):
+                rows.append(feed.pr_row(pr(len(rows) + 1), f"upstream/project-{group}"))
+        ordered = feed.spread_projects(rows)
+        self.assertCountEqual([row["number"] for row in ordered],
+                              [row["number"] for row in rows])
+        for i in range(len(ordered) - 5):
+            self.assertGreaterEqual(len({row["repo"] for row in ordered[i:i+6]}), 4)
+        for lane in range(3):
+            strip = ordered[lane::3]
+            self.assertTrue(all(a["repo"] != b["repo"]
+                                for a, b in zip(strip, strip[1:])))
+
+    def test_spread_projects_with_dominant_project(self):
+        rows = [feed.pr_row(pr(i), "upstream/major") for i in range(1, 13)]
+        rows += [feed.pr_row(pr(i), "upstream/minor") for i in range(13, 15)]
+        self.assertCountEqual([row["number"] for row in feed.spread_projects(rows)],
+                              [row["number"] for row in rows])
+        self.assertEqual(feed.spread_projects([]), [])
 
     def test_search_splits_cap_and_paginates(self):
         calls = []

@@ -38,6 +38,8 @@
     "https://github.com/py-pdf/pypdf/pull/4373",
     "https://github.com/py-pdf/pypdf/pull/4374",
     "https://github.com/py-pdf/pypdf/pull/4375",
+    "https://github.com/py-pdf/pypdf/pull/4550",
+    "https://github.com/py-pdf/pypdf/pull/4558",
     "https://github.com/PyCQA/isort/pull/2675",
     "https://github.com/python-poetry/tomlkit/pull/612",
     "https://github.com/python-poetry/tomlkit/pull/613",
@@ -50,7 +52,8 @@
     "https://github.com/umputun/ralphex/pull/474",
     "https://github.com/umputun/ralphex/pull/484",
     "https://github.com/umputun/ralphex/pull/485",
-    "https://github.com/umputun/ralphex/pull/487"
+    "https://github.com/umputun/ralphex/pull/487",
+    "https://github.com/umputun/ralphex/pull/489"
   ],
   "exclude": ["https://github.com/xerj-org/xerj/pull/3046"]
 }
