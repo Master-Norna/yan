@@ -152,7 +152,11 @@ async function stageRelease(now = false) {
     nav = tab?.nav,
     activity = stage.lastAct,
     touched = Math.max(stage.userAt, stage.keyAt, stage.goAt);
-  if (stageReleasing || !server || !ws || !stage.pinned || !/^(https?|file):\/\//i.test(url) || !stageIdle()) return;
+  if (stageReleasing || !server || !ws || !stage.pinned || !/^(https?|file):\/\//i.test(url)) return;
+  if (!stageIdle()) {
+    if (now) toast(t("执事还在用着浏览器或正在作答，稍后再放开"));
+    return;
+  }
   if (!now && stage.released.url === url && Date.now() - stage.released.at < 60000) return;
   stage.released = { url, at: Date.now() };
   stageReleasing = true;

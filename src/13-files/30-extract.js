@@ -59,13 +59,13 @@ function bytesFromDataUrl(value) {
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
 }
-function trimExtractedText(value) {
+function trimExtractedText(value, truncated = false) {
   const text = String(value || "")
     .replace(/\0/g, "")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{4,}/g, "\n\n\n")
     .trim();
-  return text.length > MAX_EXTRACTED_CHARS
+  return text.length > MAX_EXTRACTED_CHARS || truncated
     ? t`${text.slice(0, MAX_EXTRACTED_CHARS)}\n\n[文档内容过长，已在本机截取前 ${MAX_EXTRACTED_CHARS} 个字符]`
     : text;
 }
@@ -102,7 +102,10 @@ function splitPages(text, style) {
 /** @param {string} name @param {Blob|string|Uint8Array} data */
 async function extractDocumentText(name, data) {
   const extract = fileKind(name).extract;
-  if (extract === "pdf") return trimExtractedText(await extractPdfText(data));
+  if (extract === "pdf") {
+    const pdf = await extractPdfDocument(data);
+    return trimExtractedText(pdf.text, pdf.truncated);
+  }
   if (extract === "zip") return trimExtractedText(await extractZipDocumentText(fileExtension(name), await bytesOf(data)));
   if (extract === "ipynb") return trimExtractedText(ipynbMarkdown(decodeTextBytes(await bytesOf(data))));
   return "";
@@ -138,12 +141,13 @@ async function pdfPageText(document, pageNumber) {
   if (line) output.push(line);
   return output.join("\n");
 }
-/** @param {Blob|string|Uint8Array} data */
-async function extractPdfText(data) {
+/** @param {Blob|string|Uint8Array} data @returns {Promise<{ text: string, truncated: boolean }>} */
+async function extractPdfDocument(data) {
   const document = await openPdfText(data),
     pages = [];
   let chars = 0,
-    length = 0;
+    length = 0,
+    truncated = false;
   try {
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
       const text = await pdfPageText(document, pageNumber),
@@ -151,13 +155,20 @@ async function extractPdfText(data) {
       chars += text.replace(/\s/g, "").length;
       pages.push(heading);
       length += heading.length + (pages.length > 1 ? 2 : 0);
-      if (length >= MAX_EXTRACTED_CHARS) break;
+      if (length >= MAX_EXTRACTED_CHARS) {
+        truncated = pageNumber < document.numPages;
+        break;
+      }
     }
   } finally {
     await document.destroy();
   }
   if (chars < pages.length * 10) throw Error(t("PDF 没有文字层（多半是扫描件），原件照发"));
-  return pages.join("\n\n");
+  return { text: pages.join("\n\n"), truncated };
+}
+/** @param {Blob|string|Uint8Array} data @returns {Promise<string>} */
+async function extractPdfText(data) {
+  return (await extractPdfDocument(data)).text;
 }
 // 取包里选中的几份：默认解成文字，raw 给原字节（图）；optional 的条目解不开时留给调用方降级
 async function unzipSelected(bytes, wanted, { raw = false, optional = false } = {}) {

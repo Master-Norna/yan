@@ -2185,6 +2185,12 @@ var YAN_EN = {
     "Use the browser to [a task on the web, e.g. compare prices across a few sites and put them in a table, enter this list into an admin panel]. Check with me whenever a judgment call comes up.",
   原型演示: "Build a prototype",
   "在这个目录里做一个（一个小作品，比如番茄钟、记账本、贪吃蛇），一个网页就行，打开就能用。做好自己在浏览器里点一遍，确认能用再告诉我怎么打开。":
-    "Build [a small project, e.g. a pomodoro timer, an expense tracker, snake] in this folder as a single web page that opens and runs as is. Click through it in the browser yourself, then tell me it works and how to open it."
+    "Build [a small project, e.g. a pomodoro timer, an expense tracker, snake] in this folder as a single web page that opens and runs as is. Click through it in the browser yourself, then tell me it works and how to open it.",
+  "「{0}」的 MCP 地址不是有效的网址": "{0}: MCP URL is not a valid URL",
+  "「{0}」的 MCP 地址须以 http:// 或 https:// 开头": "{0}: MCP URL must start with http:// or https://",
+  "「{0}」的 {1} 须是字符串数组": "{0}: {1} must be an array of strings",
+  "「{0}」的 {1} 须是「名: 值」的字符串对象": "{0}: {1} must be a key-value object of strings",
+  "「{0}」的单次最多等须是正数": "{0}: timeout must be a positive number",
+  "执事还在用着浏览器或正在作答，稍后再放开": "Agent is using the browser or replying; release after it finishes"
 };
 if (typeof module === "object") module.exports = YAN_EN;

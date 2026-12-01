@@ -122,7 +122,7 @@ module.exports = function createEnv({ envHome, route = jsonRoute, inUse = () => 
     if (!state) return base;
     const d = dirs(),
       mirror = MIRRORS[state.mirror] || MIRRORS.china,
-      installed = PACKS.filter(pack => state.packs.includes(pack.id)),
+      installed = PACKS.filter(pack => Array.isArray(state.packs) && state.packs.includes(pack.id)),
       key = Object.keys(base).find(name => name.toUpperCase() === "PATH") || "PATH";
     return managedEnv(base, {
       [key]: [

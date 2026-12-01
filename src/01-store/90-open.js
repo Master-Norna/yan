@@ -81,6 +81,8 @@ async function switchStoreRoot(data) {
     currentId = editingMessageId = renamingKey = null;
     pendingAttachments = [];
     pendingProfileId = "";
+    pendingPresetId = null;
+    pendingPresetPolicy = "";
     pendingQuote = null;
     view = "chat";
     const disk = adoptedConfig || (await storeBridge("/api/store/config/load", {}, AbortSignal.timeout(20000)));

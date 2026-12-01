@@ -24,6 +24,8 @@ public static class YanTaskbar {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect rect);
   [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
   [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int af, int cls, uint reserved);
   // 在这个口上监听的进程（IPv4、IPv6 都看：v4 的口被占时浏览器会退到 v6）
   static uint Listener(int port) {
@@ -62,7 +64,14 @@ public static class YanTaskbar {
       GetWindowRect(h, out rect) && rect.Left <= -30000 && rect.Top <= -30000 &&
       MonitorFromWindow(h, 0) == IntPtr.Zero;
   }
+  static void DpiAware() {
+    try {
+      if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return;
+    } catch {}
+    try { SetProcessDPIAware(); } catch {}
+  }
   public static void Run(int port, int bridge) {
+    DpiAware();
     ITaskbarList bar = (ITaskbarList)new TaskbarList();
     bar.HrInit();
     while (Alive(bridge)) {

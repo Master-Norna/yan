@@ -62,7 +62,17 @@ function roundSteps(calls, target, scope) {
  *   afterRound：一轮工具做完、要接在工具结果后让它知道的话（主答的图，见 19-intent/10-store.js 的 intentRound）；
  *   beforeEnd：模型说完要收尾时，递回一条消息即接着做，给 null 即收尾（主答的图，见 intentGate）
  */
+let activeToolTurns = 0;
 async function runRounds(target, history, run) {
+  activeToolTurns += 1;
+  try {
+    return await runRoundsBody(target, history, run);
+  } finally {
+    activeToolTurns -= 1;
+    if (!activeToolTurns) flushPendingMcpRegister();
+  }
+}
+async function runRoundsBody(target, history, run) {
   const { profile, conversation, host, signal, overrides, tally, inbox = null } = run,
     status = run.onStatus || (() => {}),
     toolCache = new Map();
