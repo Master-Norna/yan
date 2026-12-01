@@ -24,9 +24,11 @@
 
 [Download](https://github.com/Master-Norna/yan/releases/latest) · [Docs](docs/en/README.md) · [中文](README.md)
 
-<sub>Acquisitions = Release asset downloads + clones since 2026-11-17 (includes automation; not unique users).</sub>
-
 </div>
+
+<p align="center">
+  <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-yan.svg"><img src="assets/readme/seal-yan.gif" width="56" height="56" alt="言"></picture>
+</p>
 
 Yan brings conversation, research, development and task execution into one local environment. Choose your own models, continue work in a local folder, and inspect the execution trail and deliverables. A conversation becomes an agent workspace as soon as you bind it to a folder.
 
@@ -55,7 +57,7 @@ Yan brings conversation, research, development and task execution into one local
 </tr>
 </table>
 
-## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-capabilities.svg"><img src="assets/readme/seal-capabilities.gif" width="56" height="56" align="middle" alt=""></picture> Product capabilities
+## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-yan.svg"><img src="assets/readme/seal-yan.gif" width="56" height="56" align="middle" alt=""></picture> Product capabilities
 
 | Conversation & creation | Search & research |
 | --- | --- |
@@ -122,8 +124,8 @@ Released under Apache-2.0; see `LICENSE`. Open-source libraries shipped with the
 
 ## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-contributions.svg"><img src="assets/readme/seal-contributions.gif" width="56" height="56" align="middle" alt=""></picture> Open-source contributions
 
-Yan grows through real open-source collaboration. The following are upstream contributions Yan has participated in.
+Yan grows through real open-source collaboration. The following are contributions Yan has participated in.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Master-Norna/yan/readme-contributions/assets/readme/contributions.svg" alt="Upstream open-source contributions" width="100%">
+  <img src="https://raw.githubusercontent.com/Master-Norna/yan/readme-contributions/assets/readme/contributions.svg" alt="Open-source contributions" width="100%">
 </p>
