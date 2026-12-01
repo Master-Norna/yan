@@ -1,4 +1,4 @@
-name: README clone statistics
+name: README download statistics
 
 on:
   schedule:
@@ -51,6 +51,7 @@ jobs:
           fi
       - name: Refresh clone counts
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           TRAFFIC_TOKEN: ${{ secrets.YAN_TRAFFIC_TOKEN }}
         run: python3 .github/scripts/readme_traffic.py "$RUNNER_TEMP/traffic"
       - name: Publish generated assets only
@@ -58,12 +59,12 @@ jobs:
           set -euo pipefail
           git switch --detach FETCH_HEAD
           mkdir -p assets/readme
-          cp "$RUNNER_TEMP/traffic/"{clone-counts.json,clones.svg} assets/readme/
+          cp "$RUNNER_TEMP/traffic/"{clone-counts.json,downloads.svg} assets/readme/
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/readme/clone-counts.json assets/readme/clones.svg
+          git add assets/readme/clone-counts.json assets/readme/downloads.svg
           if git diff --cached --quiet; then
             exit 0
           fi
-          git commit -m "docs: refresh clone statistics"
+          git commit -m "docs: refresh download and clone statistics"
           git push origin HEAD:refs/heads/readme-contributions
