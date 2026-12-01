@@ -8,6 +8,7 @@ function setup() {
   const f = load([
     "memoryText",
     "writeMemory",
+    "memoryReadEnough",
     "TOOLS",
     "PROMPT_VARS",
     "normalizeStoreData",
@@ -172,7 +173,15 @@ test("长记忆按标题与开头带入；翻单条不当整类已读", async ()
   assert(!memory.has("偏好"));
   const single = await f.TOOLS.get("recall").run({}, { category: "偏好", title: "长事" }, ctx);
   assert.equal(single.content, "【长事】" + long);
-  assert(!memoryUpdates.has("偏好"));
+  // 按条记下这一条，但还有一条没读，仍不算整类读过
+  assert(memoryUpdates.has("偏好"));
+  assert.equal(
+    f.memoryReadEnough(
+      f.memory().items.find(i => i.category === "偏好"),
+      memoryUpdates.get("偏好")
+    ),
+    false
+  );
   const full = await f.TOOLS.get("recall").run({}, { category: "偏好" }, ctx);
   assert.equal(full.content, "「偏好」\n" + body);
   assert(memoryUpdates.has("偏好"));
