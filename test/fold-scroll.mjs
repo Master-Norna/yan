@@ -3,6 +3,8 @@
 // 修法见 03-ui-utils.js 的 holdFoldView：块整块在滚动容器顶端之上时，scrollTop 跟着块的底边走。
 import { connect, check, sleep, PAGE } from "./lib.mjs";
 const { send, evalJs, waitFor, close } = await connect();
+// 头四组要的是有动效那条路：显式钉住，别让机器设置决定跑哪条（无头浏览器默认减少动效）
+await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
 const filler = Array.from({ length: 5 }, (_, i) => `第 ${i + 1} 段：这是一段较长的回答，用来把对话撑高。`).join("\n\n");
 const names = ["read_file", "run_command", "list_files", "search_files", "write_file", "edit_file", "http_request", "read_document"];
 const step = (m, i) => ({
@@ -126,5 +128,35 @@ await evalJs(`document.querySelector('details[data-probe="1"] > summary').click(
 await sleep(1200);
 const dNow = await evalJs(after);
 check("展开一块在视口上方的高块，视线不动", d.ok && dNow.ok && Math.abs(dNow.top - d.top) <= 4, `before top=${d.top} after=${dNow.top}`);
+
+// 五、减少动效时是瞬间换高（无头浏览器默认如此）：基线若记在改之后，等于没托。重做第一组的动作
+await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+await waitFor(`matchMedia("(prefers-reduced-motion: reduce)").matches`, 5000);
+await evalJs(`(() => { const d = document.querySelector('details[data-probe="1"]'); d.open = true; return true; })()`);
+await sleep(400);
+await evalJs(
+  `(() => { const d = document.querySelector('details[data-probe="1"]'); const h = ${host}; h.scrollTop += d.getBoundingClientRect().bottom - h.getBoundingClientRect().top + 200; return true; })()`
+);
+await sleep(600);
+const e = await evalJs(mark);
+const eH = await evalJs(
+  `(() => { const d = document.querySelector('details[data-probe="1"]'); return Math.round(d.getBoundingClientRect().height); })()`
+);
+await evalJs(`document.querySelector('details[data-probe="1"] > summary').click(); true`);
+await sleep(600);
+const eNow = await evalJs(after);
+const eHNow = await evalJs(
+  `(() => { const d = document.querySelector('details[data-probe="1"]'); return Math.round(d.getBoundingClientRect().height); })()`
+);
+check(
+  "减少动效时收起视口上方的高块，视线不动",
+  e.ok && eNow.ok && Math.abs(eNow.top - e.top) <= 4,
+  `before top=${e.top} after=${eNow.top}`
+);
+check(
+  "减少动效时 scrollTop 正好补回块收短的那截",
+  eNow.ok && Math.abs(e.scrollTop - eNow.scrollTop - (eH - eHNow)) <= 40,
+  `block ${eH}→${eHNow}, scroll ${e.scrollTop}→${eNow.scrollTop}`
+);
 
 await close();

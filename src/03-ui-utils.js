@@ -514,6 +514,8 @@ function setProcessDetails(details, open, animate = true, keepView = false) {
   }
   if (!body || !animate || reducedMotion.matches || inkMotionOff() || typeof body.animate !== "function") {
     const hold = keepView ? holdFoldView(details) : null;
+    // 这一下是瞬间换高：基线得在改之前记下，改完才补得回被挪走的距离（无头浏览器默认减少动效，CI 走的正是这条）
+    if (hold) hold.last = details.getBoundingClientRect().bottom;
     details.open = open;
     releaseFoldView(hold);
     details._motionTarget = undefined;
