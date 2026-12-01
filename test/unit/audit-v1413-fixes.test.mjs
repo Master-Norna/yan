@@ -50,7 +50,8 @@ test("MCP 128 超限提示：持久化已提示集合，挂起期间不误清也
 
   await f1.mcpReady();
   assert.deepEqual(f1.mcp.overflow, ["big"]);
-  assert.equal(notices.length, 0, "仍有 pending 服务时不急着弹中间状态的超限提示");
+  // 2026-12-01 改：挂死的服务会一直 pending，照它压制就得永不提示；已连上的服务该算的都算过了，此刻超限已经成立
+  assert.equal(notices.length, 1, "已连上的服务超限即提示，另一台挂着 pending 也不压住它");
 
   f1.mcp.retryAt = Date.now() - 1;
   f1.setup(

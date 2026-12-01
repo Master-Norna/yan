@@ -23,11 +23,6 @@ function writeMcpOverflowNotified(value) {
   } catch {}
 }
 let mcpOverflowNotified = readMcpOverflowNotified();
-/** @type {Set<() => void>} */
-const mcpTurnWaiters = new Set();
-function notifyMcpWaiters() {
-  for (const check of [...mcpTurnWaiters]) check();
-}
 function flushPendingMcpRegister() {
   if (!mcp.pendingRegister) return;
   mcp.pendingRegister = false;
@@ -121,7 +116,6 @@ function mcpReady(restart = []) {
         registerMcpTools();
       }
       renderMcpStatus();
-      notifyMcpWaiters();
       if (Object.values(mcp.servers).some(state => state.pending))
         setTimeout(() => {
           if (mcp.key === key && !mcp.loading && Object.values(mcp.servers).some(state => state.pending)) void mcpReady();
@@ -131,31 +125,15 @@ function mcpReady(restart = []) {
   return loading;
 }
 // 首问等一个短窗口；慢或坏掉的外部服务不应挡住内置工具与正文。
+// 等的是这一次连接请求（桥接 5 秒内一定回 partial），不是等后台重试留下的挂起清空——
+// 挂死的服务会一直 pending，照它等等于每一问都白吃满 10 秒（2026-12-01 审 #421 时实测）。
 async function mcpForTurn() {
-  const loading = mcpReady(),
-    hasOk = () => Object.values(mcp.servers).some(state => state.ok),
-    hasPending = () => Object.values(mcp.servers).some(state => state.pending);
-  if (hasOk() || (!mcp.loading && !hasPending())) {
-    if (!mcp.loading) return loading;
-    return;
-  }
-  let releaseWaiter = () => {};
-  const waiting = new Promise(resolve => {
-    const check = () => {
-      if (hasOk() || (!mcp.loading && !hasPending())) {
-        mcpTurnWaiters.delete(check);
-        resolve(true);
-      }
-    };
-    releaseWaiter = () => mcpTurnWaiters.delete(check);
-    mcpTurnWaiters.add(check);
-    check();
-  });
+  const loading = mcpReady();
+  if (!mcp.loading || Object.values(mcp.servers).some(state => state.ok)) return;
   let timer;
-  const ready = await Promise.race([waiting, new Promise(resolve => (timer = setTimeout(() => resolve(false), 10000)))]);
+  const ready = await Promise.race([loading.then(() => true), new Promise(resolve => (timer = setTimeout(() => resolve(false), 10000)))]);
   clearTimeout(timer);
-  releaseWaiter();
-  if (!ready && !hasOk() && !mcp.waitWarned) {
+  if (!ready && !mcp.waitWarned) {
     mcp.waitWarned = true;
     toast(t("外部服务仍在连接，本问先使用已就绪的工具"));
   }
@@ -202,18 +180,19 @@ function registerMcpTools({ settling = false } = {}) {
       defineTool(tool);
     }
   }
-  const pending = settling || !!mcp.loading || Object.values(mcp.servers).some(state => state?.pending);
+  // 只有这一次注册还在过程中（收尾中或正在拉配置）才不谈超限：那时工具集还没定。
+  // 后台重试留下的 pending（挂死的服务会一直挂着）不该压住提示——已连上的服务该算的都算过了，超限此刻已经成立。
+  const pending = settling || !!mcp.loading;
   if (!pending) {
-    const overflowKey = mcp.overflow.join("\n"),
-      activeCount = Object.keys(mcpActiveConfigs()).length,
-      anyOk = Object.values(mcp.servers).some(state => state?.ok);
+    const overflowKey = mcp.overflow.join("\n");
     if (overflowKey) {
       if (overflowKey !== mcpOverflowNotified) {
         mcpOverflowNotified = overflowKey;
         writeMcpOverflowNotified(overflowKey);
         toast(t`工具件数上限 128：${mcp.overflow.join("、")} 改为按需给，所有工具仍可调用`);
       }
-    } else if (mcpOverflowNotified && (!activeCount || anyOk)) {
+    } else if (mcpOverflowNotified) {
+      // 不再超限即清标记：网络掉一下、服务全断，也该在恢复后重新提示一次（2026-12-01 修）
       mcpOverflowNotified = "";
       writeMcpOverflowNotified("");
     }
