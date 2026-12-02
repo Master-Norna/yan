@@ -36,7 +36,7 @@ function restoreScrollPosition(snapshot, { follow = true } = {}) {
     return;
   }
   const anchor = snapshot.anchorId ? host.querySelector(`[data-message="${CSS.escape(snapshot.anchorId)}"]`) : null;
-  if (anchor && !anchor.classList.contains("compacted"))
+  if (anchor && !anchor.classList?.contains("compacted"))
     host.scrollTop += anchor.getBoundingClientRect().top - host.getBoundingClientRect().top - snapshot.anchorOffset;
   else host.scrollTop = Math.min(snapshot.top, Math.max(0, host.scrollHeight - host.clientHeight));
 }
