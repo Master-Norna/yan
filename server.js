@@ -281,7 +281,8 @@ const OPEN_ROUTES = {
     ...ENV.routes,
     ...STAGE.routes,
     ...MODEL.routes,
-    ...USAGE.routes
+    ...USAGE.routes,
+    ...require("./server/update.js").routes(APP_VERSION)
   };
 const ROUTES = new Map(Object.entries({ ...OPEN_ROUTES, ...TRUSTED_ROUTES }));
 const TRUSTED_PATHS = new Set(Object.keys(TRUSTED_ROUTES).map(key => key.split(" ")[1]));
