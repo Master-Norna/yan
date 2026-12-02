@@ -38,11 +38,6 @@
 .settings-nav-spacer {
   flex: 1;
 }
-.settings-nav-foot {
-  padding: 0 10px;
-  color: var(--ink-3);
-  font: var(--fs-note) / 1.7 var(--title);
-}
 
 .settings-release {
   margin: 10px 10px 0;

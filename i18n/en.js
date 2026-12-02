@@ -1268,8 +1268,6 @@ var YAN_EN = {
   影: "Video",
   卷: "Docs",
   不入正文: "Kept out of the main chat",
-  言之有物: "Local chat and agent",
-  字字留痕: "Every word kept",
   检查更新: "Check updates",
   检查中: "Checking",
   下载更新: "Download",

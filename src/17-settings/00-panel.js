@@ -43,14 +43,14 @@ function closeSettings() {
 }
 // 版本与更新：检查只问正式发布；下载与安装都经桥接（见 server/update.js 与 server/update-runner.js）
 function renderReleaseFooter() {
-  const foot = $(".settings-nav-foot");
+  const nav = $(".settings-nav");
   let host = $("#releaseFooter");
   if (!host) {
     host = document.createElement("div");
     host.id = "releaseFooter";
     host.className = "settings-release";
     host.innerHTML = `<div class="settings-release-row"><span id="releaseVersion"></span><button type="button" id="releaseCheck">${brushIcon("reload")}<span>${t("检查更新")}</span></button></div><div id="releaseStatus" role="status" aria-live="polite"></div>`;
-    foot.after(host);
+    nav.append(host);
     const button = $("#releaseCheck"),
       label = button.querySelector("span"),
       status = $("#releaseStatus");
@@ -58,6 +58,11 @@ function renderReleaseFooter() {
     let waiting = null,
       downloaded = null,
       phase = "idle";
+    // 图标说这一步做什么：查是一笔回转的圆相，下与装都落在那一笔下载上（字已说明是下载还是安装）
+    const setIcon = name => {
+      const icon = button.querySelector("svg.brush");
+      if (icon) icon.outerHTML = brushIcon(name);
+    };
     const show = (text, fresh = false) => {
       status.textContent = text;
       status.classList.toggle("has-update", fresh);
@@ -66,6 +71,7 @@ function renderReleaseFooter() {
       button.disabled = false;
       button.classList.remove("checking");
       label.textContent = downloaded ? t("安装并重启") : waiting ? t("下载更新") : t("检查更新");
+      setIcon(waiting || downloaded ? "download" : "reload");
     };
     const check = async () => {
       phase = "checking";
