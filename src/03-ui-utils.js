@@ -126,12 +126,7 @@ function scrollChatTo(article, block = "start", margin = 12) {
   followBottom = false;
   autoScrolling = false;
   // 落在压缩后折起的前文里（display: none，量不出位置）：先展开前文
-  const c = currentConversation();
-  if (c && article.closest("#messages > .compacted")) {
-    c.showCompacted = true;
-    foldCompacted(c);
-    renderOutline();
-  }
+  revealCompacted(article);
   const offset = article.getBoundingClientRect().top - host.getBoundingClientRect().top,
     target =
       block === "center"
@@ -466,6 +461,36 @@ function holdFoldView(el, force = false) {
     if (performance.now() < hold.until) hold.raf = requestAnimationFrame(tick);
   };
   hold.raf = requestAnimationFrame(tick);
+  return hold;
+}
+// 展开折起的前文要托住分隔线：上面那几十条是补画出来的，量完才知道气泡要不要添一枚折角、
+// 嵌件长到多高——补画完当下量一次不够，第一批展开时气泡在下一帧才添上折角，线就往下挪了两行。
+// 交给 ResizeObserver：布局一落定、画之前就把 scrollTop 补回去，视线不会先跳一下再被拉回。
+// 人自己滚了（scrollTop 不是我们写下的那个数）就收手，过了这一段也收手。
+/** @param {Element} el @param {number} [ms] */
+function holdChatAnchor(el, ms = 1200) {
+  const host = $("#chatScroll"),
+    messages = $("#messages");
+  if (!host || !messages || !el?.isConnected || typeof ResizeObserver !== "function") return null;
+  const hold = { host, top: el.getBoundingClientRect().top, applied: host.scrollTop, until: performance.now() + ms, sizes: null, timer: 0 };
+  const stop = () => {
+    hold.sizes?.disconnect();
+    hold.sizes = null;
+    clearTimeout(hold.timer);
+  };
+  const settle = () => {
+    if (!hold.sizes || !el.isConnected) return stop();
+    if (performance.now() > hold.until || host.scrollTop !== hold.applied) return stop();
+    const delta = el.getBoundingClientRect().top - hold.top;
+    if (Math.abs(delta) < 0.5) return;
+    host.scrollTop = hold.applied + delta;
+    hold.top = el.getBoundingClientRect().top;
+    // 滚到边界会被夹回：换个基准接着盯，别拿同一个目标反复较劲
+    hold.applied = host.scrollTop;
+  };
+  hold.sizes = new ResizeObserver(settle);
+  hold.sizes.observe(messages);
+  hold.timer = setTimeout(stop, ms);
   return hold;
 }
 function releaseFoldView(hold) {
