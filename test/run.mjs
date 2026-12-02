@@ -5,6 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { connect, STAGE_DEBUG_PORT, PAGE } from "./lib.mjs";
 import { probeTestPort } from "./helpers/test-ports.mjs";
 import { inspectSpecResult } from "./helpers/spec-result.mjs";
+import { checkSyntax } from "./helpers/syntax-check.mjs";
 import { existsSync, mkdirSync, rmSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -43,32 +44,14 @@ if (!browser) {
   process.exit(2);
 }
 
-// 语法先过一遍
-const jsFiles = [
-  "server.js",
-  "web/theme-boot.js",
-  "web/preview-runtime.js",
-  ...readdirSync(path.join(ROOT, "prompts"))
-    .filter(f => f.endsWith(".js"))
-    .map(f => `prompts/${f}`),
-  // 源码逐个查、连同子目录（src/15-tools、server/work……）
-  ...["src", "server"].flatMap(dir =>
-    existsSync(path.join(ROOT, dir))
-      ? readdirSync(path.join(ROOT, dir), { recursive: true })
-          .map(String)
-          .filter(f => f.endsWith(".js"))
-          .map(f => `${dir}/${f.split(path.sep).join("/")}`)
-      : []
-  )
-].filter(f => existsSync(path.join(ROOT, f)));
-for (const file of jsFiles) {
-  const r = spawnSync(process.execPath, ["--check", file], { cwd: ROOT, encoding: "utf8" });
-  if (r.status) {
-    console.error(`语法错误：${file}\n${r.stderr}`);
-    process.exit(2);
-  }
+// 语法先过一遍，含浏览器收到的实际拼接产物
+try {
+  const count = checkSyntax(ROOT);
+  console.log(`语法检查通过：${count} 个文件和 support.js`);
+} catch (error) {
+  console.error(error.message);
+  process.exit(2);
 }
-console.log(`语法检查通过：${jsFiles.length} 个文件`);
 
 // 上一次的浏览器可能还没完全退出（crashpad 会多活一会儿），清理失败不算错，换个新的配置目录即可
 const tryRm = target => {
