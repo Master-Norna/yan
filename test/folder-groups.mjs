@@ -106,6 +106,24 @@ check(
   "改名就地变成输入框，里头是现在的名字",
   await evalJs(`document.querySelector("#history .history-repo-group[data-repo] .group-rename")?.value === "work"`)
 );
+// 改名时输入框一直长到右端，会把件数顶进浮出的「＋」「⋯」底下（件数被切成「2…」、加号贴着输入框）：
+// 件数让位、右端给按键留出一只的宽度，加号落在输入框之外
+const renameBox = await evalJs(`(() => {
+  const head = document.querySelector("#history .history-repo-group[data-repo] .history-repo-head");
+  if (!head) return null;
+  const input = head.querySelector(".group-rename")?.getBoundingClientRect(),
+    plus = head.querySelector(".repo-new")?.getBoundingClientRect(),
+    small = head.querySelector("small");
+  return input && plus
+    ? { gap: Math.round(plus.left - input.right), width: Math.round(input.width), small: small ? getComputedStyle(small).display : "none" }
+    : null;
+})()`);
+check(
+  "改名时输入框独占一行：件数让位，加号在输入框之外",
+  !!renameBox && renameBox.gap >= 0 && renameBox.width > 60 && renameBox.small === "none",
+  JSON.stringify(renameBox)
+);
+await shot("folder-group-rename.png");
 await evalJs(
   `(i => { i.value = "言记"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); return true })(document.querySelector("#history .group-rename"))`
 );

@@ -1001,9 +1001,19 @@ html[data-sidebar="collapsed"] .sidebar .wide {
 .clepsydra-from.here {
   color: var(--accent);
 }
+/* 组首改名（「工」「集」两处同一段）：输入框占住名字那一段。
+   件数与箭头这时让位——输入框会一直长到右端，把件数顶进浮出的「＋」「⋯」底下（件数被切成「2…」、加号紧贴着输入框）；
+   右端再空出一只按键的宽度，加号便落在输入框之外，不再压着它 */
 .history-repo .group-rename {
   flex: 1;
   min-width: 0;
   padding: 3px 7px;
   font-size: var(--fs-small);
+}
+.history-repo:has(.group-rename) {
+  padding-right: 52px;
+}
+.history-repo:has(.group-rename) small,
+.history-repo:has(.group-rename) .repo-caret {
+  display: none;
 }
