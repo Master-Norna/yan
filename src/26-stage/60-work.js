@@ -20,6 +20,8 @@ const work = {
   /** @type {WorkRow[]} */
   searchRows: [],
   searchStatus: "",
+  /** @type {AbortController|null} */
+  searchController: null,
   terminal: false,
   terminalText: "",
   terminalDir: "",
@@ -412,19 +414,25 @@ function workToggleDir(path) {
   work.expanded.add(path);
   void workLoadBranch(path, true);
 }
+function workCancelSearch() {
+  work.searchController?.abort();
+  work.searchController = null;
+}
 async function workSearch(query) {
-  work.search = String(query || "").trim();
   const rev = ++work.rev,
     root = work.root;
+  workCancelSearch();
+  work.search = String(query || "").trim();
   work.searchRows = [];
   work.searchStatus = work.search ? t("正在翻…") : "";
   workPaint();
   if (!work.search || !root) return;
+  const controller = (work.searchController = new AbortController());
   try {
     const data = await bridge(
       "/api/work/search",
       { workdir: root, path: ".", query: work.search, literal: true, limit: 200 },
-      AbortSignal.timeout(20000)
+      AbortSignal.any([controller.signal, AbortSignal.timeout(20000)])
     );
     if (rev !== work.rev || work.mode !== "search") return;
     work.searchRows = (data.matches || []).map(hit => {
@@ -437,6 +445,8 @@ async function workSearch(query) {
   } catch (error) {
     if (rev !== work.rev) return;
     work.searchStatus = t`目录不可用：${String(error.message || error).slice(0, 160)}`;
+  } finally {
+    if (work.searchController === controller) work.searchController = null;
   }
   workPaint();
 }
@@ -444,6 +454,7 @@ async function workSearch(query) {
 // 换根或换面时，旧列表不可拿新根拼路径；在发出新请求前就使旧请求失效。
 function workResetRows() {
   ++work.rev;
+  workCancelSearch();
   work.entries = [];
   work.dirs = [];
   work.changeEntries.clear();
