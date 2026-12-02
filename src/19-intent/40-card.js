@@ -160,8 +160,8 @@ function intentLevelEdges(intent, level, past = false) {
   for (let guard = 0; guard < 32; guard++) {
     const ring = needsCycle(needs);
     if (!ring) break;
-    const lifted = ring.map((id, i) => [id, ring[(i + 1) % ring.length]]).filter(([to, from]) => isLifted(to, from)),
-      cut = lifted.find(([, from]) => isModule(from)) || lifted[0];
+    const ringEdges = ring.map((id, i) => [id, ring[(i + 1) % ring.length]]).filter(([to, from]) => isLifted(to, from)),
+      cut = ringEdges.find(([, from]) => isModule(from)) || ringEdges[0];
     if (!cut) break;
     needs[cut[0]] = needs[cut[0]].filter(k => k !== cut[1]);
     soft[cut[0]] = soft[cut[0]].filter(k => k !== cut[1]);
