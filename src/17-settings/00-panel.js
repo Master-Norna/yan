@@ -41,7 +41,102 @@ function closeSettings() {
   }
   render();
 }
+// 版本与更新：检查只问正式发布；下载与安装都经桥接（见 server/update.js 与 server/update-runner.js）
+function renderReleaseFooter() {
+  const nav = $(".settings-nav");
+  let host = $("#releaseFooter");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "releaseFooter";
+    host.className = "settings-release";
+    host.innerHTML = `<div class="settings-release-row"><span id="releaseVersion"></span><button type="button" id="releaseCheck">${brushIcon("reload")}<span>${t("检查更新")}</span></button></div><div id="releaseStatus" role="status" aria-live="polite"></div>`;
+    nav.append(host);
+    const button = $("#releaseCheck"),
+      label = button.querySelector("span"),
+      status = $("#releaseStatus");
+    // waiting：查到的正式版；downloaded：已经收进存储根的包；phase 防连点
+    let waiting = null,
+      downloaded = null,
+      phase = "idle";
+    // 图标说这一步做什么：查是一笔回转的圆相，下与装都落在那一笔下载上（字已说明是下载还是安装）
+    const setIcon = name => {
+      const icon = button.querySelector("svg.brush");
+      if (icon) icon.outerHTML = brushIcon(name);
+    };
+    const show = (text, fresh = false) => {
+      status.textContent = text;
+      status.classList.toggle("has-update", fresh);
+    };
+    const settle = () => {
+      button.disabled = false;
+      button.classList.remove("checking");
+      label.textContent = downloaded ? t("安装并重启") : waiting ? t("下载更新") : t("检查更新");
+      setIcon(waiting || downloaded ? "download" : "reload");
+    };
+    const check = async () => {
+      phase = "checking";
+      button.disabled = true;
+      button.classList.add("checking");
+      label.textContent = t("检查中");
+      show("");
+      try {
+        const result = await bridge("/api/update/check", {}, AbortSignal.timeout(35000));
+        if (result.status === "available") {
+          waiting = result;
+          show(t`发现新版本 v${result.version}`, true);
+        } else if (result.status === "current") show(t("已是最新版本"));
+        else show(t("当前平台暂无发布包"));
+      } catch {
+        show(t("检查更新失败"));
+      }
+      phase = "idle";
+      settle();
+    };
+    const download = async () => {
+      phase = "downloading";
+      button.disabled = true;
+      button.classList.add("checking");
+      label.textContent = t("下载中");
+      show(t`正在下载 v${waiting.version}`);
+      try {
+        downloaded = await bridge(
+          "/api/update/download",
+          { version: waiting.version, url: waiting.url },
+          AbortSignal.timeout(15 * 60 * 1000)
+        );
+        show(t`已下载 v${downloaded.version}，可安装`, true);
+      } catch (error) {
+        show(error.message || t("下载更新失败"));
+      }
+      phase = "idle";
+      settle();
+    };
+    const install = async () => {
+      phase = "installing";
+      button.disabled = true;
+      button.classList.add("checking");
+      label.textContent = t("安装中");
+      try {
+        await bridge("/api/update/install", { version: downloaded.version }, AbortSignal.timeout(30000));
+        show(t("正在退出并安装，稍后重新打开"));
+        return; // 桥接要退出了，按钮不再恢复
+      } catch (error) {
+        show(error.message || t("安装失败"));
+      }
+      phase = "idle";
+      settle();
+    };
+    button.addEventListener("click", () => {
+      if (phase !== "idle") return;
+      if (downloaded) void install();
+      else if (waiting) void download();
+      else void check();
+    });
+  }
+  $("#releaseVersion").textContent = `v${bootstrap.version || APP_VERSION}`;
+}
 function renderSettings() {
+  renderReleaseFooter();
   if (!SETTINGS_TABS[settingsTab]) settingsTab = "general";
   const [html, bind, lead] = SETTINGS_TABS[settingsTab];
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === settingsTab));

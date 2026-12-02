@@ -38,8 +38,59 @@
 .settings-nav-spacer {
   flex: 1;
 }
-.settings-nav-foot {
-  padding: 0 10px;
+
+.settings-release {
+  margin: 10px 10px 0;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
   color: var(--ink-3);
-  font: var(--fs-note) / 1.7 var(--title);
+  font-size: var(--fs-note);
+}
+.settings-release-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.settings-release-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.settings-release-row button:hover {
+  color: var(--ink);
+}
+.settings-release-row .brush {
+  width: 14px;
+  height: 14px;
+}
+.settings-release-row button:disabled {
+  cursor: default;
+}
+.settings-release-row .checking .brush {
+  animation: release-check-spin 1s linear infinite;
+}
+@keyframes release-check-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-release-row .checking .brush {
+    animation: none;
+  }
+}
+#releaseStatus:not(:empty) {
+  margin-top: 4px;
+  line-height: 1.5;
+}
+#releaseStatus.has-update {
+  color: var(--accent, #9b5540);
 }

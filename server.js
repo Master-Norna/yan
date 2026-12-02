@@ -258,6 +258,20 @@ const BUS = require("./server/bus.js")({ dispatch });
 const MODEL = require("./server/model/index.js")({ home: () => STORE.paths().root, route: STORE.scopedRoute });
 // 用量簿：按日记各类花了多少，给设置里的用量卡看（见 server/usage.js）
 const USAGE = require("./server/usage.js")({ file: () => path.join(STORE.paths().root, "用量.json"), route: STORE.scopedRoute });
+// 更新：只查正式 Release、下载便携包；安装交给一份临时 Node 起的执行器（见 server/update.js 与 server/update-runner.js）
+const UPDATE = require("./server/update.js").routes({
+  version: APP_VERSION,
+  port: PORT,
+  storeRoot: () => STORE.paths().root,
+  busy: () => {
+    if (CHATS.working()) return "有对话正在作答，等答完再更新";
+    if (WORK.backgroundRunning()) return "有后台指令在跑，等它结束再更新";
+    if (ENV.busy()) return "环境正在准备或清空，等它结束再更新";
+    if (SKILLS.busy()) return "有技能作业还在跑，等它结束再更新";
+    if (CHECKPOINTS.busy()) return "有检查点作业还在跑，等它结束再更新";
+    return "";
+  }
+});
 
 // 接口表：「方法 路径」→ 处理函数。受信的那一半能碰本机磁盘与本机服务（执事、卷宗、对话目录、存储、附件、模型转发，
 // 以及能打本机与内网的翻网页、http_request），只受理本站页面与本机脚本；另一半只有引导、总线与只取公网内容的检索。
@@ -266,7 +280,8 @@ const OPEN_ROUTES = {
     "GET /api/bootstrap": handleBootstrap,
     ...WEB.openRoutes,
     ...SEARCH.openRoutes,
-    ...BUS.routes
+    ...BUS.routes,
+    ...UPDATE.openRoutes
   },
   TRUSTED_ROUTES = {
     ...WEB.routes,
@@ -281,7 +296,8 @@ const OPEN_ROUTES = {
     ...ENV.routes,
     ...STAGE.routes,
     ...MODEL.routes,
-    ...USAGE.routes
+    ...USAGE.routes,
+    ...UPDATE.routes
   };
 const ROUTES = new Map(Object.entries({ ...OPEN_ROUTES, ...TRUSTED_ROUTES }));
 const TRUSTED_PATHS = new Set(Object.keys(TRUSTED_ROUTES).map(key => key.split(" ")[1]));

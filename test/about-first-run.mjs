@@ -67,7 +67,7 @@ await evalJs(`document.querySelector('.tab-btn[data-tab="guide"]').click(); true
 const guide = await evalJs(
   `(h => ({ version: h.querySelector(".settings-meta")?.textContent, last: [...h.querySelectorAll(".guide-row .guide-title")].pop()?.textContent }))(document.querySelector("#settingsContent"))`
 );
-check("guide head shows version, credits close the toc", guide.version === `v${VERSION}` && guide.last === "致谢", JSON.stringify(guide));
+check("guide head has no version, credits close the toc", !guide.version && guide.last === "致谢", JSON.stringify(guide));
 await evalJs(`document.querySelector('.guide-row[data-guide="credits"]').click(); true`);
 check(
   "credits topic lists the vendored libraries",
@@ -76,8 +76,10 @@ check(
   )
 );
 check(
-  "nav foot has no version, no inline style",
-  await evalJs(`!document.querySelector("#appVersion") && !document.querySelector(".settings-nav [style]")`)
+  "nav foot shows the version, no inline style",
+  await evalJs(
+    `document.querySelector("#releaseVersion")?.textContent === ${JSON.stringify(`v${VERSION}`)} && !document.querySelector(".settings-nav [style]")`
+  )
 );
 await evalJs(
   `document.querySelector("#addProfile") || document.querySelector('.tab-btn[data-tab="models"]').click(); document.querySelector("#addProfile").click(); true`

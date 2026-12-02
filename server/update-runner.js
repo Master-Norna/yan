@@ -1,0 +1,239 @@
+// 言 · 更新执行器：由桥接复制到临时目录、用一份临时 Node 起，等旧桥接退出后把新包换上去。
+// 它不 require 项目里的任何文件：换到一半时，那些文件已经可能不在原处了。
+// 参数是一份 JSON（argv[2] 指过去）：{ pid, port, programDir, zip, version, target, log, noStart }。
+// 日志写在存储根的 更新/更新日志.txt；失败尽力回滚到旧目录。
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+const zlib = require("node:zlib");
+const { spawn } = require("node:child_process");
+
+const isWindows = process.platform === "win32";
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const stamp = () => new Date().toISOString();
+
+function createLog(file) {
+  return message => {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.appendFileSync(file, `[${stamp()}] ${message}\n`, "utf8");
+    } catch {}
+  };
+}
+
+// —— ZIP：只认普通 ZIP（中央目录 + deflate/stored），言自己的便携包就是这样打的 ——
+function endOfCentralDirectory(buffer) {
+  const min = Math.max(0, buffer.length - 22 - 0xffff);
+  for (let at = buffer.length - 22; at >= min; at--) if (buffer.readUInt32LE(at) === 0x06054b50) return at;
+  throw Error("不是完整的 ZIP（找不到目录末尾）");
+}
+function zipEntries(buffer) {
+  const end = endOfCentralDirectory(buffer),
+    count = buffer.readUInt16LE(end + 10);
+  let at = buffer.readUInt32LE(end + 16);
+  const entries = [];
+  for (let i = 0; i < count; i++) {
+    if (buffer.readUInt32LE(at) !== 0x02014b50) throw Error("ZIP 的目录损坏");
+    const nameLength = buffer.readUInt16LE(at + 28),
+      extraLength = buffer.readUInt16LE(at + 30),
+      commentLength = buffer.readUInt16LE(at + 32);
+    entries.push({
+      name: buffer.toString("utf8", at + 46, at + 46 + nameLength),
+      method: buffer.readUInt16LE(at + 10),
+      packed: buffer.readUInt32LE(at + 20),
+      size: buffer.readUInt32LE(at + 24),
+      mode: (buffer.readUInt32LE(at + 38) >>> 16) & 0xffff,
+      offset: buffer.readUInt32LE(at + 42)
+    });
+    at += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+function zipData(buffer, entry) {
+  const at = entry.offset;
+  if (buffer.readUInt32LE(at) !== 0x04034b50) throw Error("ZIP 的条目损坏");
+  const start = at + 30 + buffer.readUInt16LE(at + 26) + buffer.readUInt16LE(at + 28),
+    body = buffer.subarray(start, start + entry.packed);
+  if (entry.method === 0) return Buffer.from(body);
+  if (entry.method === 8) return zlib.inflateRawSync(body);
+  throw Error(`不支持的压缩方式 ${entry.method}`);
+}
+// 解开到 target；条目名不许指到 target 之外。返回文件数
+function extractZip(zipFile, target) {
+  const buffer = fs.readFileSync(zipFile),
+    root = path.resolve(target);
+  fs.mkdirSync(root, { recursive: true });
+  let files = 0;
+  for (const entry of zipEntries(buffer)) {
+    const name = entry.name.replace(/\\/g, "/");
+    if (!name) continue;
+    const to = path.resolve(root, name);
+    if (to !== root && !to.startsWith(root + path.sep)) throw Error("ZIP 里有一条指向目录外的路径");
+    if (name.endsWith("/")) {
+      fs.mkdirSync(to, { recursive: true });
+      continue;
+    }
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    const data = zipData(buffer, entry);
+    if ((entry.mode & 0xf000) === 0xa000 && !isWindows) {
+      fs.rmSync(to, { force: true });
+      fs.symlinkSync(data.toString("utf8"), to);
+    } else {
+      fs.writeFileSync(to, data);
+      if (entry.mode & 0o111) fs.chmodSync(to, entry.mode & 0o777 || 0o755);
+    }
+    files++;
+  }
+  return files;
+}
+
+// —— 替换与启动 ——
+function copyTree(from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const source = path.join(from, entry.name),
+      dest = path.join(to, entry.name);
+    if (entry.isDirectory()) copyTree(source, dest);
+    else if (entry.isSymbolicLink()) {
+      fs.rmSync(dest, { force: true });
+      fs.symlinkSync(fs.readlinkSync(source), dest);
+    } else fs.copyFileSync(source, dest);
+  }
+}
+// 旧目录先整体让开（干净、可回滚）；目录里有进程的当前工作目录时 Windows 不让改名，退回逐文件覆盖
+async function swap(programDir, staging, log) {
+  const backup = `${programDir}.old-${Date.now()}`;
+  for (let i = 0; i < 120; i++) {
+    if (i === 0 || i % 10 === 0) log(`把旧目录让开（第 ${i + 1} 次）`);
+    try {
+      fs.renameSync(programDir, backup);
+    } catch (error) {
+      if (!["EPERM", "EBUSY", "EACCES", "ENOTEMPTY"].includes(error.code) || i === 119) break;
+      await sleep(500);
+      continue;
+    }
+    try {
+      fs.renameSync(staging, programDir);
+      return { backup, mode: "rename" };
+    } catch (error) {
+      try {
+        fs.renameSync(backup, programDir);
+      } catch {}
+      throw error;
+    }
+  }
+  log("旧目录让不开（可能还有进程把它当工作目录），改为逐文件覆盖");
+  try {
+    copyTree(staging, programDir);
+  } catch (error) {
+    throw Error(`覆盖新文件失败：${error.message}`);
+  }
+  return { backup: "", mode: "copy" };
+}
+function launch(programDir) {
+  if (isWindows) {
+    const child = spawn(path.join(programDir, "言.exe"), [], { cwd: programDir, detached: true, stdio: "ignore", windowsHide: false });
+    child.unref();
+    return;
+  }
+  const child = spawn("/usr/bin/open", [path.join(programDir, "start.command")], { cwd: programDir, detached: true, stdio: "ignore" });
+  child.unref();
+}
+async function gone(pid, timeout) {
+  if (!pid) return true;
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await sleep(300);
+  }
+  return false;
+}
+async function started(port, version, timeout) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/api/bootstrap`, { signal: AbortSignal.timeout(1500) });
+      if (response.ok) {
+        const info = /** @type {{ version?: string }} */ (await response.json());
+        if (!version || info.version === version) return true;
+      }
+    } catch {}
+    await sleep(500);
+  }
+  return false;
+}
+function checkPackage(dir, version) {
+  const manifest = path.join(dir, "package.json");
+  let found = "";
+  try {
+    const data = /** @type {{ version?: string }} */ (JSON.parse(fs.readFileSync(manifest, "utf8")));
+    found = typeof data?.version === "string" ? data.version : "";
+  } catch {}
+  if (found !== version) throw Error(`新包里的版本是 ${found || "未知"}，不是 ${version}`);
+  const entry = isWindows ? "言.exe" : "start.command";
+  if (!fs.existsSync(path.join(dir, entry))) throw Error(`新包里没有 ${entry}`);
+  return true;
+}
+
+async function main() {
+  const params = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+  const log = createLog(params.log);
+  log(`开始更新到 ${params.version}（${params.zip}）`);
+  const staging = `${params.programDir}.new-${Date.now()}`;
+  let backup = "";
+  try {
+    fs.rmSync(staging, { recursive: true, force: true });
+    let count;
+    if (isWindows) count = extractZip(params.zip, staging);
+    else {
+      fs.mkdirSync(staging, { recursive: true });
+      const { execFileSync } = require("node:child_process");
+      execFileSync("/usr/bin/ditto", ["-x", "-k", params.zip, staging], { stdio: "ignore" });
+      count = -1;
+    }
+    const packageDir = path.join(staging, "言");
+    checkPackage(packageDir, params.version);
+    log(`新包已解开${count >= 0 ? `（${count} 件）` : ""}`);
+    if (!(await gone(params.pid, 90000))) throw Error("旧桥接一直没有退出");
+    log("旧桥接已退出");
+    const swapped = await swap(params.programDir, packageDir, log);
+    backup = swapped.backup;
+    log(`已换上 ${params.version}（${swapped.mode === "rename" ? "整目录" : "逐文件"}）`);
+    if (params.noStart) {
+      log("测试模式：不启动新版本");
+      return;
+    }
+    launch(params.programDir);
+    if (!(await started(params.port, params.version, 40000))) throw Error("新版本没有起来");
+    log("新版本已起来");
+    if (backup) {
+      try {
+        fs.rmSync(backup, { recursive: true, force: true });
+      } catch (error) {
+        log(`旧目录暂时删不掉（${error.message}），留着等下次清理`);
+      }
+    }
+  } catch (error) {
+    log(`更新失败：${error.message}`);
+    if (backup) {
+      try {
+        fs.rmSync(params.programDir, { recursive: true, force: true });
+        fs.renameSync(backup, params.programDir);
+        log("已回滚到旧目录");
+        if (!params.noStart) launch(params.programDir);
+      } catch (restore) {
+        log(`回滚也没成：${restore.message}`);
+      }
+    }
+    process.exitCode = 1;
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+module.exports = { extractZip, zipEntries, checkPackage };
+if (require.main === module) main();

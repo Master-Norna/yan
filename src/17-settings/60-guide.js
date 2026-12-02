@@ -595,7 +595,7 @@ const guideText = text =>
 function guideSettingsHtml() {
   const index = GUIDE.findIndex(topic => topic.id === guideTopic);
   if (index < 0)
-    return `<div id="guidePage"><div class="settings-head">${brushIcon("guide", "settings-mark")}<h2>${t(`文档`)}</h2><span class="settings-meta">v${escapeHtml(bootstrap.version || APP_VERSION)}</span></div><div class="guide-toc">${GUIDE.map(
+    return `<div id="guidePage"><div class="settings-head">${brushIcon("guide", "settings-mark")}<h2>${t(`文档`)}</h2></div><div class="guide-toc">${GUIDE.map(
       (topic, i) =>
         `<button type="button" class="guide-row" data-guide="${topic.id}"><span class="guide-juan">${t`卷${chineseNumber(i + 1)}`}</span><span class="guide-title">${escapeHtml(topic.title)}</span><span class="guide-lead-line" aria-hidden="true"></span><span class="guide-gist">${escapeHtml(topic.lead)}</span></button>`
     ).join("")}</div></div>`;
