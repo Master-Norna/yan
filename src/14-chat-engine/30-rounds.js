@@ -253,7 +253,7 @@ async function runRoundsBody(target, history, run) {
     // 一轮做完之后要让它知道的（图里新转待复核的几项）：接在这一轮末一条工具结果后
     const after = run.afterRound ? await run.afterRound() : "";
     if (after) history.at(-1).content = `${history.at(-1).content}\n\n${after}`;
-    if (images.length) attachToolImages(history, images, profile);
+    if (images.length) attachToolImages(history, images, profile, overrides);
     if (inbox) await deliverSupplements(inbox, history, run.budget, host, { target });
     target.content = paragraphBreak(target.content);
   }
@@ -278,26 +278,38 @@ function thoughtEcho(target, from, profile) {
 // 逐条比对象与 content 引用，改过的就地换了新值、压掉的整段拼了新条——从第一处不同起去掉思考块，只去不改，此后照常往后接
 const sentHistories = new WeakMap();
 /** @param {Array<Record<string, any>>} history @param {Profile} profile */
-function dropStaleThoughts(history, profile) {
+function dropStaleThoughts(history, profile, overrides) {
   if (profile.api !== "anthropic") return;
   const sent = sentHistories.get(history) || [],
     from = sent.findIndex(([item, content], i) => history[i] !== item || item.content !== content);
-  if (from >= 0) for (const item of history.slice(from)) delete item.thinking_blocks;
-  sentHistories.set(
-    history,
-    history.map(item => [item, item.content])
-  );
+  if (from < 0) return;
+  for (let i = from; i < history.length; i++) {
+    if (!Object.hasOwn(history[i], "thinking_blocks")) continue;
+    delete history[i].thinking_blocks;
+    invalidateRequestSize(overrides, i);
+  }
+}
+/** @param {Profile} profile */
+function rememberSentHistory(history, profile) {
+  if (profile.api === "anthropic")
+    sentHistories.set(
+      history,
+      history.map(item => [item, item.content])
+    );
 }
 /** 请求被拒、报错说起思考或多出的字段：去掉送回的思绪，有可去的才算数 @param {Profile} profile */
-function dropThoughtEcho(history, profile, message) {
+function dropThoughtEcho(history, profile, message, overrides) {
   if (!/reasoning|thinking|signature|extra|unrecognized|additional|unknown|not permitted/i.test(message)) return false;
-  const carried = history.filter(item => item.reasoning_content !== undefined);
-  for (const item of carried) {
+  let dropped = false;
+  for (const [i, item] of history.entries()) {
+    if (item.reasoning_content === undefined) continue;
     delete item.reasoning_content;
     delete item.reasoning;
+    invalidateRequestSize(overrides, i);
+    dropped = true;
   }
-  if (carried.length) echolessProfiles.add(blindProfileKey(profile));
-  return carried.length > 0;
+  if (dropped) echolessProfiles.add(blindProfileKey(profile));
+  return dropped;
 }
 // 工具交回的图（游目截的画面之类）：tool 消息只收文字，图另起一条用户消息紧随工具结果（Anthropic 那头并进同一条）。
 // 一答里只留最新的一批，先前的换成一行字——浏览时连截十张也只背一张；下一问起不再带，行迹摘要里有那一步即可。
@@ -308,11 +320,12 @@ const toolImageMessages = new WeakSet(),
 // API 形式、端点与模型 ID 共同标识实际的图像能力。
 const blindProfileKey = profile => JSON.stringify([profileApi(profile), profile.baseUrl || "", profile.model || ""]);
 /** @param {Profile} profile */
-function attachToolImages(history, images, profile) {
-  for (const message of history)
+function attachToolImages(history, images, profile, overrides) {
+  for (const [i, message] of history.entries())
     if (toolImageMessages.has(message)) {
       toolImageMessages.delete(message);
       message.content = prompt("assistant.toolImagesStale");
+      invalidateRequestSize(overrides, i);
     }
   if (blindProfiles.has(blindProfileKey(profile))) return;
   const message = {
@@ -331,30 +344,35 @@ const IMAGE_REJECTED =
 /** 请求被拒、报错说起图时去掉附上的图重发：有图可去才算数。说这个模型不收图的，这一页此后不再给它附图；
  * 说的是这一张（太大、格式不认）只去掉这一回——一张手机原图被拒，不该从此把它当成看不了图的。
  * 别的 4xx（思考签名、参数）不能算到图头上 @param {Profile} profile */
-function dropToolImages(history, profile, message) {
+function dropToolImages(history, profile, message, overrides) {
   if (!/image|vision|multi-?modal|图/i.test(message)) return false;
   const blind = !IMAGE_REJECTED.test(message),
-    dropped = stripImages(history, blind);
+    dropped = stripImages(history, blind, overrides);
   if (dropped && blind) blindProfiles.add(blindProfileKey(profile));
-  return dropped > 0;
+  return dropped;
 }
 // 历史里的图一概换成一句话：工具交回的整条换掉，用户发的（这一问、最近带图的那一问，见 keptImageQuestion）逐张换。
 // 已认定看不了图的模型，每次发出前先过一遍（见 readReply），不必每问先被拒一回
-function stripImages(history, blind = true) {
-  let dropped = 0;
-  for (const message of history) {
+function stripImages(history, blind, overrides) {
+  let dropped = false;
+  for (const [i, message] of history.entries()) {
     if (toolImageMessages.has(message)) {
       toolImageMessages.delete(message);
       message.content = prompt(blind ? "assistant.toolImagesBlind" : "assistant.imageRejected");
-      dropped += 1;
     } else if (Array.isArray(message.content) && message.content.some(part => part?.type === "image_url")) {
       message.content = message.content.map(part =>
         part?.type === "image_url" ? { type: "text", text: prompt(blind ? "assistant.imageBlind" : "assistant.imageRejected") } : part
       );
-      dropped += 1;
-    }
+    } else continue;
+    invalidateRequestSize(overrides, i);
+    dropped = true;
   }
   return dropped;
+}
+/** @param {Profile} profile */
+function prepareReplyHistory(history, profile, overrides, blind) {
+  if (blind) stripImages(history, true, overrides);
+  dropStaleThoughts(history, profile, overrides);
 }
 // 收尾：裁掉正文首尾的空行；开头裁了几行，步骤记的偏移一起前移，不然时间线上每段话都错位、被切在字中间
 /** @param {Message|SubAgent} target */
@@ -373,10 +391,14 @@ function trimReply(target) {
 async function readReply(profile, history, signal, overrides, target, retried = false, onOpen = null, onFrame = null) {
   target.thinkingBlocks = null;
   target.usage = null;
-  // 长活：这一答的工具往来快撑满窗口了，先压掉较早的几轮再发（见 14-chat-engine/60-context.js 的 keepInWindow）
-  if (!retried) await keepInWindow(profile, history, signal, overrides, { target });
-  if (blindProfiles.has(blindProfileKey(profile))) stripImages(history);
-  dropStaleThoughts(history, profile);
+  // 撮要预判与发送读数都按实际会送出的前文来算；重装前文或压过往来后，再清一遍去图与签名。
+  const key = blindProfileKey(profile),
+    wasBlind = blindProfiles.has(key);
+  prepareReplyHistory(history, profile, overrides, wasBlind);
+  const folded = !retried && (await keepInWindow(profile, history, signal, overrides, { target })),
+    blind = blindProfiles.has(key);
+  if (folded || blind !== wasBlind) prepareReplyHistory(history, profile, overrides, blind);
+  rememberSentHistory(history, profile);
   // 每次发送前公布这份请求的估算，不沿用上一轮显示的实测。
   overrides.onSize?.(requestSize(history, overrides));
   const response = await requestPatiently(profile, history, signal, overrides);
@@ -402,7 +424,7 @@ async function readReply(profile, history, signal, overrides, target, retried = 
       response.status >= 400 &&
       response.status < 500 &&
       response.status !== 429 &&
-      (dropThoughtEcho(history, profile, message) || dropToolImages(history, profile, message))
+      (dropThoughtEcho(history, profile, message, overrides) || dropToolImages(history, profile, message, overrides))
     )
       return readReply(profile, history, signal, overrides, target, true, onOpen, onFrame);
     throw Error(message);
