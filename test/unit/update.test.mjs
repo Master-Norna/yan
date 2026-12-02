@@ -25,11 +25,20 @@ test("更新只取当前平台正式 ZIP，不取源码、其他平台或任意�
   assert.equal(selectRelease("1.9.9", release, "darwin", "arm64").status, "unavailable");
   assert.equal(selectRelease("1.9.9", release, "linux", "x64").status, "unavailable");
   assert.equal(selectRelease("1.9.9", { ...release, assets: [] }, "win32", "x64").status, "unavailable");
-  assert.equal(selectRelease("1.9.9", { ...release, assets: [{ name, state: "uploaded", browser_download_url: "https://example.com/a.zip" }] }, "win32", "x64").status, "unavailable");
+  assert.equal(
+    selectRelease(
+      "1.9.9",
+      { ...release, assets: [{ name, state: "uploaded", browser_download_url: "https://example.com/a.zip" }] },
+      "win32",
+      "x64"
+    ).status,
+    "unavailable"
+  );
   const macName = "yan-1.10.0-mac-arm64.zip",
     macUrl = "https://github.com/Master-Norna/yan/releases/download/v1.10.0/" + macName;
   assert.equal(
-    selectRelease("1.9.9", { ...release, assets: [{ name: macName, state: "uploaded", browser_download_url: macUrl }] }, "darwin", "arm64").url,
+    selectRelease("1.9.9", { ...release, assets: [{ name: macName, state: "uploaded", browser_download_url: macUrl }] }, "darwin", "arm64")
+      .url,
     macUrl
   );
 });
