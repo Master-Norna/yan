@@ -121,23 +121,32 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
       if (!res.headersSent) sendJson(res, 400, { error: `附件未能落盘：${errorText(error, 200)}` });
     }
   }
-  // meta：只要元数据与抽出的正文（文本附件的正文就是原件，照给）——发问时翻历史里的文档只用得着这些，不必把整份原件编成 base64 取回
+  // 摘录只带历史用得到的字段。字数和截点沿页面旧口径（JS 字符串的 length / slice）。
+  const HISTORY_TEXT_CHARS = 3000; // 与 src/14-chat-engine/00-history.js 的本地裁摘一致
+  function historyExcerpt({ id, kind, name, size }, field, text) {
+    const value = String(text || "");
+    return {
+      record: { id, kind, name, size, ...(kind === "text" || value ? { [field]: value.slice(0, HISTORY_TEXT_CHARS) } : {}) },
+      textLength: value.length
+    };
+  }
+  // meta：取全文，不取非文本原件；purpose: "history" 只取开头和字数，不动解码与缺件口径。
   const handleGet = route(
     async (body, req, res) => {
       const id = checkId(body.id),
         dir = home(),
         meta = readMeta(dir, id);
       if (!meta) return sendJson(res, 404, { error: "附件不在存储目录里" });
-      if (body.meta && meta.kind !== "text") {
-        const { 言: _mark, file: _file, bytes: _bytes, ...record } = meta;
-        return { record };
-      }
+      const history = body.purpose === "history";
+      if (history && meta.kind !== "text") return historyExcerpt(meta, "extractedText", meta.kind !== "image" && meta.extractedText);
+      const { 言: _mark, file: _file, bytes: _bytes, ...record } = meta;
+      if (body.meta && meta.kind !== "text") return { record };
       const raw = rawFileOf(dir, id, meta);
       if (!raw) return sendJson(res, 404, { error: "附件原件不在存储目录里" });
-      const bytes = fs.readFileSync(path.join(dir, raw)),
-        { 言: _mark, file: _file, bytes: _bytes, ...record } = meta;
+      const bytes = fs.readFileSync(path.join(dir, raw));
       if (meta.kind === "text") {
         record.data = decodeText(bytes)?.text ?? bytes.toString("utf8");
+        if (history) return historyExcerpt(record, "data", record.data);
         // 翻阅只需要正文；整份读取（含备份）才附上不能由 UTF-8 正文还原的原字节。
         if (!body.meta && !Buffer.from(record.data, "utf8").equals(bytes))
           record.rawData = `data:${meta.mime || "application/octet-stream"};base64,${bytes.toString("base64")}`;

@@ -182,22 +182,32 @@ async function getAttachment(id, { scoped = false } = {}) {
   cacheAttachment(record);
   return record;
 }
-// 只取元数据与抽出的正文（文本附件连同正文）：发问时翻历史、read_document 只用得着这些，不必把整份原件编成 base64 取回
+// 翻阅、预览与最新一问仍取完整正文，不必把非文本原件编成 base64 取回。
 async function getAttachmentMeta(id) {
-  if (!id) return null;
+  return (await readAttachmentMeta(id)).record;
+}
+// 历史只向桥接要摘录；内存与浏览器暂存仍给本地的记录，由历史组装裁摘。
+// textLength 和记录分开，摘录不会进完整记录的缓存，也不改写暂存。
+async function readAttachmentMeta(id, history = false) {
+  if (!id) return { record: null };
   const scope = bootstrap.store;
   alignAttachmentCache();
-  if (attachmentCache.has(id)) return attachmentCache.get(id);
+  if (attachmentCache.has(id)) return { record: attachmentCache.get(id) };
   try {
-    const record = (await storeBridge("/api/files/get", { id, meta: true }, AbortSignal.timeout(60000))).record;
-    if (record) return record;
+    const response = await storeBridge(
+      "/api/files/get",
+      history ? { id, purpose: "history" } : { id, meta: true },
+      AbortSignal.timeout(60000)
+    );
+    if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
+    if (response.record) return response;
   } catch (error) {
     if (attachmentStoreMoved(error)) throw error;
   }
   if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
   const record = await readAttachmentSpill(id, scope?.root || legacyAttachmentOwner());
   if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
-  return record;
+  return { record };
 }
 async function deleteAttachment(id) {
   thumbCache.delete(id);

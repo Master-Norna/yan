@@ -14,15 +14,13 @@ const text = entry => entry.content.map(part => part.text || "").join("\n");
 
 test("这一问与往后各问的附件都带上本机原件；「不在工作目录」只在最新一问说一回", async () => {
   const calls = [],
-    f = load(["messageForApi", "attachmentPlaces", "setup:(fn,meta)=>{bridge=fn;getAttachmentMeta=meta;}"]);
-  f.setup(
-    async (route, body) => {
-      calls.push([route, body.ids]);
-      if (route === "/api/files/paths") return { paths: { t1: "D:\\言\\附件\\t1.csv" } };
-      return {};
-    },
-    async () => ({ kind: "text", name: "a.csv", data: "a,b\n1,2" })
-  );
+    f = load(["messageForApi", "attachmentPlaces", "setBridge: fn => { bridge = fn; }"]);
+  f.setBridge(async (route, body) => {
+    calls.push([route, body.ids]);
+    if (route === "/api/files/paths") return { paths: { t1: "D:\\言\\附件\\t1.csv" } };
+    if (route === "/api/files/get") return { record: { kind: "text", name: "a.csv", data: "a,b\n1,2" } };
+    throw Error(`意外的路由：${route}`);
+  });
   const message = { id: "u1", role: "user", content: "看", attachments: [{ id: "t1", name: "a.csv", kind: "text", size: 8 }] };
   const places = await f.attachmentPlaces([message]);
   const latest = text(await f.messageForApi(message, true, 24000, true, places));
