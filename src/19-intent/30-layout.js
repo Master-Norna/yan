@@ -15,6 +15,8 @@
  * @typedef {{ width: number, height: number, nodes: PlacedNode[], edges: PlacedEdge[], knots: PlacedKnot[], boxes: number[][] }} Drawing
  */
 const GRAPH_DRAW = { rowH: 30, lane: 12, gap: 46, knot: 15, mark: 17, pad: 8 };
+/** 以名为键的表：节点名由模型起，撞上 constructor、toString 这类内置属性时，不能把原型上的东西当成一项 @param {Record<string, any>} [entries] */
+const bareRecord = (entries = {}) => Object.assign(Object.create(null), entries);
 /** 字宽：页面用画布按言的字体量，量不了（测试里）按字数估 */
 const graphMeasure = (() => {
   let ctx = null;
@@ -60,12 +62,14 @@ function reducedNeeds(nodes) {
     }
     return out;
   };
-  return Object.fromEntries(
-    Object.entries(nodes).map(([id, node]) => {
-      const needs = node.needs.filter(k => nodes[k]),
-        firm = hard(id);
-      return [id, needs.filter(k => !firm.some(other => other !== k && below(other).has(k)))];
-    })
+  return bareRecord(
+    Object.fromEntries(
+      Object.entries(nodes).map(([id, node]) => {
+        const needs = node.needs.filter(k => nodes[k]),
+          firm = hard(id);
+        return [id, needs.filter(k => !firm.some(other => other !== k && below(other).has(k)))];
+      })
+    )
   );
 }
 /**
@@ -77,20 +81,30 @@ function reducedNeeds(nodes) {
 function drawGraphLayout(list, { measure = graphMeasure } = {}) {
   const { rowH, lane, gap, knot, pad } = GRAPH_DRAW;
   /** @type {Record<string, DrawNode>} */
-  const all = Object.fromEntries(list.map(node => [node.id, node]));
+  const all = bareRecord(Object.fromEntries(list.map(node => [node.id, node])));
   const needs = reducedNeeds(all);
   const ids = list.map(node => node.id);
   if (!ids.length) return { width: 0, height: 0, nodes: [], edges: [], knots: [], boxes: [] };
-  const deps = Object.fromEntries(ids.map(id => [id, []]));
-  for (const id of ids) for (const k of needs[id]) deps[k].push(id);
+  const deps = bareRecord(Object.fromEntries(ids.map(id => [id, []])));
+  for (const id of ids) for (const k of needs[id] || []) if (deps[k]) deps[k].push(id);
   // 分列：离根的距离取「所有等它的项」里最远的再加一——前提总在它所撑的结论之前，又尽量靠根，链短的不被拉长
-  const rank = {};
-  const rankOf = id => (rank[id] ??= deps[id].length ? 1 + Math.max(...deps[id].map(rankOf)) : 0);
-  ids.forEach(rankOf);
-  const top = Math.max(...ids.map(id => rank[id])),
+  // 手编出的环在半路上截住（分层图折叠时偶尔会绕回来）：不加这一道，一张环着的图就整张打不开
+  /** @type {Map<string, number>} */
+  const rank = new Map();
+  const rankOf = (id, path = new Set()) => {
+    if (rank.has(id)) return rank.get(id);
+    if (path.has(id)) return 0;
+    path.add(id);
+    const value = deps[id].length ? 1 + Math.max(...deps[id].map(k => rankOf(k, path))) : 0;
+    path.delete(id);
+    rank.set(id, value);
+    return value;
+  };
+  ids.forEach(id => rankOf(id));
+  const top = Math.max(...ids.map(id => rank.get(id))),
     L = top + 1,
     layers = Array.from({ length: L }, () => []),
-    lay = {};
+    lay = bareRecord();
   const put = (v, l) => {
     layers[l].push(v);
     lay[v] = l;
@@ -100,13 +114,13 @@ function drawGraphLayout(list, { measure = graphMeasure } = {}) {
   const visit = id => {
     if (seen.has(id)) return;
     seen.add(id);
-    put(id, top - rank[id]);
+    put(id, top - rank.get(id));
     needs[id].forEach(visit);
   };
   ids.filter(id => !deps[id].length).forEach(visit);
   ids.forEach(visit);
   // 隔列的线拆成一串，中间每列一个窄位
-  const nbr = {},
+  const nbr = bareRecord(),
     chains = [];
   const link = (a, b) => {
     (nbr[a] ||= []).push(b);
@@ -125,7 +139,7 @@ function drawGraphLayout(list, { measure = graphMeasure } = {}) {
       chains.push({ from: k, to: id, chain });
     }
   // 排序减交叉：按一侧邻居的平均位置排，平手看另一侧；来回几遍，留交叉最少（同样少取后来）的一回
-  const pos = {};
+  const pos = bareRecord();
   const index = () => layers.forEach(vs => vs.forEach((v, i) => (pos[v] = i)));
   const crossings = () => {
     let n = 0;
@@ -179,7 +193,7 @@ function drawGraphLayout(list, { measure = graphMeasure } = {}) {
     layers[l].forEach((v, i) => (out[i] = i ? out[i - 1] + size(layers[l][i - 1]) / 2 + size(v) / 2 : 0));
     return out;
   };
-  const y = {};
+  const y = bareRecord();
   layers.forEach((vs, l) => {
     const off = offsets(l),
       mid = (off.at(-1) || 0) / 2;
@@ -204,7 +218,7 @@ function drawGraphLayout(list, { measure = graphMeasure } = {}) {
       for (const b of blocks) for (let i = b.from; i <= b.to; i++) y[vs[i]] = b.sum / b.n + off[i];
     }
   // 列宽量出来；汇点要在列前留出一个结的位置
-  const width = {};
+  const width = bareRecord();
   for (const id of ids) width[id] = drawNodeWidth(all[id], measure);
   const knotted = id => needs[id].length >= 3 || (all[id].any && needs[id].length >= 2);
   const colW = layers.map(vs => Math.max(0, ...vs.filter(v => all[v]).map(v => width[v])));

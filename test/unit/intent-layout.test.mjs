@@ -116,6 +116,33 @@ test("随机的几百张图：字框不相叠，线不穿字，结不压字", ()
   assert.equal(checked, 400);
 });
 
+test("节点名撞上内置属性（constructor、toString）也画得出", () => {
+  // 节点名由模型起；以名为键的表若是普通对象，constructor 会拿到原型上的函数，当成「已有的一项」，整张图画不出来
+  const graph = [
+    { id: "constructor", label: "构造", needs: [], state: "open", root: true },
+    { id: "toString", label: "转字", needs: ["constructor"], state: "doing" },
+    { id: "hasOwnProperty", label: "自有", needs: ["toString"], state: "holds" }
+  ];
+  const drawing = f.drawGraphLayout(graph);
+  assert.equal(drawing.nodes.length, 3);
+  assert.equal(drawing.edges.length, 2);
+});
+
+test("折叠时绕回来的环：照样摆得出来，不把整张卡片拖垮", () => {
+  // 模块作根、以外面的一项为前提，外面那一项又（经模块里的某项）以模块为前提——分层图里折成了一个环。
+  // 布局不能一直往前提上找（此前这里栈溢出，「图」整张打不开）
+  const graph = [
+    { id: "模块", label: "模块", needs: ["最小验证"], state: "doing", root: true },
+    { id: "最小验证", label: "最小验证", needs: ["撞车核对"], state: "waiting" },
+    { id: "撞车核对", label: "撞车核对", needs: ["模块"], state: "holds" }
+  ];
+  const drawing = f.drawGraphLayout(graph);
+  assert.equal(drawing.nodes.length, 3);
+  for (let i = 0; i < drawing.boxes.length; i++)
+    for (let j = i + 1; j < drawing.boxes.length; j++) assert.ok(!overlap(drawing.boxes[i], drawing.boxes[j]), "环上的两项叠在了一起");
+  assert.ok(drawing.width > 0 && drawing.height > 0);
+});
+
 test("能经别的前提走到的直连线不画：发版—行号那条省去", () => {
   const nodes = {
     ship: { id: "ship", needs: ["lines", "tests", "docs"], state: "open" },
