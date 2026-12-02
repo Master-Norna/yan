@@ -394,7 +394,9 @@ function renderHelperPanel(fresh = false) {
 function paintedStep(stepId) {
   const message = currentConversation()?.messages.find(m => (m.steps || []).some(step => step.id === stepId));
   if (!message) return null;
-  const stack = document.querySelector(`#messages [data-message="${CSS.escape(message.id)}"] details.tool-stack`);
+  const article = document.querySelector(`#messages [data-message="${CSS.escape(message.id)}"]`);
+  revealCompacted(article);
+  const stack = article?.querySelector("details.tool-stack");
   /** @type {any} */ (stack)?._paintBody?.();
   return stack?.querySelector(`.tool-step[data-step-id="${CSS.escape(stepId)}"]`) || null;
 }

@@ -70,7 +70,7 @@ function syncList(host, parts, animate = false) {
 /** @param {Message} message @param {{ steps?: boolean }} [options] */
 function paintMessage(message, options = {}) {
   const article = document.querySelector(`[data-message="${CSS.escape(message.id)}"]`);
-  if (article?.classList.contains("assistant")) paintAssistant(/** @type {HTMLElement} */ (article), message, options);
+  if (article?.matches(".assistant:not(.compacted)")) paintAssistant(/** @type {HTMLElement} */ (article), message, options);
   return article;
 }
 /** @param {Message} message */

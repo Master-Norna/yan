@@ -36,7 +36,8 @@ function restoreScrollPosition(snapshot, { follow = true } = {}) {
     return;
   }
   const anchor = snapshot.anchorId ? host.querySelector(`[data-message="${CSS.escape(snapshot.anchorId)}"]`) : null;
-  if (anchor) host.scrollTop += anchor.getBoundingClientRect().top - host.getBoundingClientRect().top - snapshot.anchorOffset;
+  if (anchor && !anchor.classList.contains("compacted"))
+    host.scrollTop += anchor.getBoundingClientRect().top - host.getBoundingClientRect().top - snapshot.anchorOffset;
   else host.scrollTop = Math.min(snapshot.top, Math.max(0, host.scrollHeight - host.clientHeight));
 }
 // 标题下的元信息行：日期、几问、旁注、图；一答收尾后也刷一次。绑定（更换）目录、存入卷宗都在侧栏对话的「⋯」里，这里不重复
@@ -106,7 +107,7 @@ function renderConversation(shouldScroll = false) {
   lastRenderedConvId = c.id;
   scrollHost.classList.remove("converge");
   refreshNoteCounts(c);
-  const { added } = syncMessages(c, converged);
+  syncChatMessages(c, converged);
   // 按需接回另存的行迹再重画；已收起的纯思绪等人摊开才取（见 01-store/35-cold.js）。
   warmInView(c);
   if (converged) {
@@ -133,13 +134,6 @@ function renderConversation(shouldScroll = false) {
     lastVizThemeKey = themeKey;
     rethemeHtmlApps($("#messages"));
   }
-  for (const node of added) {
-    void loadThumbnails(node);
-    renderEnhancements(node);
-    decorateNoteAnchors(node);
-  }
-  syncActiveAnchor();
-  foldCompacted(c);
   renderOutline();
   updateContextGauge();
   // 换答、重答与切版本都从这里过：工作区记的改动跟着当前答复走，不必等整页 render（见 workSyncConversation）。
@@ -164,22 +158,45 @@ function restorePlace() {
     c.unread = false;
   }
 }
-// 压缩过的前文在页面上折起（记录都在，只是不占地方）；最近一次压缩的分隔上有「展开前文 / 收起前文」
+// 折起的前文只留带 ID 的壳；已经画过的原样收着。展示、跳转和对话重画都走同一条消息同步路径。
 /** @param {Conversation} c */
-function foldCompacted(c) {
+function syncChatMessages(c, converged = false) {
   const host = $("#messages"),
-    index = lastContextIndex(c.messages, { withSummary: true });
-  const before = new Set(index > 0 ? c.messages.slice(0, index).map(m => m.id) : []);
-  for (const node of host.children) {
-    const id = node.dataset.message;
-    if (!id) continue;
-    node.classList.toggle("compacted", before.has(id) && !c.showCompacted);
+    index = lastContextIndex(c.messages, { withSummary: true }),
+    { added } = syncMessages(c, converged, c.showCompacted ? -1 : index);
+  for (const node of added) {
+    void loadThumbnails(node);
+    renderEnhancements(node);
+    decorateNoteAnchors(node);
   }
-  for (const button of host.querySelectorAll("[data-toggle-compacted]")) {
-    const own = button.closest("[data-message]")?.dataset.message === c.messages[index]?.id;
-    button.classList.toggle("hidden", !own || !before.size);
-    button.textContent = c.showCompacted ? t("收起前文") : t("展开前文");
+  syncActiveAnchor();
+  for (const button of host.querySelectorAll(":scope > .context-divider > [data-toggle-compacted]")) {
+    const own = index > 0 && button.parentElement.dataset.message === c.messages[index].id;
+    button.classList.toggle("hidden", !own);
+    button.setAttribute("aria-expanded", String(!!c.showCompacted));
+    const label = c.showCompacted ? t("收起前文") : t("展开前文");
+    if (button.textContent !== label) button.textContent = label;
   }
+}
+/** @param {Conversation} c */
+function setCompactedOpen(c, open) {
+  c.showCompacted = open;
+  syncChatMessages(c);
+  renderOutline();
+}
+// 有些跳转先在消息里找锚（问句里的旁注、行迹中的一步），得在查找子节点之前展开。
+/** @param {Element} target */
+function revealCompacted(target) {
+  const c = currentConversation();
+  if (c && target?.closest("#messages > .compacted")) setCompactedOpen(c, true);
+}
+/** @param {Message} message */
+function compactedShellHtml(message) {
+  if (message.role === "assistant") return assistantShellHtml(message);
+  const id = escapeHtml(message.id);
+  return message.role === "context"
+    ? `<div class="context-divider${message.summary ? " has-summary" : ""}" data-message="${id}"></div>`
+    : `<article class="message ${message.relay ? "relay" : "user"}" data-message="${id}"></article>`;
 }
 // 消息列表按 id 增量同步：没变的节点原样留下（图表、沙箱、展开状态都不动），只插入、替换或移除有变化的那几条。
 // 回复就地重画（见 07-paint.js，画法是幂等的，正在写的那条也一样画）；用户消息、分隔与提示签名一变整条换。
@@ -191,9 +208,11 @@ function messageSig(message, branch) {
   return `${density}${branch ? `${branch.at}/${branch.total}|` : ""}${editingMessageId === message.id ? `e${editingDropped.size}|` : ""}${noteCounts.get(message.id) || 0}|${JSON.stringify(message, (key, value) => (UI_STATE_FIELDS.has(key) ? undefined : value))}`;
 }
 /** @param {Conversation} c */
-function syncMessages(c, converged) {
-  /** @type {Array<{ key: string, message?: Message, branch?: any, html?: string, side?: boolean }>} */
-  const items = c.messages.map((message, index) => ({ key: message.id, message, branch: branchAt(c, index) }));
+function syncMessages(c, converged, foldAt) {
+  /** @type {Array<{ key: string, message?: Message, branch?: any, html?: string, side?: boolean, folded?: boolean }>} */
+  const items = c.messages.map((message, index) =>
+    index < foldAt ? { key: message.id, message, folded: true } : { key: message.id, message, branch: branchAt(c, index) }
+  );
   if (compactingIds.has(c.id))
     items.push({
       key: "__compacting",
@@ -217,25 +236,38 @@ function syncNodes(host, items, converged) {
   for (const item of items) {
     const node = existing.get(item.key);
     existing.delete(item.key);
-    const sig = item.html ?? messageSig(item.message, item.branch),
-      reply = item.message?.role === "assistant";
+    const sig = item.folded ? undefined : (item.html ?? messageSig(item.message, item.branch)),
+      reply = item.message?.role === "assistant",
+      changed = !item.folded && (!node || nodeSig.get(node) !== sig);
     let next = node;
-    if (!node || (!reply && nodeSig.get(node) !== sig)) {
-      template.innerHTML = item.html ?? (reply ? assistantShellHtml(item.message) : renderMessage(item.message, item.branch, item.side));
-      next = template.content.firstElementChild;
-      added.push(next);
-      if (!node && !converged) next.classList.add("is-new");
-    } else node.classList.remove("is-new");
+    node?.classList.remove("is-new");
+    if (!node || (!reply && changed)) {
+      template.innerHTML = item.folded
+        ? compactedShellHtml(item.message)
+        : (item.html ?? (reply ? assistantShellHtml(item.message) : renderMessage(item.message, item.branch, item.side)));
+      const full = template.content.firstElementChild;
+      // 跳转方手里可能已握着这个壳；露出问句或分隔时，只补（或更新）里面的内容。
+      if (node?.classList.contains("compacted")) {
+        node.className = full.className;
+        node.replaceChildren(...full.childNodes);
+      } else next = full;
+      if (!node && !converged && !item.folded) next.classList.add("is-new");
+    }
+    next.classList.toggle("compacted", !!item.folded);
     if (node && next !== node) {
       if (node === cursor) cursor = cursor.nextElementSibling;
       node.remove();
     }
     if (next === cursor) cursor = cursor.nextElementSibling;
     else host.insertBefore(next, cursor);
-    // 问句气泡挂上了才量得出截没截（见 25-bubble.js）
-    if (!reply && next !== node) watchBubbles(next);
+    if (item.folded) continue;
+    if (next !== node || (!reply && changed) || !nodeSig.has(next)) {
+      added.push(next);
+      // 问句气泡挂上了才量得出截没截（见 25-bubble.js）
+      if (!reply) watchBubbles(next);
+    }
     // 先挂上再画：交互内容、开合动效都要在页上才量得准
-    if (reply && (next !== node || item.message.status === "streaming" || nodeSig.get(next) !== sig))
+    if (reply && (changed || item.message.status === "streaming"))
       paintAssistant(next, item.message, { side: !!item.side, branch: item.branch });
     nodeSig.set(next, sig);
   }
@@ -355,8 +387,10 @@ function messageCostHtml(message) {
 function finalizeAssistant(conversation, assistant) {
   const article = document.querySelector(`#messages [data-message="${CSS.escape(assistant.id)}"]`);
   if (!article) return renderConversation(followBottom);
-  paintAssistant(/** @type {HTMLElement} */ (article), assistant);
-  nodeSig.set(article, messageSig(assistant, branchFor(assistant)));
+  if (!article.classList.contains("compacted")) {
+    paintAssistant(/** @type {HTMLElement} */ (article), assistant);
+    nodeSig.set(article, messageSig(assistant, branchFor(assistant)));
+  }
   $("#chatScroll").classList.remove("generating");
   renderHelperBar();
   if (followBottom) requestAnimationFrame(scrollBottom);

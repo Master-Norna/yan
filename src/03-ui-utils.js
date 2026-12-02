@@ -126,12 +126,7 @@ function scrollChatTo(article, block = "start", margin = 12) {
   followBottom = false;
   autoScrolling = false;
   // 落在压缩后折起的前文里（display: none，量不出位置）：先展开前文
-  const c = currentConversation();
-  if (c && article.closest("#messages > .compacted")) {
-    c.showCompacted = true;
-    foldCompacted(c);
-    renderOutline();
-  }
+  revealCompacted(article);
   const offset = article.getBoundingClientRect().top - host.getBoundingClientRect().top,
     target =
       block === "center"

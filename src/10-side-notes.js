@@ -402,9 +402,13 @@ function setupSidePanel() {
     if (!thread) return;
     const source = document.querySelector(`#messages [data-message="${CSS.escape(thread.anchor.messageId)}"]`);
     if (!source) return toast(t("所注段落不在当前版本中"));
-    // 所注的话落在收着的问句截掉的那段里：先摊开
-    const bubble = source.querySelector(`mark.note-anchor[data-thread="${CSS.escape(thread.id)}"]`)?.closest(".user-bubble.more");
-    if (bubble) toggleBubble(bubble, true);
+    revealCompacted(source);
+    // 所注的话落在收着的问句截掉的那段里：先摊开。刚画的气泡还没等到 ResizeObserver，先量这一只。
+    const bubble = source.querySelector(`mark.note-anchor[data-thread="${CSS.escape(thread.id)}"]`)?.closest(".user-bubble");
+    if (bubble) {
+      measureBubble(bubble);
+      toggleBubble(bubble, true);
+    }
     scrollChatTo(source, "center");
     source.classList.remove("flash");
     void source.offsetWidth;

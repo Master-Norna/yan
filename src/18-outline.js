@@ -225,10 +225,18 @@ function bindOutlineEvents() {
     if (!button) return;
     const c = currentConversation();
     if (!c) return;
-    c.showCompacted = !c.showCompacted;
-    foldCompacted(c);
-    renderOutline();
-    if (!c.showCompacted) scrollChatTo(button.closest(".context-divider"), "center");
+    const divider = button.closest(".context-divider");
+    if (c.showCompacted) {
+      setCompactedOpen(c, false);
+      return scrollChatTo(divider, "center");
+    }
+    // 展开会在分隔线上方添进整段前文：托住这条线，不让贴底或新插的正文夺走视线。
+    const host = $("#chatScroll"),
+      top = divider.getBoundingClientRect().top;
+    followBottom = false;
+    autoScrolling = false;
+    setCompactedOpen(c, true);
+    host.scrollTop += divider.getBoundingClientRect().top - top;
   });
   $("#outline").addEventListener("click", event => {
     const item = event.target.closest(".outline-item");
