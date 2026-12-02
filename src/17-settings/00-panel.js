@@ -41,7 +41,59 @@ function closeSettings() {
   }
   render();
 }
+// 版本与正式发布包的入口属于整个设置，而不是文档一栏。
+function renderReleaseFooter() {
+  const foot = $(".settings-nav-foot");
+  let host = $("#releaseFooter");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "releaseFooter";
+    host.className = "settings-release";
+    host.innerHTML = `<div class="settings-release-row"><span id="releaseVersion"></span><button type="button" id="releaseCheck">${brushIcon("reload")}<span>${t("检查更新")}</span></button></div><div id="releaseStatus" role="status" aria-live="polite"></div>`;
+    foot.after(host);
+    const button = $("#releaseCheck"),
+      label = button.querySelector("span"),
+      status = $("#releaseStatus");
+    let download = null;
+    button.addEventListener("click", async () => {
+      if (download) {
+        downloadHref(download.url, download.name);
+        download = null;
+        label.textContent = t("检查更新");
+        status.textContent = t("下载后请退出旧版并解压新版");
+        status.classList.remove("has-update");
+        return;
+      }
+      button.disabled = true;
+      button.classList.add("checking");
+      label.textContent = t("检查中");
+      status.textContent = "";
+      status.classList.remove("has-update");
+      try {
+        const result = await bridge("/api/update/check", {}, AbortSignal.timeout(35000));
+        if (result.status === "available") {
+          download = result;
+          status.textContent = t`发现新版本 v${result.version}`;
+          status.classList.add("has-update");
+        } else if (result.status === "current") {
+          status.textContent = t("已是最新版本");
+        } else {
+          status.textContent = t("当前平台暂无发布包");
+        }
+      } catch {
+        status.textContent = t("检查更新失败");
+      } finally {
+        button.disabled = false;
+        button.classList.remove("checking");
+        label.textContent = download ? t("下载更新") : t("检查更新");
+      }
+    });
+  }
+  $("#releaseVersion").textContent = `v${bootstrap.version || APP_VERSION}`;
+}
+
 function renderSettings() {
+  renderReleaseFooter();
   if (!SETTINGS_TABS[settingsTab]) settingsTab = "general";
   const [html, bind, lead] = SETTINGS_TABS[settingsTab];
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === settingsTab));
