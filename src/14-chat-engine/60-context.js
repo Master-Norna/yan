@@ -175,7 +175,11 @@ function learnContextWindow(profile, message) {
   profile.contextWindow = limit;
   saveStoreSoon();
 }
-// 下一次请求约有多大：上一轮接口报了实际的提示用量就以它为底，只估此后新添的；没报就整份估（连同系统提示与工具定义）
+// 改写 history 时，只在碰到已实测的前缀才丢掉底数；尾部还没算进去，无须失效。
+function invalidateRequestSize(overrides, from) {
+  if (overrides?.seen?.at > from) overrides.seen = null;
+}
+// 下一次请求约有多大：实测过的前缀没变时才以它为底，只估新添的；否则整份估（连同系统提示与工具定义）
 function requestSize(history, overrides) {
   const seen = overrides.seen;
   if (seen && seen.at <= history.length) return seen.tokens + estimateTokens(history.slice(seen.at));
@@ -280,7 +284,7 @@ async function keepInWindow(profile, history, signal, overrides, { overflow = fa
         return false;
       }
       if (mark) mark.status = "done";
-      overrides.seen = null;
+      invalidateRequestSize(overrides, 0);
       overrides.folds = (overrides.folds || 0) + 1;
       overrides.onSize?.(requestSize(history, overrides));
       return true;
@@ -303,7 +307,7 @@ async function keepInWindow(profile, history, signal, overrides, { overflow = fa
     );
     history.splice(head, cut - head, ...noteMessages(note));
     if (mark) Object.assign(mark, { status: "done", note, fold: { ...mark.fold, to: note.length } });
-    overrides.seen = null;
+    invalidateRequestSize(overrides, head);
     overrides.folds = (overrides.folds || 0) + 1;
     overrides.onSize?.(requestSize(history, overrides));
     return true;
@@ -341,7 +345,7 @@ function foldByModel(history, overrides, steps) {
     region = history.slice(head, at);
   step.fold = { steps: region.filter(m => m.role === "tool").length, from: regionChars(region), to: step.note.length };
   history.splice(head, history.length - head, ...noteMessages(step.note), ...kept);
-  overrides.seen = null;
+  invalidateRequestSize(overrides, head);
   overrides.folds = (overrides.folds || 0) + 1;
   overrides.onSize?.(requestSize(history, overrides));
 }
