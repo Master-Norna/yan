@@ -160,10 +160,9 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
       ...(body.scratch === false ? {} : { scratch: await measureScratch(root) })
     };
   }, failed);
-  // 问一句这一处是什么：地址行里输的话（工作区、游目）据此决定是换到那一层、还是去开那一件。
-  // 只答一件事（目录 / 文件 / 没有），不列不读
-  const handleArchiveStat = jsonRoute(async body => {
-    const target = resolveFile(body.path);
+  // 问这一处是什么（目录 / 文件 / 没有），不列不读；单件与工作区改动面共用判据。
+  async function statArchivePath(raw) {
+    const target = resolveFile(raw);
     try {
       const stat = await fs.promises.stat(target);
       return {
@@ -177,6 +176,29 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
       // 没有权限等错误不是文件已被删除；只有路径不存在才报 missing。
       if (error.code === "ENOENT" || error.code === "ENOTDIR") return { kind: "missing", path: target };
       throw error;
+    }
+  }
+  const handleArchiveStat = jsonRoute(async body => {
+    const { paths } = body;
+    if (paths === undefined) return statArchivePath(body.path);
+    if (!Array.isArray(paths) || paths.length > 16) throw Error("每批文件路径须为数组，至多 16 件");
+    // 按传入次序回报。留一点时间给过桥：到点只把仍未回的留空，不赔上别件已有的结果。
+    const entries = paths.map(() => null);
+    let timer;
+    try {
+      await Promise.race([
+        Promise.all(
+          paths.map(async (item, i) => {
+            entries[i] = await statArchivePath(item).catch(error => ({ kind: "unreadable", error: failed(error) }));
+          })
+        ),
+        new Promise(resolve => {
+          timer = setTimeout(resolve, 7000);
+        })
+      ]);
+      return { entries: entries.slice() };
+    } finally {
+      clearTimeout(timer);
     }
   }, failed);
   // 清草稿：给了 id 只清那段对话的，否则整个 .草稿 目录

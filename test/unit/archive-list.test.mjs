@@ -117,27 +117,119 @@ test("单层列目录报告拒绝访问，卷宗全树仍可略过读不了的�
   assert.deepEqual([deep.data.dirs, deep.data.entries], [[], []]);
 });
 
-test("改动所及的隐藏文件直接 stat，不依赖卷宗的扫描结果", async t => {
+async function statRequest(route, body) {
+  let status, data;
+  await route(Readable.from([Buffer.from(JSON.stringify(body))]), {
+    writeHead: code => (status = code),
+    end: text => (data = JSON.parse(text))
+  });
+  return { status, data };
+}
+
+test("单件与分批 stat 沿用同一判据，隐藏文件、缺件、不可读各自回报", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "yan-work-stat-")),
-    route = createArchive({ archiveHome: () => root })["POST /api/archive/stat"];
+    route = createArchive({ archiveHome: () => root })["POST /api/archive/stat"],
+    file = path.join(root, ".gitignore"),
+    missing = path.join(root, "missing.md"),
+    notDir = path.join(file, "child.md"),
+    denied = path.join(root, "denied.md"),
+    relative = "relative.md";
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const file = path.join(root, ".gitignore");
   fs.writeFileSync(file, "abc");
-  const stat = async target => {
-    let status, data;
-    await route(Readable.from([Buffer.from(JSON.stringify({ path: target }))]), {
-      writeHead: code => (status = code),
-      end: body => (data = JSON.parse(body))
+  const realStat = fs.promises.stat;
+  const disk = t.mock.method(fs.promises, "stat", async target => {
+    if (target === denied) throw Object.assign(Error("denied"), { code: "EACCES" });
+    // Windows 上子路径可能回来 ENOENT；固定此处为 ENOTDIR，再单测不丢这种缺件。
+    if (target === notDir) throw Object.assign(Error("not a directory"), { code: "ENOTDIR" });
+    return realStat(target);
+  });
+  const stat = target => statRequest(route, { path: target });
+  const present = await stat(file),
+    absent = await stat(missing),
+    absentBelowFile = await stat(notDir),
+    directory = await stat(root),
+    unreadable = await stat(denied),
+    invalid = await stat(relative);
+  assert.equal(present.status, 200);
+  assert.equal(present.data.kind, "file");
+  assert.equal(present.data.size, 3);
+  assert.ok(present.data.modifiedAt);
+  assert.deepEqual(absent, { status: 200, data: { kind: "missing", path: missing } });
+  assert.deepEqual(absentBelowFile, { status: 200, data: { kind: "missing", path: notDir } });
+  assert.equal(directory.status, 200);
+  assert.equal(directory.data.kind, "dir");
+  assert.deepEqual(unreadable, { status: 400, data: { error: "denied" } });
+  assert.equal(invalid.status, 400);
+  assert.match(invalid.data.error, /完整的绝对路径/);
+
+  disk.mock.resetCalls();
+  const paths = [denied, file, missing, root, relative, notDir, file];
+  const batch = await statRequest(route, { paths });
+  assert.deepEqual(batch, {
+    status: 200,
+    data: {
+      entries: [
+        { kind: "unreadable", ...unreadable.data },
+        present.data,
+        absent.data,
+        directory.data,
+        { kind: "unreadable", ...invalid.data },
+        absentBelowFile.data,
+        present.data
+      ]
+    }
+  });
+  assert.deepEqual(
+    disk.mock.calls.map(call => call.arguments[0]),
+    paths.filter(target => target !== relative)
+  );
+  fs.unlinkSync(file);
+  assert.deepEqual(await statRequest(route, { paths: [file] }), { status: 200, data: { entries: [{ kind: "missing", path: file }] } });
+
+  disk.mock.resetCalls();
+  assert.equal((await statRequest(route, { paths: Array(17).fill(root) })).status, 400);
+  assert.equal((await statRequest(route, { paths: root })).status, 400);
+  assert.equal(disk.mock.callCount(), 0);
+});
+
+test("一件 stat 到点仍未回，只把该件留空，已回的成功、缺件和不可读照交", async t => {
+  const root = os.tmpdir(),
+    route = createArchive({ archiveHome: () => root })["POST /api/archive/stat"],
+    [slow, file, missing, denied] = ["slow", "file", "missing", "denied"].map(name => path.join(root, name)),
+    facts = { isDirectory: () => false, size: 42, mtime: new Date(0) },
+    slowStat = Promise.withResolvers();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(fs.promises, "stat", async target => {
+    if (target === slow) return slowStat.promise;
+    if (target === missing) throw Object.assign(Error("missing"), { code: "ENOENT" });
+    if (target === denied) throw Object.assign(Error("denied"), { code: "EACCES" });
+    return facts;
+  });
+  let response;
+  const request = statRequest(route, { paths: [slow, file, missing, denied] }).then(result => (response = result));
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    await settle();
+    t.mock.timers.tick(6999);
+    await settle();
+    assert.equal(response, undefined);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.deepEqual(response, {
+      status: 200,
+      data: {
+        entries: [
+          null,
+          { kind: "file", path: file, name: "file", size: 42, modifiedAt: new Date(0).toISOString() },
+          { kind: "missing", path: missing },
+          { kind: "unreadable", error: "denied" }
+        ]
+      }
     });
-    assert.equal(status, 200);
-    return data;
-  };
-  const present = await stat(file);
-  assert.equal(present.kind, "file");
-  assert.equal(present.size, 3);
-  assert.ok(present.modifiedAt);
-  assert.equal((await stat(path.join(root, "missing.md"))).kind, "missing");
-  assert.equal((await stat(root)).kind, "dir");
+  } finally {
+    slowStat.resolve(facts);
+    await request;
+  }
 });
 
 test("工作区显示项目点文件，卷宗仍略过；数量与可见项一致", async t => {

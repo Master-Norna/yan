@@ -524,17 +524,19 @@ async function workRefresh() {
     if (work.mode === "changes") {
       const files = workChangedFiles(),
         entries = new Map();
-      // 小批并行：不扫无关目录，也不一次发出无界数量的请求。
+      // 每批只过桥一次；相对路不猜落点，读不了或没回的件不作缺件。
       for (let i = 0; i < files.length; i += 16) {
-        await Promise.all(
-          files.slice(i, i + 16).map(async file => {
-            const info = changeAbsPath(file.path, "")
-              ? await bridge("/api/archive/stat", { path: file.path }, AbortSignal.timeout(8000)).catch(() => null)
-              : null;
-            entries.set(file.path, info);
-          })
-        );
+        const paths = files
+          .slice(i, i + 16)
+          .filter(file => changeAbsPath(file.path, ""))
+          .map(file => file.path);
+        if (!paths.length) continue;
+        const result = await bridge("/api/archive/stat", { paths }, AbortSignal.timeout(8000)).catch(() => null);
         if (rev !== work.rev) return;
+        paths.forEach((path, j) => {
+          const entry = result?.entries?.[j];
+          entries.set(path, entry?.kind === "unreadable" ? null : entry || null);
+        });
       }
       if (rev !== work.rev) return;
       work.changeEntries = entries;
