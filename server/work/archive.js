@@ -115,15 +115,12 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
     // depth: 1 只列这一层（游目的工作区：看一处代码目录不必为看一层把整棵树都走一遍）。
     // 路径仍相对根，这一层的就是名字本身
     const shallow = Number(body.depth) === 1;
-    // 工作区看代码目录：项目点文件照列，仍略过言的运行数据、链接与忽略目录。
+    // 工作区看代码目录：项目点文件照列，仍略过言的运行数据与忽略目录。
+    // .yan 照列（2026-12-02 用户提）：隔着它才看得见目录记忆与图，想读的时候不必另开一条路；里面只有几份小文本，不拖慢列表
     const workspace = shallow && body.workspace === true,
       /** @type {(entry: import("node:fs").Dirent) => boolean} */
       visible = workspace
-        ? entry =>
-            !entry.isSymbolicLink() &&
-            entry.name !== SCRATCH_DIR &&
-            entry.name !== ".yan" &&
-            !(entry.isDirectory() && WORK_SKIP.has(entry.name))
+        ? entry => !entry.isSymbolicLink() && entry.name !== SCRATCH_DIR && !(entry.isDirectory() && WORK_SKIP.has(entry.name))
         : archiveVisible;
     await walkArchive(root, root, out, dirs, shallow, visible);
     if (shallow) {
