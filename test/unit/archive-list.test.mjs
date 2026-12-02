@@ -232,7 +232,7 @@ test("一件 stat 到点仍未回，只把该件留空，已回的成功、缺�
   }
 });
 
-test("工作区显示项目点文件，卷宗仍略过；数量与可见项一致", async t => {
+test("工作区显示项目点文件与 .yan（目录记忆在那里），卷宗仍略过；数量与可见项一致", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "yan-work-visible-")),
     route = createArchive({ archiveHome: () => root })["POST /api/archive/list"];
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -251,8 +251,10 @@ test("工作区显示项目点文件，卷宗仍略过；数量与可见项一�
   const files = work.entries.map(file => file.name);
   assert.deepEqual(files, [".gitignore"]);
   const dirs = work.dirs.map(dir => dir.name);
-  assert.deepEqual(dirs, [".github", "src"]);
-  assert.equal(work.dirs[1].files, 2);
+  // .yan 与项目点文件同列：用户有时要翻目录记忆与图（2026-12-02）
+  assert.deepEqual(dirs, [".github", ".yan", "src"]);
+  assert.equal(work.dirs.find(dir => dir.name === ".yan").files, 0);
+  assert.equal(work.dirs.find(dir => dir.name === "src").files, 2);
   const archive = await list(false);
   assert.deepEqual(archive.entries, []);
   const archiveDirs = archive.dirs.map(dir => dir.name);

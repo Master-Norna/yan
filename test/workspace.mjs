@@ -42,6 +42,9 @@ mkdirSync(`${ROOT}/空夹`, { recursive: true });
 writeFileSync(`${ROOT}/笔记.md`, "# 笔记\n\n工作区里的这一份。\n");
 writeFileSync(`${ROOT}/一页.txt`, "只有一页字。\n");
 writeFileSync(`${ROOT}/子夹/深.md`, "# 深一层\n");
+// 言的运行数据（目录记忆、图）落在 .yan/：工作区照列，想读的时候点开就是，不必另开一条路
+mkdirSync(`${ROOT}/.yan`, { recursive: true });
+writeFileSync(`${ROOT}/.yan/记忆.md`, "# 记忆\n\n这一条要看得见。\n");
 
 const wordNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const sheetNS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -122,6 +125,12 @@ check(
 );
 await openDir("空夹");
 await waitFor(`document.querySelector("#workStrips").textContent.includes("此层尚空")`);
+// .yan 不是被藏起来的运行数据：目录记忆与图要点得开
+await openDir(".yan");
+await waitFor(`!!document.querySelector('[data-work-file$="/.yan/记忆.md"]')`);
+await evalJs(`document.querySelector('[data-work-file$="/.yan/记忆.md"]')?.click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage")?.textContent.includes("这一条要看得见")`, 8000);
+check(".yan 与里面的目录记忆在工作区里看得见、点得开", true);
 // 开着动效快速反向：末态仍以树的实际状态为准。
 await evalJs(`document.documentElement.dataset.inkMotion = "on"; true`);
 await evalJs(`${dirNamed("子夹")}.click(); ${dirNamed("子夹")}.click(); true`);

@@ -567,6 +567,7 @@ var YAN_EN = {
   这件已从卷宗移除: "This file was removed from Files",
   "正在取出…": "Loading…",
   "未能预览：{0}": "Can't preview: {0}",
+  "图没能摊开：{0}": "Couldn't lay out the plan: {0}",
   下载查看: "Download",
   以本机程序打开: "Open with system app",
   本机打开: "Open with system app",

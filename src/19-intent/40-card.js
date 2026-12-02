@@ -135,8 +135,8 @@ const intentWhere = (intent, id) => intentAncestors(intent, id).reverse().join("
 function intentLevelEdges(intent, level, past = false) {
   const member = intentLayer(intent, level, past),
     at = id => [id, ...intentAncestors(intent, id)].find(k => member(k) && !intent.nodes[k].keep),
-    /** @type {Record<string, Set<string>>} */ direct = {},
-    /** @type {Record<string, Set<string>>} */ lifted = {},
+    /** @type {Record<string, Set<string>>} */ direct = bareRecord(),
+    /** @type {Record<string, Set<string>>} */ lifted = bareRecord(),
     ghosts = new Set();
   for (const id of Object.keys(intent.nodes)) {
     const to = intentGone(intent, id) ? undefined : at(id);
@@ -149,12 +149,51 @@ function intentLevelEdges(intent, level, past = false) {
       ((id === to && need === from ? direct : lifted)[to] ||= new Set()).add(from);
     }
   }
-  const ids = Object.keys(intent.nodes).filter(id => at(id) === id);
-  return {
-    needs: Object.fromEntries(ids.map(id => [id, [...new Set([...(direct[id] || []), ...(lifted[id] || [])])]])),
-    soft: Object.fromEntries(ids.map(id => [id, [...(lifted[id] || [])].filter(k => !direct[id]?.has(k))])),
-    ghosts: [...ghosts]
+  const ids = Object.keys(intent.nodes).filter(id => at(id) === id),
+    needs = bareRecord(Object.fromEntries(ids.map(id => [id, [...new Set([...(direct[id] || []), ...(lifted[id] || [])])]]))),
+    soft = bareRecord(Object.fromEntries(ids.map(id => [id, [...(lifted[id] || [])].filter(k => !direct[id]?.has(k))])));
+  // 提层偶尔把三条线接成一个环：外面的项依赖模块里的某项（提成「外面 → 模块」），模块的收口项又依赖外面的一项（提成「模块 → 外面」）。
+  // 环摆不成图，读着也自相矛盾。这一层断掉「外面依赖模块」那条提上来的线：点开那一项，它写成的前提照旧列着；
+  // 而模块对外的前提只在这一张图上露面，不能丢
+  const isModule = id => intentChildren(intent, id).length > 0,
+    isLifted = (to, from) => (soft[to] || []).includes(from);
+  for (let guard = 0; guard < 32; guard++) {
+    const ring = needsCycle(needs);
+    if (!ring) break;
+    const ringEdges = ring.map((id, i) => [id, ring[(i + 1) % ring.length]]).filter(([to, from]) => isLifted(to, from)),
+      cut = ringEdges.find(([, from]) => isModule(from)) || ringEdges[0];
+    if (!cut) break;
+    needs[cut[0]] = needs[cut[0]].filter(k => k !== cut[1]);
+    soft[cut[0]] = soft[cut[0]].filter(k => k !== cut[1]);
+  }
+  return { needs, soft, ghosts: [...ghosts] };
+}
+/** 这一层的前提里若有环，给出一圈（首尾同一项只写一次）；没有即 null @param {Record<string, string[]>} needs */
+function needsCycle(needs) {
+  /** @type {Map<string, number>} */
+  const state = new Map(),
+    stack = [];
+  /** @param {string} id @returns {string[]|null} */
+  const visit = id => {
+    const mark = state.get(id);
+    if (mark === 2) return null;
+    if (mark === 1) return stack.slice(stack.indexOf(id));
+    state.set(id, 1);
+    stack.push(id);
+    if (Object.hasOwn(needs, id))
+      for (const need of needs[id]) {
+        const found = visit(need);
+        if (found) return found;
+      }
+    stack.pop();
+    state.set(id, 2);
+    return null;
   };
+  for (const id of Object.keys(needs)) {
+    const found = visit(id);
+    if (found) return found;
+  }
+  return null;
 }
 /**
  * 图：前提在左、根在右。只画一层：全局，或某个模块里的（模块自己作收尾那一项）
@@ -488,7 +527,7 @@ async function openIntentCard(conversation, trigger = null) {
     if (revision !== viewerRevision) return;
     const stage = $("#fileViewerStage");
     if (stage?.querySelector(".intent-card"))
-      stage.innerHTML = `<div class="intent-card"><div class="file-viewer-empty">${escapeHtml(friendlyError(String(error.message || error)))}</div></div>`;
+      stage.innerHTML = `<div class="intent-card"><div class="file-viewer-empty">${escapeHtml(t`图没能摊开：${friendlyError(String(error.message || error))}`)}</div></div>`;
   }
 }
 /** 点中一项：图上、簿录里再点一下（或点笺的题）收起；别层的（前提、支撑、内含、墨痕里点的）跳到它那一层，墨痕收起 @param {string} id @param {boolean} toggle */
