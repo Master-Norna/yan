@@ -20,6 +20,23 @@ const wd = "E:\\项目\\言",
   screen = command => screenCommand(command, wd, win);
 
 const mac = command => screenCommand(command, "/Users/a/proj", { platform: "darwin" });
+// 长串筛查的时限：防的是「每个记号重扫整段」那类回溯爆炸（秒级以上），不是毫秒级调优。
+// 本机 `:;`×5000 首回约 104ms（V8 编译正则的冷启动）、其后约 15ms；2026-11-29 共享 runner 上冷启算到 327ms，
+// 原来 200ms 的红线把与筛查无关的改动拦了下来。这三条先跑热，再留足一台慢机的余量。
+const SCREEN_BUDGET_MS = 1000;
+// 先把各档的正则跑热：首次使用要付一次性的编译开销，时限量的是筛查耗时而不是 JIT
+function warmScreens() {
+  for (const platform of ["win32", "darwin"]) {
+    const options = { platform };
+    for (const check of [
+      c => screenCommand(c, platform === "win32" ? wd : "/Users/a/proj", options),
+      screenLoose,
+      screenAutoReview,
+      screenUnreviewable
+    ])
+      check("true", options);
+  }
+}
 
 test("Homebrew 安装只在 macOS 严档转单条出沙箱请示", () => {
   const darwin = { platform: "darwin" };
@@ -47,18 +64,8 @@ test("Homebrew 安装只在 macOS 严档转单条出沙箱请示", () => {
     assert.equal(mac(command), null, command);
 });
 
-test("注释与空行：两种平台的四档筛查各自 200ms 内返回", () => {
-  // 先把各档的正则跑热：首次使用要付一次性的编译开销，200ms 量的是筛查耗时而不是 JIT
-  for (const platform of ["win32", "darwin"]) {
-    const options = { platform };
-    for (const check of [
-      c => screenCommand(c, platform === "win32" ? wd : "/Users/a/proj", options),
-      screenLoose,
-      screenAutoReview,
-      screenUnreviewable
-    ])
-      check("true", options);
-  }
+test("注释与空行：两种平台的四档筛查不在长串上回溯", () => {
+  warmScreens();
   for (const command of [
     "# c\n".repeat(2000),
     "\n".repeat(4000),
@@ -79,13 +86,14 @@ test("注释与空行：两种平台的四档筛查各自 200ms 内返回", () =
         const result = check(command, options);
         const elapsed = performance.now() - start;
         assert.equal(result, null, `${platform} ${tier}`);
-        assert.ok(elapsed < 200, `${platform} ${tier}: ${command.length} 字符耗时 ${elapsed.toFixed(1)}ms`);
+        assert.ok(elapsed < SCREEN_BUDGET_MS, `${platform} ${tier}: ${command.length} 字符耗时 ${elapsed.toFixed(1)}ms`);
       }
     }
   }
 });
 
-test("未收尾的引号与 $()：两种平台的四档筛查各自 200ms 内返回", () => {
+test("未收尾的引号与 $()：两种平台的四档筛查不在长串上回溯", () => {
+  warmScreens();
   for (const command of ['"$('.repeat(2000), 'echo "$('.repeat(2000), "\"$('".repeat(2000), '"$(x"'.repeat(2000)]) {
     for (const platform of ["win32", "darwin"]) {
       const options = { platform };
@@ -99,13 +107,14 @@ test("未收尾的引号与 $()：两种平台的四档筛查各自 200ms 内返
         const result = check(command, options);
         const elapsed = performance.now() - start;
         assert.equal(result, null, `${platform} ${tier}: ${command.slice(0, 10)}…`);
-        assert.ok(elapsed < 200, `${platform} ${tier}: ${command.slice(0, 10)}… 耗时 ${elapsed.toFixed(1)}ms`);
+        assert.ok(elapsed < SCREEN_BUDGET_MS, `${platform} ${tier}: ${command.slice(0, 10)}… 耗时 ${elapsed.toFixed(1)}ms`);
       }
     }
   }
 });
 
-test("长串经 withoutExeDir 后的四种完整筛查各自 200ms 内返回", () => {
+test("长串经 withoutExeDir 后的四种完整筛查不在长串上回溯", () => {
+  warmScreens();
   for (const command of [
     "a=1 ".repeat(1000) + "x",
     "then ".repeat(800),
@@ -127,7 +136,7 @@ test("长串经 withoutExeDir 后的四种完整筛查各自 200ms 内返回", (
       const result = check(command, { platform: "darwin" });
       const elapsed = performance.now() - start;
       assert.equal(!!result, command.startsWith('"a" sudo') && check !== screenUnreviewable);
-      assert.ok(elapsed < 200, `${check.name}: ${command.slice(0, 10)}… 耗时 ${elapsed.toFixed(1)}ms`);
+      assert.ok(elapsed < SCREEN_BUDGET_MS, `${check.name}: ${command.slice(0, 10)}… 耗时 ${elapsed.toFixed(1)}ms`);
     }
   }
 });

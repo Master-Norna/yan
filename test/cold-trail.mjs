@@ -106,12 +106,20 @@ check(
 );
 check("the short reply stays whole in the chat file", !onDisk()?.messages?.[3]?.cold && onDisk()?.messages?.[3]?.content === "嗯。");
 check("the page keeps the moved part in hand", await evalJs(`${mine}.messages[1].reasoning.length === ${thought.length}`));
-// 重开页面：对话从目录读回来时缺着那几样，开这段时取回来接上（先回欢迎页，免得重开后直接停在这段）
-await evalJs(`document.querySelector("#newChat").click(); true`);
-await sleep(300);
+// 重开页面：对话从目录读回来时缺着那几样，开这段时取回来接上（先回欢迎页，免得重开后直接停在这段）。
+// 「停在哪」由 saveStoreSoon 的 300ms 防抖才写进浏览器；固定等 300ms 正压在线上，机器慢一拍时重开还会停回这段、
+// 行迹提前接回，这条就时红时绿。直接存一回（__yanSave 同步写 localStorage）并等它落进去，再重开。
+await evalJs(`document.querySelector("#newChat").click(); __yanSave(); true`);
+await waitFor(`JSON.parse(localStorage.getItem("yan-chat-v1") || "{}").settings?.lastConversationId === ""`, 5000).catch(() => {});
 await send("Page.navigate", { url: PAGE + "?again" });
 await waitFor(`!!${mine}`, 10000);
-check("after reload the chat comes back without the moved part", await evalJs(`${mine}.messages[1].reasoning === undefined`));
+check(
+  "after reload the chat comes back without the moved part",
+  await evalJs(`${mine}.messages[1].reasoning === undefined`),
+  await evalJs(
+    `JSON.stringify({ place: __yanState().settings.lastConversationId, open: !!document.querySelector('.message[data-message="a1"]') })`
+  )
+);
 await open();
 await waitFor(`${mine}.messages[1].reasoning?.length === ${thought.length}`, 8000).catch(() => {});
 check(
