@@ -38,8 +38,19 @@ try {
   await click("#welcome .send-trigger");
   const markers = '#messages .tool-step-delegate[data-status="running"]';
   await waitFor(`document.querySelectorAll(${JSON.stringify(markers)}).length === 2`);
-  await click(`${markers} > .tool-step-head`);
-  await waitFor(`${panel}.dataset.status === "running" && ${gap} > 200`);
+  await evalJs(`(() => {
+    const heads = [...document.querySelectorAll(${JSON.stringify(markers)})];
+    // 两名帮手并行，谁先落进行迹不定；用例要的是甲
+    const wanted = heads.find(head => head.querySelector(":scope > .tool-step-head .tool-title")?.textContent === "甲") || heads[0];
+    wanted.querySelector(":scope > .tool-step-head").click();
+    return true;
+  })()`);
+  // 慢机上点开那一刻正文还没写进纸面：首趟不到一屏时面板会一路跟到底（这是刻意的），
+  // 此时直接等「有一屏余量」会等成永远贴底。先等正文真的画出来，再滚回纸顶。
+  await waitFor(`document.querySelector("#helperTitle").textContent === "甲" && ${body}.textContent.includes("甲起笔")`);
+  await wheel(10000); // 先到底：贴底还没发生时 scrollTop 仍是 0，上翻关不掉跟随
+  await wheel(-10000);
+  await waitFor(`${gap} > 200`);
   await evalJs(
     `window.__trustedUp = 0; ${stage}.addEventListener("wheel", e => { if (e.isTrusted && e.deltaY < 0) window.__trustedUp++; }); true`
   );
