@@ -38,6 +38,8 @@ If an older bridge is still running on the same port after you update the portab
 
 ## After updating
 
+The lower-left corner of Settings shows the current version. Check updates looks only at official stable Releases in this repository. If a newer release has a portable ZIP for this platform, Download fetches that package; it never follows commits on main. Quit the old bridge, then extract and start the new package.
+
 Once the updated bridge is running, refresh any Yan tabs left open from before the update. Older pages may not show a refresh notice when they reconnect; there is no need to wait for one.
 
 ## Packaging
