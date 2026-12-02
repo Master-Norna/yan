@@ -1,16 +1,17 @@
 // 言 · 对话引擎 · 历史：每一问送给模型的历史怎么装（附件、引文、上一答的行迹、补言）
 // 本文件是 support.js 的一段，由桥接按文件名顺序拼进同一个闭包；无需模块系统
-const HISTORY_TEXT_CHARS = 3000;
+const HISTORY_TEXT_CHARS = 3000; // 与 server/files.js 的历史摘录一致
 // 旧版无摘要的分隔也截断发给模型的历史；页面只折叠确有摘要的前文。
 /** @param {Message[]} messages */
 function lastContextIndex(messages, { withSummary = false } = {}) {
   return messages.findLastIndex(m => m.role === "context" && (!withSummary || !!m.summary));
 }
-function attachmentExcerpt(text, name, label, place = "") {
+function attachmentExcerpt(text, name, label, place = "", textLength = undefined) {
   const value = String(text || ""),
+    length = textLength ?? value.length,
     at = place ? t`；本机原件：${place}` : "";
-  return value.length > HISTORY_TEXT_CHARS
-    ? t`\n\n--- 附件：${name}（${label}${at}，开头）---\n${value.slice(0, HISTORY_TEXT_CHARS)}\n[全文共 ${value.length} 字，此处只留开头 ${HISTORY_TEXT_CHARS} 字；其余要用时以 read_document 读取]`
+  return length > HISTORY_TEXT_CHARS
+    ? t`\n\n--- 附件：${name}（${label}${at}，开头）---\n${value.slice(0, HISTORY_TEXT_CHARS)}\n[全文共 ${length} 字，此处只留开头 ${HISTORY_TEXT_CHARS} 字；其余要用时以 read_document 读取]`
     : t`\n\n--- 附件：${name}（${label}${at}）---\n${value}`;
 }
 /** @param {Message} message */
@@ -301,13 +302,15 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
       } else notes += t`\n\n[图片 ${metadata.name} 未能适配为模型可读的格式${placeSuffix(places, metadata)}]`;
       continue;
     }
-    // 图片与要整份送的文件取原件；文本、抽出正文的只取正文
-    const file =
+    // 图片与要整份送的文件取原件；正文在最新一问取全文，往后只取摘录。
+    const { record: file, textLength } =
       metadata.data !== undefined
-        ? metadata
+        ? { record: metadata }
         : metadata.kind === "image" || raw
-          ? await getAttachment(metadata.id)
-          : await getAttachmentMeta(metadata.id);
+          ? { record: await getAttachment(metadata.id) }
+          : latest
+            ? { record: await getAttachmentMeta(metadata.id) }
+            : await readAttachmentMeta(metadata.id, true);
     if (!file) {
       notes += t`\n\n[附件 ${metadata.name} 的原件已找不到${placeSuffix(places, metadata)}]`;
       continue;
@@ -321,7 +324,7 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
               : `\n\n[点名用技能「${metadata.skill}」：说明过长未随消息附上，先用 read_document 翻阅附件 ${file.name}，再照它做。]`
             : t`\n\n[附件 ${file.name}：文本 ${String(file.data).length} 字，过长未随消息附上${placeSuffix(places, metadata)}；需要时用 read_document 按页或关键词读取]`
           : t`\n\n--- 附件：${file.name}${place ? t`（本机原件：${place}）` : ""} ---\n${file.data}`
-        : attachmentExcerpt(file.data, file.name, t("文本"), place);
+        : attachmentExcerpt(file.data, file.name, t("文本"), place, textLength);
       continue;
     }
     if (file.kind !== "image" && file.extractedText) {
@@ -329,7 +332,7 @@ async function messageForApi(message, latest, budget = inlineTextBudget(), image
         ? !inline(file.extractedText, reserved.get(metadata.id) || 0)
           ? t`\n\n[附件 ${file.name}：本机提取文本 ${String(file.extractedText).length} 字，过长未随消息附上${placeSuffix(places, metadata)}；需要时用 read_document 按页或关键词读取]`
           : t`\n\n--- 附件：${file.name}（本机提取${place ? t`；本机原件：${place}` : ""}）---\n${file.extractedText}`
-        : attachmentExcerpt(file.extractedText, file.name, t("本机提取"), place);
+        : attachmentExcerpt(file.extractedText, file.name, t("本机提取"), place, textLength);
       continue;
     }
     if (file.kind === "image" ? !images : !latest) {
