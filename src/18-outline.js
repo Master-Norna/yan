@@ -237,7 +237,7 @@ function bindOutlineEvents() {
     autoScrolling = false;
     setCompactedOpen(c, true);
     host.scrollTop += divider.getBoundingClientRect().top - top;
-    holdFoldView(divider, true);
+    holdChatAnchor(divider);
   });
   $("#outline").addEventListener("click", event => {
     const item = event.target.closest(".outline-item");

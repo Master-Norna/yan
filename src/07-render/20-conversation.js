@@ -123,7 +123,7 @@ function renderConversation(shouldScroll = false) {
   renderSendButtons();
   if (shouldScroll || !snapshot) {
     followBottom = true;
-    requestAnimationFrame(scrollBottom);
+    scrollLatestSoon();
   } else {
     restoreScrollPosition(snapshot);
     requestAnimationFrame(() => restoreScrollPosition(snapshot, { follow: false }));
@@ -393,5 +393,10 @@ function finalizeAssistant(conversation, assistant) {
   }
   $("#chatScroll").classList.remove("generating");
   renderHelperBar();
-  if (followBottom) requestAnimationFrame(scrollBottom);
+  if (followBottom) scrollLatestSoon();
+}
+// 下一帧贴底，但要问一句「这会儿还跟着吗」：一答开画的那一帧可能要排很久，
+// 这期间人已经翻到别处（或点了引文跳过去）了，再照旧贴底就把人从他要去的地方拽回来。
+function scrollLatestSoon() {
+  requestAnimationFrame(() => followBottom && scrollBottom());
 }

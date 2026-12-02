@@ -30,7 +30,9 @@ function bindScrollEvents() {
       relayout = el.scrollHeight !== lastScrollHeight && performance.now() - lastUserScrollAt > 800;
     lastScrollTop = el.scrollTop;
     lastScrollHeight = el.scrollHeight;
-    if ((!up && gap < 8) || (down && gap < FOLLOW_THRESHOLD)) {
+    // 往下靠到近底也一样：高度刚变过、人也没动手的，是补画完的内容把位置挤下去的，
+    // 不是人想接着看最新——别因此把跟随重新打开（展开折起的前文后跳进来时就会这样弹回底部）。
+    if ((!up && gap < 8) || (down && gap < FOLLOW_THRESHOLD && !relayout)) {
       followBottom = true;
       autoScrolling = false;
     } else if (up && !autoScrolling && gap > FOLLOW_THRESHOLD && !relayout) followBottom = false;

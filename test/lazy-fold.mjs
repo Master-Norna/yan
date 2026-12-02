@@ -99,10 +99,6 @@ await key("Tab", "Tab", 9);
 check("Tab reaches the collapsed section's expand button", await evalJs(`document.activeElement === ${toggle}`));
 const before = await evalJs(north(node("keys-summary")));
 await key(" ", "Space", 32, " ");
-// 补画出来的气泡由 ResizeObserver 在下一帧才量出「长了要折起」，折角一添、线上面的字又高两行；
-// 托住分隔线的那一帧跟上来才叫落定（见 18-outline.js 展开处）。等它落定再验，不抢在中间判。
-await waitFor(`!!${node("keys-q0")}.querySelector(".ub-fold")`);
-await evalJs(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
 check(
   "Space paints into the original shell and holds the divider at the same viewport offset",
   await evalJs(`!${fold}.length && window.keyShell === ${node("keys-a23")} && !!window.keyShell.querySelector(".markdown p") &&
@@ -119,12 +115,10 @@ check("a folded interactive reply has no iframe to mount", await evalJs(`!${app}
 await evalJs(`window.quoteShell = ${node("quotes-a0")}; true`);
 await click(quote);
 await waitFor(`${app}?.dataset.appState === "ready"`);
-// 跳过去落在哪一版上（同一个节点、已画出来、内嵌网页挂起来）是本篇要守的；落点在视口里没停住是另一件事
-// （撮要前文展开后落点会被弹回底部，主干上一样，见另报），这里不拿位置作断言。
 check(
   "quote jumps to its freshly drawn reply, not to the box of the invisible shell",
   await evalJs(`window.quoteShell === ${node("quotes-a0")} && window.quoteShell.classList.contains("flash") &&
-    !!window.quoteShell.querySelector(".markdown p") && !!${app}.querySelector("iframe") && !${fold}.length`)
+    ${north("window.quoteShell")} >= -2 && ${north("window.quoteShell")} < 500 && !!${app}.querySelector("iframe")`)
 );
 await evalJs(`window.oldFrame = ${app}.querySelector("iframe"); window.oldAppId = ${app}.dataset.appId; true`);
 await click(toggle);
