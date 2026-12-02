@@ -177,7 +177,11 @@ test("改动相对路按原步骤目录落地，与当前簿录所处目录无�
       work.root = "C:/one/sub";
       work.mode = "changes";
       workPaint = () => {};
-      bridge = async (route, body) => { paths.push(body.path); return {kind:"file", size:42}; };
+      bridge = async (route, body) => {
+        if (route !== "/api/archive/stat") throw Error("unexpected route");
+        paths.push(...body.paths);
+        return {entries: body.paths.map(() => ({kind:"file", size:42}))};
+      };
       return paths;
     }`
   ]);
@@ -203,7 +207,7 @@ test("改动列表和文件状态使用同一趟快照，显式刷新才整批�
       const files = [{path:"C:/one/A.md"}];
       currentConversation = () => ({workdir:"C:/one", messages: [{role:"assistant", steps: files.map(change => ({status:"done", root:"C:/one", change}))}]});
       workPaint = () => {};
-      bridge = async () => ({kind:"file"});
+      bridge = async (route, {paths}) => ({entries: paths.map(() => ({kind:"file"}))});
       work.mode = "changes";
       return files;
     }`
@@ -224,6 +228,106 @@ test("改动列表和文件状态使用同一趟快照，显式刷新才整批�
     ]
   );
 });
+
+test("改动面分成 16 件一批顺序过桥，单件状态不相互覆盖，断掉一批也继续", async () => {
+  const f = load([
+    "work",
+    "workRefresh",
+    "workChangeRows",
+    `setup: (files, ask) => {
+      work.mode = "changes";
+      currentConversation = () => ({workdir:"C:/one", messages: [{role:"assistant", steps: files.map(change => ({status:"done", root:"C:/one", change}))}]});
+      workPaint = () => {};
+      bridge = ask;
+    }`
+  ]);
+  const files = Array.from({ length: 33 }, (_, i) => ({ path: `C:/one/${String(i).padStart(2, "0")}.md`, created: i === 0 })),
+    paths = files.map(file => file.path),
+    calls = [],
+    firstBatch = Promise.withResolvers();
+  f.setup(files, async (route, body, signal) => {
+    calls.push({ route, body, signal });
+    if (calls.length === 1) return firstBatch.promise;
+    if (calls.length === 2) throw Error("断线");
+    return { entries: [{ kind: "file", size: 99 }] };
+  });
+  const refresh = f.workRefresh();
+  assert.deepEqual(
+    calls.map(call => call.body),
+    [{ paths: paths.slice(0, 16) }]
+  );
+  assert.equal(f.work.full, false);
+  firstBatch.resolve({
+    entries: [{ kind: "file", size: 0 }, { kind: "missing" }, { kind: "unreadable" }, ...Array(13).fill(null)]
+  });
+  await refresh;
+  assert.deepEqual(
+    calls.map(call => call.body.paths),
+    [paths.slice(0, 16), paths.slice(16, 32), paths.slice(32)]
+  );
+  assert.ok(calls.every(call => call.route === "/api/archive/stat" && call.signal instanceof AbortSignal));
+  assert.equal(f.work.error, "");
+  assert.equal(f.work.changeEntries.get(paths[2]), null);
+  assert.deepEqual(
+    f.workChangeRows().map(row => [row.path, row.state, row.size ?? null]),
+    paths.map((path, i) => [path, ...(i === 0 ? ["add", 0] : i === 1 ? ["missing", null] : i === 32 ? ["mod", 99] : ["", null])])
+  );
+});
+
+for (const change of ["reply", "mode"]) {
+  test(`改动面的旧批次回包不跨${change === "reply" ? "答" : "面"}，也不再发后续批次`, async () => {
+    const f = load([
+      "work",
+      "workRefresh",
+      "workSwitch",
+      "workSyncConversation",
+      `setup: (chat, ask) => {
+        work.mode = "changes";
+        work.open = true;
+        work.root = chat.workdir;
+        work.context = JSON.stringify([chat.id, chat.workdir]);
+        currentConversation = () => chat;
+        workPaint = () => {};
+        bridge = ask;
+      }`
+    ]);
+    const paths = Array.from({ length: 17 }, (_, i) => `C:/one/old-${i}.md`),
+      reply = (id, paths) => ({ role: "assistant", id, steps: paths.map(path => ({ status: "done", change: { path } })) }),
+      chat = { id: "same-chat", workdir: "C:/one", messages: [reply("old", paths)] },
+      late = Promise.withResolvers(),
+      requests = [];
+    f.setup(chat, async (route, body) => {
+      requests.push({ route, body });
+      if (route === "/api/archive/list") return { entries: [{ name: "dir-view" }] };
+      if (body.paths?.[0] === second) return { entries: [{ kind: "file", size: 123 }] };
+      return late.promise;
+    });
+    const refresh = f.workRefresh();
+    if (change === "reply") {
+      chat.messages.push(reply("new", [second]));
+      f.workSyncConversation();
+    } else f.workSwitch("list");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.work.full, true);
+    late.resolve({ entries: paths.slice(0, 16).map(() => ({ kind: "missing" })) });
+    await refresh;
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[0], { route: "/api/archive/stat", body: { paths: paths.slice(0, 16) } });
+    if (change === "reply") {
+      assert.deepEqual(requests[1], { route: "/api/archive/stat", body: { paths: [second] } });
+      assert.deepEqual(
+        f.work.changeFiles.map(file => file.path),
+        [second]
+      );
+      assert.deepEqual([...f.work.changeEntries.values()], [{ kind: "file", size: 123 }]);
+    } else {
+      assert.equal(requests[1].route, "/api/archive/list");
+      assert.deepEqual(f.work.entries, [{ name: "dir-view" }]);
+      assert.deepEqual(f.work.changeFiles, []);
+      assert.equal(f.work.changeEntries.size, 0);
+    }
+  });
+}
 
 test("当前缺件不冒充本答删除，历史写入仍可查；下载没有快照时给出明确提示", () => {
   const f = load(["work", "workChangeRows", "workDiffHtml", `setup: () => { currentConversation = () => ({workdir: "C:/one"}); }`]);
