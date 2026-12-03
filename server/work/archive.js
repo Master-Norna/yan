@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const createLocks = require("./locks.js");
 const { sendJson, jsonRoute, errorText, uniqueStamp, sendFile, openWithSystem, receiveUpload } = require("../http.js");
+const { reveal } = require("../platform.js");
 const {
   SCRATCH_DIR,
   WORK_SKIP,
@@ -334,13 +335,13 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
     if (!stat) throw Error(`卷宗里没有这一项：${raw}`);
     return { target, stat };
   }
-  // 名字只取一段：斜杠与 Windows 不认的字符去掉；首尾的点与空格也去掉（点起头的卷宗页不列，建了也看不见）
-  function cleanName(raw) {
+  // 名字只取一段：斜杠与 Windows 不认的字符去掉；卷宗默认去掉首尾的点与空格（点起头的卷宗页不列），工作区改名/建夹许留开头的点（如 .gitignore）
+  function cleanName(raw, allowDot = false) {
     const name = String(raw || "")
       .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
       .trim()
-      .replace(/^[. ]+|[. ]+$/g, "");
-    if (!name) throw Error("名字无效");
+      .replace(allowDot ? /^[ ]+|[ ]+$/g : /^[. ]+|[. ]+$/g, "");
+    if (!name || name === "." || name === "..") throw Error("名字无效");
     return name;
   }
   // 挪与改名是一回事：path 挪进 dir 那一层（缺省即原层），name 给了就换名。文件与夹一样挪。
@@ -351,7 +352,7 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
     const dir = body.dir === undefined ? path.dirname(from) : await archiveDirOf(root, body.dir);
     if (stat.isDirectory() && pathIsInside(from, dir)) throw Error("夹不能挪进它自己里头");
     const renaming = body.name !== undefined,
-      name = renaming ? cleanName(body.name) : path.basename(from);
+      name = renaming ? cleanName(body.name, body.workspace === true) : path.basename(from);
     const wanted = path.join(dir, name);
     if (wanted === from) return describeItem(root, from);
     // 只在 Windows 走仅改大小写的特例；其他平台仍走一般同名检查。
@@ -379,21 +380,23 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
     });
     return { removed: relPath(root, target) };
   }, failed);
-  // 新建夹：落在 dir 那一层；同名已有就给所选名字加序号
+  // 新建夹：落在 dir 那一层；同名已有就给所选名字加序号（exact 时遇同名直接报错）
   const handleArchiveMkdir = jsonRoute(async body => {
     const root = await archiveRoot(body.root, { create: true }),
-      target = await placeFree(await archiveDirOf(root, body.dir), cleanName(body.name || "新建夹"), to => fs.promises.mkdir(to)).catch(
-        error => {
-          throw Error(describeFsError(error, String(body.name || "")));
-        }
-      );
+      name = cleanName(body.name || "新建夹", body.workspace === true),
+      exact = body.exact === true,
+      target = await placeFree(await archiveDirOf(root, body.dir), name, to => fs.promises.mkdir(to), exact).catch(error => {
+        if (exact && error.code === "EEXIST") throw Error(`这一层已有「${name}」`);
+        throw Error(describeFsError(error, String(body.name || "")));
+      });
     return describeItem(root, target);
   }, failed);
-  // 以本机程序打开：预览认不得的、或只看得到结构的，交给系统的默认程序看原样
+  // 以本机程序打开（或在文件管理器中显出）：预览认不得的、或只看得到结构的，交给系统的默认程序看原样
   const handleArchiveOpen = jsonRoute(async body => {
     const file = resolveFile(body.file);
     if (!(await fs.promises.stat(file).catch(() => null))) throw Error(`没有这一件：${file}`);
-    openWithSystem(file);
+    if (body.reveal) reveal(file);
+    else openWithSystem(file);
     return { opened: file };
   }, failed);
   return {
