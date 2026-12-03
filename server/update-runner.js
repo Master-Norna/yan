@@ -97,9 +97,12 @@ function extractZip(zipFile, target, limit = MAX_EXTRACTED) {
     }
     fs.mkdirSync(path.dirname(to), { recursive: true });
     if (!insideReal(path.dirname(to), realRoot)) throw Error("ZIP 里有一条会写到目录外的路径");
+    // 预算恰好用尽时不再解：zipData 的 max 为 0 是「不限」，别让这一步把上限放空
+    const budget = limit - written;
+    if (budget <= 0) throw Error("更新包解开后超过大小上限");
     let data;
     try {
-      data = zipData(buffer, entry, limit - written);
+      data = zipData(buffer, entry, budget);
     } catch (error) {
       if (/** @type {NodeJS.ErrnoException} */ (error).code === "ERR_BUFFER_TOO_LARGE") throw Error("更新包解开后超过大小上限");
       throw error;
