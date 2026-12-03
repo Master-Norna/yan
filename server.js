@@ -273,12 +273,12 @@ const UPDATE = require("./server/update.js").routes({
   }
 });
 
-// 接口表：「方法 路径」→ 处理函数。受信的那一半能碰本机磁盘与本机服务（执事、卷宗、对话目录、存储、附件、模型转发，
-// 以及能打本机与内网的翻网页、http_request），只受理本站页面与本机脚本；另一半只有引导、总线与只取公网内容的检索。
+// 接口表：「方法 路径」→ 处理函数。OPEN_ROUTES 是不必按方法、参数细判的那一半（引导、总线、只取公网内容的检索、更新检查），
+// TRUSTED_ROUTES 那一半能碰本机磁盘与本机服务（执事、卷宗、对话目录、存储、附件、模型转发，以及能打本机与内网的翻网页、http_request）。
+// 两半的来源门禁一样，见 dispatch：只认本站页面（桥接此刻的端口）与本机脚本，别的本机端口开的页面一律不认。
 // 总线转交的请求仍由分发器照原门禁处理
 const OPEN_ROUTES = {
     "GET /api/bootstrap": handleBootstrap,
-    ...WEB.openRoutes,
     ...SEARCH.openRoutes,
     ...BUS.routes,
     ...UPDATE.openRoutes
@@ -300,7 +300,6 @@ const OPEN_ROUTES = {
     ...UPDATE.routes
   };
 const ROUTES = new Map(Object.entries({ ...OPEN_ROUTES, ...TRUSTED_ROUTES }));
-const TRUSTED_PATHS = new Set(Object.keys(TRUSTED_ROUTES).map(key => key.split(" ")[1]));
 
 const NOT_FOUND_PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>此页不存在 · 言</title><style>html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#fbfaf6;color:#292724;font-family:"Noto Serif SC","Songti SC","STSong",serif}@media(prefers-color-scheme:dark){body{background:#1e1c19;color:#e6e1d6}}main{text-align:center;letter-spacing:.06em}.seal{display:inline-grid;place-items:center;width:34px;height:34px;border:1px solid #9b5540;color:#9b5540;font-size:18px;transform:rotate(-3deg)}h1{margin:18px 0 8px;font-weight:500;font-size:24px}p{margin:0 0 22px;opacity:.6;font-size:13px}a{color:#9b5540;text-decoration:none;font-size:13px;border-bottom:1px solid currentColor}</style></head><body><main><span class="seal">空</span><h1>此页不存在</h1><p>所寻之处并无一字</p><a href="/">回到案前</a></main></body></html>`;
 // 页面脚本与样式由多段源文件拼成：按请求即时拼接（ETag 取各段的大小与修改时间），src/ 改一段、刷新即生效；不落成文件
@@ -404,10 +403,10 @@ async function dispatch(req, res) {
     const urlPath = new URL(req.url, `http://${HOST}`).pathname;
     if (urlPath.startsWith("/api/") && req.headers[WEB.OUTBOUND_MARK] !== undefined)
       return sendJson(res, 403, { error: "桥接不受理自己转出的请求" });
-    if (urlPath.startsWith("/api/") && req.headers.origin && !allowedOrigin(req.headers.origin))
-      return sendJson(res, 403, { error: "此页面无权调用本机桥接" });
-    if (TRUSTED_PATHS.has(urlPath) && !trustedWorkRequest(req))
-      return sendJson(res, 403, { error: "此页面无权调用本机执事接口，请从桥接地址打开「言」" });
+    // 来源门禁对 /api/ 一视同仁：别的本机端口开的页面同样不认。引导会给出存储根与工作目录，
+    // 检索要占用公网出口与无头浏览器，总线会让页面丢开普通连接——这些都不该由一个不相干的页面来花。
+    if (urlPath.startsWith("/api/") && !trustedWorkRequest(req))
+      return sendJson(res, 403, { error: "此页面无权调用本机桥接，请从桥接地址打开「言」" });
     corsHeaders(req, res);
     if (req.method === "OPTIONS") {
       res.writeHead(204);

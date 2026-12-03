@@ -63,6 +63,15 @@ for (let i = 0; i < 40; i++) {
   const webview = await post("/api/work/prepare", { workdir: WORK }, { Origin: "vscode-webview://untrusted-extension" });
   check("extension webviews are not implicitly trusted", webview.status === 403, String(webview.status));
 }
+// 引导会给出存储根、工作目录与 Shell：本站页面与本机脚本照旧拿得到，别的本机端口开的页面拿不到
+{
+  const crossPort = await fetch(`${BASE}/api/bootstrap`, { headers: { Origin: "http://127.0.0.1:9999" } });
+  check("another local port cannot read the bootstrap", crossPort.status === 403, String(crossPort.status));
+  await crossPort.body?.cancel();
+  const own = await fetch(`${BASE}/api/bootstrap`);
+  check("local scripts still get the bootstrap", own.status === 200, String(own.status));
+  await own.body?.cancel();
+}
 const openBus = (page, origin) =>
   new Promise(resolve => {
     const events = [];
@@ -84,24 +93,31 @@ const openBus = (page, origin) =>
   const foreign = await openBus("foreign-page-1", "https://evil.example");
   check("foreign origin cannot open the bus", foreign.status === 403, String(foreign.status));
   foreign.close();
+  // 别的本机端口开的页面与本站不是一回事：流开不了，也借不了总线（引导会给出存储根，检索与总线都要占用桥接的资源）
   const other = "http://localhost:5173",
-    bus = await openBus("other-port-page", other);
-  check("another local port may open the bus", bus.status === 200, String(bus.status));
-  const sent = await post(
-    "/api/bus/send",
-    { page: "other-port-page", id: "w1", path: "/api/work/prepare", body: JSON.stringify({ workdir: WORK }) },
-    { Origin: other }
-  );
+    crossPort = await openBus("other-port-page", other);
+  check("another local port cannot open the bus", crossPort.status === 403, String(crossPort.status));
+  crossPort.close();
+  const own = `http://127.0.0.1:${PORT}`,
+    bus = await openBus("own-page-1", own);
+  check("a page on the bridge's own port opens the bus", bus.status === 200, String(bus.status));
+  const sent = await post("/api/bus/send", { page: "own-page-1", id: "w1", path: "/api/store/config/load", body: "{}" }, { Origin: own });
   await new Promise(r => setTimeout(r, 300));
   const head = bus.events.find(event => event.id === "w1" && event.t === "head");
   check(
-    "bus keeps the work gate of the original origin",
-    sent.status === 202 && head?.status === 403,
+    "the bus runs a request for its own page",
+    sent.status === 202 && head?.status === 200,
     JSON.stringify({ sent: sent.status, head })
   );
-  const nested = await post("/api/bus/send", { page: "other-port-page", id: "w2", path: "/api/bus/send", body: "{}" }, { Origin: other });
+  const crossSend = await post(
+    "/api/bus/send",
+    { page: "own-page-1", id: "w2", path: "/api/store/config/load", body: "{}" },
+    { Origin: other }
+  );
+  check("another local port cannot send through the bus", crossSend.status === 403, String(crossSend.status));
+  const nested = await post("/api/bus/send", { page: "own-page-1", id: "w3", path: "/api/bus/send", body: "{}" }, { Origin: own });
   check("bus cannot be sent into itself", nested.status === 400, String(nested.status));
-  const unknown = await post("/api/bus/send", { page: "no-such-page-1", id: "w3", path: "/api/bootstrap", body: "{}" });
+  const unknown = await post("/api/bus/send", { page: "no-such-page-1", id: "w4", path: "/api/bootstrap", body: "{}" });
   check("sending to a page without a stream is refused", unknown.status === 409, String(unknown.status));
   bus.close();
 }
