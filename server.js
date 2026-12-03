@@ -307,6 +307,8 @@ const BUNDLES = {
   "/support.js": { build: () => currentBundler().bundleScript(), type: "application/javascript; charset=utf-8" },
   "/app.css": { build: () => currentBundler().bundleStyles(), type: "text/css; charset=utf-8" }
 };
+// ETag 与响应体跟着拼接结果的版本戳走：304 命中时连哈希与 Buffer 都不必重算（拼接本身已按戳缓存，见 server/build.js）
+const BUNDLE_CACHE = new Map();
 // web/ 整片按站点根开放：子目录里的字体、图片与根上那几件一样是公开资源，加一件只需放进去；
 // vendor/ 是随页面分发的纯前端资源，i18n/ 是界面的译文表，都在仓库根下的原位置；提示词随页面脚本拼进 /support.js。
 const PAGE_DIR = path.join(ROOT, "web");
@@ -333,17 +335,24 @@ function serveBundle(req, res, urlPath) {
   if (!entry) return false;
   const bundle = entry.build();
   if (!bundle.files.length) return false;
-  // 版本戳是各段的名字、大小、修改时间连成的一长串：整串取指纹，不能只截开头——后面哪段改了，开头照旧
-  const etag = `W/"${createHash("sha1").update(bundle.stamp).digest("base64url")}-${bundle.text.length.toString(16)}"`;
-  const headers = { "Content-Type": entry.type, "Cache-Control": "no-cache", ETag: etag };
-  if (req.headers["if-none-match"] === etag) {
+  let cached = BUNDLE_CACHE.get(urlPath);
+  if (cached?.stamp !== bundle.stamp) {
+    // 版本戳是各段的名字、大小、修改时间连成的一长串：整串取指纹，不能只截开头——后面哪段改了，开头照旧
+    cached = {
+      stamp: bundle.stamp,
+      etag: `W/"${createHash("sha1").update(bundle.stamp).digest("base64url")}-${bundle.text.length.toString(16)}"`,
+      body: Buffer.from(bundle.text, "utf8")
+    };
+    BUNDLE_CACHE.set(urlPath, cached);
+  }
+  const headers = { "Content-Type": entry.type, "Cache-Control": "no-cache", ETag: cached.etag };
+  if (req.headers["if-none-match"] === cached.etag) {
     res.writeHead(304, headers);
     res.end();
     return true;
   }
-  const body = Buffer.from(bundle.text, "utf8");
-  res.writeHead(200, { ...headers, "Content-Length": body.length });
-  res.end(req.method === "HEAD" ? undefined : body);
+  res.writeHead(200, { ...headers, "Content-Length": cached.body.length });
+  res.end(req.method === "HEAD" ? undefined : cached.body);
   return true;
 }
 function sendNotFound(res) {
