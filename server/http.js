@@ -156,10 +156,16 @@ function uniqueStamp() {
 }
 // 先写临时文件再改名：写临时文件时中断，不会把正本截成半截。关键提交可先刷稳临时文件，
 // 但各平台的目录改名持久性仍不同，不能承诺断电后一定保留这次提交。
-function writeAtomic(file, data, durable = false) {
+// mode 只给 POSIX 用：带秘密的落盘（配置、配置备份、登录凭证）传 0o600，别照 umask 给同机其他用户留一份；
+// Windows 没有这套权限位，传了也不生效
+function writeAtomic(file, data, durable = false, mode = 0) {
   const temp = `${file}.${uniqueStamp()}.tmp`;
   try {
-    fs.writeFileSync(temp, data, { encoding: typeof data === "string" ? "utf8" : undefined, flush: durable });
+    fs.writeFileSync(temp, data, {
+      encoding: typeof data === "string" ? "utf8" : undefined,
+      flush: durable,
+      ...(mode ? { mode } : {})
+    });
     replaceFile(temp, file);
   } catch (error) {
     try {

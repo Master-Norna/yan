@@ -71,7 +71,8 @@ module.exports = function createChatgpt({ home, route = jsonRoute }) {
   function load() {
     return readJsonFile(file()) || {};
   }
-  const save = data => writeAtomic(file(), JSON.stringify(data, null, 1));
+  // 凭证里是 access / refresh token：POSIX 上写的时候就只给本人读写（Windows 没有这套权限位，靠账户隔离）
+  const save = data => writeAtomic(file(), JSON.stringify(data, null, 1), false, 0o600);
   /** @param {Record<string, any>} fresh 令牌端点的回应 @param {Record<string, any>} [kept] 先前的那份 */
   const tokensOf = (fresh, kept = {}) => ({
     access_token: fresh.access_token,

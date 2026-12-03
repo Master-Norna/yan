@@ -1,5 +1,5 @@
 // 桥接安全检查：Origin 门禁、工作目录必须完整限定、链接不能越出工作目录；卷宗接口不能越出卷宗目录、网页按纯文本给；沙箱在桥接这头守
-import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, symlinkSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, symlinkSync, existsSync, statSync } from "node:fs";
 import http from "node:http";
 const PORT = Number(process.env.YAN_PORT || 8797),
   BASE = `http://127.0.0.1:${PORT}`;
@@ -677,6 +677,20 @@ check("screen: a harmless command passes", r.status === 200 && r.data.why === nu
     backups.length > 0 && JSON.parse(readFileSync(`${backupDir}/${backups[0]}`, "utf8")).profiles?.[0]?.id === "p",
     JSON.stringify(backups)
   );
+  // 正本与快照里都是明文 Key：POSIX 上只给本人读写（Windows 没有这套权限位，靠账户隔离，跳过这几条）
+  if (!win) {
+    const modeOf = file => (existsSync(file) ? (statSync(file).mode & 0o777).toString(8) : "缺");
+    check(
+      "the config itself is readable by its owner only",
+      modeOf(`${TMP}/security/.yan/配置.json`) === "600",
+      modeOf(`${TMP}/security/.yan/配置.json`)
+    );
+    check(
+      "a snapshot and its directory are readable by its owner only",
+      backups.length > 0 && modeOf(`${backupDir}/${backups[0]}`) === "600" && modeOf(backupDir) === "700",
+      `${modeOf(backupDir)}/${backups.length ? modeOf(`${backupDir}/${backups[0]}`) : "缺"}`
+    );
+  }
 }
 // ---- 删除记录：别处删了的对话，迟到的旧保存不让它复活；删后又真存了（在里头说话、从备份导回）的照存
 {

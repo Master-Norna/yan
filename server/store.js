@@ -17,7 +17,18 @@ const path = require("node:path");
 const os = require("node:os");
 const { expandHome, pathIsInside } = require("./work/paths.js");
 
-const MAC = process.platform === "darwin";
+const MAC = process.platform === "darwin",
+  PRIVATE = process.platform !== "win32",
+  SECRET_MODE = 0o600,
+  PRIVATE_DIR_MODE = 0o700;
+// 配置里是明文的 API Key（模型、专司、MCP 的 token 都在这一份里）：POSIX 上只给本人读写。
+// Windows 没有这套权限位，靠的是账户隔离，chmod 不生效
+function privateMode(file, mode) {
+  if (!PRIVATE) return;
+  try {
+    fs.chmodSync(file, mode);
+  } catch {}
+}
 
 /** @param {{ working?: () => number, background?: () => boolean, environment?: () => boolean, beforeMove?: () => void, onMove?: () => void, acquire?: (root: string) => () => void }} [options] */
 module.exports = function createStore({
@@ -99,6 +110,9 @@ module.exports = function createStore({
   }
   function claimRoot() {
     release = acquire(root);
+    // 从旧版升上来的根里，配置与备份还是照 umask 落下的 0644 / 0755：取得所有权时收紧一次
+    privateMode(paths().config, SECRET_MODE);
+    privateMode(path.join(root, "配置备份"), PRIVATE_DIR_MODE);
   }
   function releaseRoot() {
     release();
@@ -136,8 +150,10 @@ module.exports = function createStore({
     const dir = path.join(root, "配置备份"),
       slot = new Date().toISOString().slice(0, 13).replace(/[-T:]/g, ""),
       file = path.join(dir, `${slot}.json`);
-    fs.mkdirSync(dir, { recursive: true });
-    if (!fs.existsSync(file)) writeAtomic(file, text);
+    fs.mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
+    // 备份里与正本一样是明文 Key：目录只给本人进（旧版留下的宽权限一并收紧），文件只给本人读
+    privateMode(dir, PRIVATE_DIR_MODE);
+    if (!fs.existsSync(file)) writeAtomic(file, text, false, SECRET_MODE);
     const backups = fs
       .readdirSync(dir)
       .filter(name => /^\d{10}\.json$/.test(name))
@@ -189,7 +205,7 @@ module.exports = function createStore({
       const savedAt = Math.max(Number(body.savedAt) || Date.now(), current + 1);
       const next = JSON.stringify({ 言: "配置", ...body.config, savedAt }, null, 1);
       if (previous && previous !== next) backupConfig(previous);
-      writeAtomic(paths().config, next, true);
+      writeAtomic(paths().config, next, true, SECRET_MODE);
       return { savedAt };
     },
     error => `配置未能落盘：${errorText(error, 200)}`
