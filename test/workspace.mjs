@@ -41,6 +41,30 @@ mkdirSync(`${ROOT}/子夹`, { recursive: true });
 mkdirSync(`${ROOT}/空夹`, { recursive: true });
 writeFileSync(`${ROOT}/笔记.md`, "# 笔记\n\n工作区里的这一份。\n");
 writeFileSync(`${ROOT}/一页.txt`, "只有一页字。\n");
+writeFileSync(`${ROOT}/文档编辑.md`, "# 标题\n\n第一段说明。\n\n| 列名 | 数值 |\n| --- | --- |\n| 甲 | 10 |\n");
+writeFileSync(`${ROOT}/数据表.csv`, '"品名",数量,备注\n藜麦,2,"原备注"\n燕麦,5,普通\n');
+writeFileSync(
+  `${ROOT}/笔记本.ipynb`,
+  JSON.stringify(
+    {
+      cells: [
+        { cell_type: "markdown", metadata: {}, source: ["# 说明\n"] },
+        {
+          cell_type: "code",
+          execution_count: 1,
+          metadata: {},
+          outputs: [{ output_type: "stream", name: "stdout", text: ["ok\n"] }],
+          source: ["print(1)\n"]
+        }
+      ],
+      metadata: { language_info: { name: "python" } },
+      nbformat: 4,
+      nbformat_minor: 5
+    },
+    null,
+    2
+  ) + "\n"
+);
 writeFileSync(`${ROOT}/子夹/深.md`, "# 深一层\n");
 // 言的运行数据（目录记忆、图）落在 .yan/：工作区照列，想读的时候点开就是，不必另开一条路
 mkdirSync(`${ROOT}/.yan`, { recursive: true });
@@ -591,6 +615,100 @@ check(
   );
   await evalJs('document.querySelector("[data-work-edit]").click(); true');
   await waitFor('!document.querySelector("[data-office-field]")');
+}
+
+// 文本、Markdown、CSV 表格、Notebook 原生编辑：沿用同一张纸面，不掉回案面，也保持可预览与表格操作。
+{
+  await evalJs(`document.querySelector('[data-work-file$="/一页.txt"]').click(); true`);
+  await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("只有一页字")`);
+  const previewPaperBg = await evalJs(`getComputedStyle(document.querySelector("#fileViewerStage .file-viewer-text")).backgroundColor`);
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .file-viewer-text .work-file-editor")`);
+  const editPaperBg = await evalJs(`getComputedStyle(document.querySelector("#fileViewerStage .file-viewer-text")).backgroundColor`);
+  check("纯文本点编辑后仍在 .file-viewer-text 纸面上，底色不变", previewPaperBg === editPaperBg, `${previewPaperBg} vs ${editPaperBg}`);
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!document.querySelector("#fileViewerStage .work-file-editor")`);
+
+  await evalJs(`document.querySelector('[data-work-file$="/文档编辑.md"]').click(); true`);
+  await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "标题"`);
+  const mdPreviewBg = await evalJs(`getComputedStyle(document.querySelector("#fileViewerStage .file-viewer-text")).backgroundColor`);
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-md-editor .work-md-block")`);
+  const mdEditBg = await evalJs(`getComputedStyle(document.querySelector("#fileViewerStage .file-viewer-text")).backgroundColor`);
+  check(
+    "Markdown 点编辑沿用预览纸面，不跳回源码裸框",
+    mdPreviewBg === mdEditBg && (await evalJs(`document.querySelector("#fileViewerStage h1")?.textContent === "标题"`))
+  );
+  await evalJs(
+    `(() => { const p = [...document.querySelectorAll(".work-md-block")].find(el => el.dataset.mdType === "paragraph"); p.click(); return true; })()`
+  );
+  await waitFor(`!!document.querySelector(".work-md-inline")`);
+  await evalJs(
+    `(() => { const ta = document.querySelector(".work-md-inline"); ta.value = "改写后的段落。"; ta.dispatchEvent(new Event("input", { bubbles: true })); ta.blur(); return true; })()`
+  );
+  await waitFor(
+    `!document.querySelector(".work-md-inline") && document.querySelector("#fileViewerStage").textContent.includes("改写后的段落")`
+  );
+  await evalJs(
+    `(() => { const td = document.querySelector(".work-md-cell"); td.focus(); td.textContent = "新列"; td.dispatchEvent(new Event("input", { bubbles: true })); td.blur(); return true; })()`
+  );
+  check("Markdown 未保存时旁显保存按钮", await evalJs(`!!document.querySelector("[data-work-save]")`));
+  await evalJs(`document.querySelector('[data-work-raw="true"]').click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`);
+  check(
+    "Markdown 编辑态切源码保留未保存修改",
+    await evalJs(`document.querySelector("#fileViewerStage .work-file-editor").value.includes("改写后的段落")`)
+  );
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
+  const mdSaved = readFileSync(`${ROOT}/文档编辑.md`, "utf8");
+  check("Markdown 原地编辑与表格改动写回磁盘", mdSaved.includes("改写后的段落。") && mdSaved.includes("新列"), mdSaved);
+
+  await evalJs(`document.querySelector('[data-work-file$="/数据表.csv"]').click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .file-viewer-table")`);
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-table-editor .work-table-cell")`);
+  check("CSV 点编辑保持原生表格网格，不变成纯文本", await evalJs(`!document.querySelector("#fileViewerStage .work-file-editor")`));
+  await evalJs(
+    `(() => { const cell = document.querySelector('.work-table-cell[data-row="2"][data-col="2"]'); cell.focus(); cell.textContent = "甲,乙"; cell.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  await evalJs(`document.querySelector('[data-table-action="add-row"]').click(); true`);
+  await waitFor(`document.querySelectorAll(".work-table-editor tbody tr").length === 3`);
+  await evalJs(
+    `(() => { const cell = document.querySelector('.work-table-cell[data-row="3"][data-col="0"]'); cell.focus(); cell.textContent = "小米"; cell.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  await evalJs(`document.querySelector('[data-work-raw="true"]').click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`);
+  check(
+    "CSV 切到源码可看到已序列化的逗号引号与未改行的原引号",
+    await evalJs(
+      `(() => { const v = document.querySelector("#fileViewerStage .work-file-editor").value; return v.includes('"品名",数量,备注') && v.includes('"甲,乙"'); })()`
+    )
+  );
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
+  const csvSaved = readFileSync(`${ROOT}/数据表.csv`, "utf8");
+  check(
+    "CSV 原生表格编辑保存正确",
+    csvSaved.includes('"品名",数量,备注') && csvSaved.includes('燕麦,5,"甲,乙"') && csvSaved.includes("小米,,"),
+    csvSaved
+  );
+
+  await evalJs(`document.querySelector('[data-work-file$="/笔记本.ipynb"]').click(); true`);
+  await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("print(1)")`);
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`document.querySelectorAll(".work-ipynb-cell").length === 2`);
+  check("Notebook 编辑保留代码输出可见", await evalJs(`document.querySelector(".work-ipynb-out")?.textContent.includes("ok")`));
+  await evalJs(
+    `(() => { const c = document.querySelectorAll(".work-ipynb-cell")[1]; c.value = "print(2)\\n"; c.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
+  const nbSaved = JSON.parse(readFileSync(`${ROOT}/笔记本.ipynb`, "utf8"));
+  check(
+    "Notebook 原地编辑保存保留原有结构与输出",
+    nbSaved.cells[1].source.join("") === "print(2)\n" && nbSaved.cells[1].outputs[0].text[0] === "ok\n"
+  );
 }
 
 check("全程没有页面异常", await evalJs(`window.__yanExceptions.length === 0`), await evalJs(`JSON.stringify(window.__yanExceptions)`));

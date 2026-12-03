@@ -634,7 +634,7 @@
   opacity: 0.45;
 }
 
-/* 编辑只是文件内容的另一态；不新增保存栏。 */
+/* 编辑只是文件内容的另一态；纸面与预览保持一致，改动未存时在模式栏显「保存」。 */
 .work-dirty-dot {
   flex: none;
   width: 7px;
@@ -642,24 +642,43 @@
   border-radius: 50%;
   background: var(--accent);
 }
+#workDocMode .work-save-btn {
+  width: auto;
+  height: 26px;
+  padding: 0 9px;
+  margin-right: 3px;
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--accent);
+  font: var(--fs-note) var(--title);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+#workDocMode .work-save-btn:hover {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
 #workContent .work-file-editor {
   box-sizing: border-box;
   display: block;
   width: 100%;
-  height: 100%;
   min-height: 160px;
-  padding: 12px;
+  field-sizing: content;
+  padding: 0;
   resize: none;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--ink);
-  font-family: ui-monospace, monospace;
-  font-size: inherit;
-  line-height: 1.6;
+  caret-color: var(--accent);
+  font:
+    12.5px/1.75 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
   tab-size: 4;
-  white-space: pre;
-  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
 }
 
 .work-office-inline {
@@ -679,4 +698,166 @@
 .viewer-sheet .work-office-inline {
   display: block;
   min-width: 1em;
+}
+.viewer-sheet :is(th, td):has(.work-office-inline:focus) {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+.viewer-sheet .work-office-inline:focus {
+  outline: none;
+}
+
+.work-table-cell,
+.work-md-cell {
+  min-width: 2em;
+  min-height: 1.4em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  outline: none;
+}
+.work-table-editor :is(th, td):has(.work-table-cell:focus),
+.work-md-cell:focus {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+.work-table-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.work-table-actions button {
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  color: var(--ink-3);
+  font: var(--fs-note) var(--title);
+  letter-spacing: 0.04em;
+  transition:
+    color var(--dur-quick),
+    border-color var(--dur-quick),
+    background var(--dur-quick);
+}
+.work-table-actions button:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--ink-3);
+  background: var(--paper-2);
+}
+
+.work-md-block {
+  position: relative;
+  border-radius: var(--radius-s);
+  cursor: text;
+  transition: background var(--dur-quick);
+}
+.work-md-block + .work-md-block {
+  margin-top: 0.85em;
+}
+.work-md-block > :first-child {
+  margin-top: 0;
+}
+.work-md-block > :last-child {
+  margin-bottom: 0;
+}
+.work-md-block:not(.editing):hover {
+  background: color-mix(in srgb, var(--ink) 2.5%, transparent);
+}
+.work-md-inline {
+  box-sizing: border-box;
+  display: block;
+  width: calc(100% + 12px);
+  field-sizing: content;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--radius-s);
+  outline: none;
+  resize: none;
+  background: color-mix(in srgb, var(--paper-2) 45%, var(--paper));
+  color: var(--ink);
+  caret-color: var(--accent);
+  font:
+    13px/1.75 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+.work-md-def {
+  color: var(--ink-3);
+  font:
+    12px/1.6 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+  word-break: break-all;
+}
+.work-md-append {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px 2px;
+  text-align: left;
+  color: var(--ink-3);
+  font: var(--fs-small) var(--title);
+  opacity: 0.55;
+  transition:
+    opacity var(--dur-quick),
+    color var(--dur-quick);
+}
+.work-md-append:hover,
+.work-md-append:focus-visible {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.work-ipynb-block + .work-ipynb-block {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line);
+}
+.work-ipynb-head {
+  margin-bottom: 6px;
+  color: var(--ink-3);
+  font: var(--fs-note) var(--title);
+  letter-spacing: 0.06em;
+}
+.work-ipynb-cell {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  field-sizing: content;
+  min-height: 2.4em;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  outline: none;
+  resize: none;
+  background: var(--paper);
+  color: var(--ink);
+  caret-color: var(--accent);
+  font: var(--fs-mid) / 1.7 var(--body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+.work-ipynb-cell.code {
+  background: var(--paper-2);
+  font:
+    12.5px/1.7 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+  tab-size: 4;
+}
+.work-ipynb-cell:focus {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.work-ipynb-out {
+  margin-top: 8px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+  font-size: var(--fs-small);
 }

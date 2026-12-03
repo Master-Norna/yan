@@ -51,8 +51,10 @@ const work = {
 };
 
 // 编辑稿留在本页内存，切换页签、浏览器、对话不会抹去未保存的字。
-/** @type {Map<string, {scope:{workdir:string,path:string,roam:boolean}, base:string, text:string, sig:string, saving:boolean, sent?:string, office?:{parts:Record<string,string>, extension:string, original:string, preview:Awaited<ReturnType<typeof officeInlinePreview>>, position?:ReturnType<typeof workOfficePosition>}}>} */
+/** @type {Map<string, {scope:{workdir:string,path:string,roam:boolean}, base:string, text:string, sig:string, saving:boolean, sent?:string, office?:{parts:Record<string,string>, extension:string, original:string, preview:Awaited<ReturnType<typeof officeInlinePreview>>, position?:ReturnType<typeof workCapturePosition>}}>} */
 const workDrafts = new Map();
+/** @type {Map<string, ReturnType<typeof workCapturePosition>>} */
+const workPositions = new Map();
 function workDirty(path) {
   const draft = workDrafts.get(path);
   // 保存中另有一份已交出去的快照：回执未到之前，即便输入又改回旧文（与 base 相同），盘上也可能已写成提交的那份，
@@ -63,6 +65,551 @@ function workCanEdit(tab) {
   if (!tab || tab.diff) return false;
   return fileKind(tab.path).group === "text" || ["docx", "xlsx", "odt", "ods", "ipynb"].includes(fileExtension(tab.path));
 }
+function workSyncTextareaHeight(input) {
+  if (CSS.supports?.("field-sizing", "content")) return;
+  input.style.height = "auto";
+  input.style.height = input.scrollHeight + "px";
+}
+function workBindTextArea(input, onChange, { indent = true } = {}) {
+  workSyncTextareaHeight(input);
+  input.addEventListener("input", () => {
+    workSyncTextareaHeight(input);
+    onChange(input.value);
+  });
+  if (!indent) return;
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    event.preventDefault();
+    const start = input.selectionStart ?? 0,
+      end = input.selectionEnd ?? 0,
+      value = input.value;
+    if (!event.shiftKey && start === end) {
+      if (!document.execCommand?.("insertText", false, "  ")) input.setRangeText("  ", start, end, "end");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      return;
+    }
+    const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1,
+      lineEndIndex = value.indexOf("\n", end > start && value[end - 1] === "\n" ? end - 1 : end),
+      lineEnd = lineEndIndex < 0 ? value.length : lineEndIndex,
+      lines = value.slice(lineStart, lineEnd).split("\n");
+    let firstDelta = 0,
+      totalDelta = 0;
+    const next = lines
+      .map((line, i) => {
+        if (!event.shiftKey) {
+          if (i === 0) firstDelta = 2;
+          totalDelta += 2;
+          return "  " + line;
+        }
+        const cut = line.startsWith("\t") ? 1 : line.startsWith("  ") ? 2 : line.startsWith(" ") ? 1 : 0;
+        if (i === 0) firstDelta = -cut;
+        totalDelta -= cut;
+        return line.slice(cut);
+      })
+      .join("\n");
+    input.setRangeText(next, lineStart, lineEnd, "preserve");
+    input.setSelectionRange(Math.max(lineStart, start + firstDelta), Math.max(lineStart, end + totalDelta));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+function workMoveCellCaret(target) {
+  target.focus({ preventScroll: true });
+  const range = document.createRange();
+  range.selectNodeContents(target);
+  range.collapse(false);
+  const sel = document.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+}
+function workBindTableGrid(table, { selector = "", allowNewline = false } = {}) {
+  table.addEventListener("mousedown", event => {
+    if (event.button !== 0) return;
+    const cell = /** @type {HTMLElement|null} */ (/** @type {Element} */ (event.target).closest("td, th"));
+    if (!cell) return;
+    const target = cell.matches(selector) ? cell : /** @type {HTMLElement|null} */ (cell.querySelector(selector));
+    if (target && document.activeElement !== target && event.target === cell && target !== cell) {
+      event.preventDefault();
+      target.focus({ preventScroll: true });
+    }
+  });
+  table.addEventListener("keydown", event => {
+    const cell = /** @type {HTMLElement|null} */ (/** @type {Element} */ (event.target).closest(selector));
+    if (!cell || event.isComposing) return;
+    if (event.key === "Tab") {
+      const cells = [...table.querySelectorAll(selector)],
+        at = cells.indexOf(cell),
+        next = cells[at + (event.shiftKey ? -1 : 1)];
+      if (!next) return;
+      event.preventDefault();
+      workMoveCellCaret(next);
+      return;
+    }
+    if (event.key === "Enter") {
+      if (allowNewline && (event.altKey || event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      const tr = cell.closest("tr"),
+        rows = [...table.querySelectorAll("tr")],
+        col = [...(tr?.children || [])].indexOf(/** @type {Element} */ (cell.closest("td, th"))),
+        step = event.shiftKey ? -1 : 1;
+      for (let r = rows.indexOf(tr) + step; r >= 0 && r < rows.length; r += step) {
+        const td = rows[r]?.children[col];
+        const next = td?.matches(selector) ? td : td?.querySelector(selector);
+        if (next) {
+          workMoveCellCaret(next);
+          break;
+        }
+      }
+      return;
+    }
+    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if (cell.textContent.includes("\n")) return;
+      const tr = cell.closest("tr"),
+        rows = [...table.querySelectorAll("tr")],
+        col = [...(tr?.children || [])].indexOf(/** @type {Element} */ (cell.closest("td, th"))),
+        step = event.key === "ArrowUp" ? -1 : 1;
+      for (let r = rows.indexOf(tr) + step; r >= 0 && r < rows.length; r += step) {
+        const td = rows[r]?.children[col];
+        const next = td?.matches(selector) ? td : td?.querySelector(selector);
+        if (next) {
+          event.preventDefault();
+          workMoveCellCaret(next);
+          break;
+        }
+      }
+    }
+  });
+}
+function workShowEditorFrame(tab, html, trigger, note = "") {
+  showInFileViewer(tab.path.split("/").pop(), html, trigger, t("览"), "stage");
+  viewerSource = { file: tab.path };
+  $("#fileViewerOpen").classList.remove("hidden");
+  $("#fileViewerNote").textContent = note;
+  const stage = $("#fileViewerStage");
+  if (note && stage) {
+    const moved = stage.querySelector(".file-viewer-note");
+    if (moved) moved.classList.add("moved");
+  }
+  return stage;
+}
+function workRenderTextEditor(tab, draft, trigger = null, note = "") {
+  const stage = workShowEditorFrame(
+    tab,
+    `<div class="file-viewer-text"><textarea class="work-file-editor" spellcheck="false" aria-label="${escapeHtml(t("编辑"))}"></textarea></div>`,
+    trigger,
+    note
+  );
+  const paper = /** @type {HTMLElement} */ (stage.querySelector(".file-viewer-text")),
+    input = /** @type {HTMLTextAreaElement} */ (paper.querySelector(".work-file-editor"));
+  input.value = draft.text;
+  workBindTextArea(
+    input,
+    value => {
+      draft.text = value;
+      workPaintTabs();
+    },
+    { indent: true }
+  );
+  paper.addEventListener("mousedown", event => {
+    if (event.target !== paper || event.button !== 0) return;
+    event.preventDefault();
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
+  workRestorePosition(workPositions.get(tab.path));
+}
+function workRenderTableEditor(tab, draft, trigger = null) {
+  const split = fileExtension(tab.path) === "tsv" ? "\t" : ",",
+    parsed = scanDelimited(draft.text, split),
+    rawRows = parsed.rows.length ? parsed.rows : [[""]],
+    cols = Math.max(1, ...rawRows.map(row => row.length));
+  if (rawRows.length > 800 || cols > 50 || rawRows.length * cols > 10000) {
+    return workRenderTextEditor(tab, draft, trigger, t("表格过大，已切换源码编辑"));
+  }
+  const rows = rawRows.map(row => Array.from({ length: cols }, (_, i) => row[i] ?? "")),
+    originals = parsed.rows.map((row, r) => ({
+      raw: parsed.spans[r] ? draft.text.slice(parsed.spans[r][0], parsed.spans[r][1]) : "",
+      key: JSON.stringify(row)
+    }));
+  let colCount = cols,
+    activeRow = 0,
+    activeCol = 0;
+  const syncText = (force = false) => {
+    if (!force && !parsed.rows.length && rows.length === 1 && colCount === 1 && !rows[0][0]) {
+      draft.text = "";
+      return workPaintTabs();
+    }
+    const lines = rows.map((row, r) => {
+      const orig = originals[r];
+      if (orig && row.length === cols && orig.key === JSON.stringify(row)) return orig.raw;
+      return serializeDelimitedRow(row, split);
+    });
+    draft.text = lines.join("\n") + (parsed.trailingNewline ? "\n" : "");
+    workPaintTabs();
+  };
+  const render = (focusAt = null) => {
+    const position = workCapturePosition(),
+      head = rows[0]
+        .map(
+          (cell, c) =>
+            `<th><div class="work-table-cell" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="${escapeHtml(t("编辑"))}" data-row="0" data-col="${c}">${escapeHtml(cell)}</div></th>`
+        )
+        .join(""),
+      body = rows
+        .slice(1)
+        .map(
+          (row, i) =>
+            `<tr>${row
+              .map(
+                (cell, c) =>
+                  `<td><div class="work-table-cell" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="${escapeHtml(t("编辑"))}" data-row="${i + 1}" data-col="${c}">${escapeHtml(cell)}</div></td>`
+              )
+              .join("")}</tr>`
+        )
+        .join("");
+    const stage = workShowEditorFrame(
+      tab,
+      `<div class="file-viewer-text file-viewer-fit"><table class="file-viewer-table work-table-editor"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table><div class="work-table-actions"><button type="button" data-table-action="add-row">+ ${t("添行")}</button><button type="button" data-table-action="add-col">+ ${t("添列")}</button><button type="button" data-table-action="del-row"${rows.length <= 1 ? " disabled" : ""}>${t("删行")}</button><button type="button" data-table-action="del-col"${colCount <= 1 ? " disabled" : ""}>${t("删列")}</button></div></div>`,
+      trigger
+    );
+    const table = /** @type {HTMLTableElement} */ (stage.querySelector(".work-table-editor"));
+    workBindTableGrid(table, { selector: ".work-table-cell", allowNewline: true });
+    table.addEventListener("focusin", event => {
+      const cell = /** @type {HTMLElement|null} */ (/** @type {Element} */ (event.target).closest(".work-table-cell"));
+      if (!cell) return;
+      activeRow = Number(cell.dataset.row);
+      activeCol = Number(cell.dataset.col);
+    });
+    table.addEventListener("paste", event => {
+      const cell = /** @type {HTMLElement|null} */ (/** @type {Element} */ (event.target).closest(".work-table-cell"));
+      if (!cell) return;
+      event.preventDefault();
+      const plain = /** @type {ClipboardEvent} */ (event).clipboardData?.getData("text/plain")?.replace(/\r\n/g, "\n") || "";
+      if (plain && !document.execCommand?.("insertText", false, plain)) cell.textContent += plain;
+    });
+    table.addEventListener("input", event => {
+      const cell = /** @type {HTMLElement|null} */ (/** @type {Element} */ (event.target).closest(".work-table-cell"));
+      if (!cell) return;
+      const r = Number(cell.dataset.row),
+        c = Number(cell.dataset.col),
+        val = cell.textContent.replace(/\r/g, "");
+      if (rows[r]) rows[r][c] = val;
+      syncText(true);
+    });
+    stage.querySelector(".work-table-actions")?.addEventListener("click", event => {
+      const btn = /** @type {HTMLElement|null} */ (/** @type {Element} */ (event.target).closest("[data-table-action]"));
+      if (!btn) return;
+      const action = btn.dataset.tableAction;
+      if (action === "add-row") {
+        rows.push(Array(colCount).fill(""));
+        originals.push(null);
+        syncText(true);
+        return render({ r: rows.length - 1, c: Math.min(activeCol, colCount - 1) });
+      }
+      if (action === "add-col") {
+        colCount += 1;
+        for (const row of rows) row.push("");
+        originals.length = 0;
+        syncText(true);
+        return render({ r: Math.min(activeRow, rows.length - 1), c: colCount - 1 });
+      }
+      if (action === "del-row" && rows.length > 1) {
+        const at = Math.min(activeRow, rows.length - 1);
+        rows.splice(at, 1);
+        originals.splice(at, 1);
+        syncText(true);
+        return render({ r: Math.min(at, rows.length - 1), c: Math.min(activeCol, colCount - 1) });
+      }
+      if (action === "del-col" && colCount > 1) {
+        const at = Math.min(activeCol, colCount - 1);
+        colCount -= 1;
+        for (const row of rows) row.splice(at, 1);
+        originals.length = 0;
+        syncText(true);
+        return render({ r: Math.min(activeRow, rows.length - 1), c: Math.min(at, colCount - 1) });
+      }
+    });
+    workRestorePosition(focusAt ? position : workPositions.get(tab.path));
+    if (focusAt) {
+      const target = /** @type {HTMLElement|null} */ (
+        table.querySelector(`.work-table-cell[data-row="${focusAt.r}"][data-col="${focusAt.c}"]`)
+      );
+      if (target) workMoveCellCaret(target);
+    }
+  };
+  render();
+}
+function workRenderMarkdownInlineHtml(text) {
+  if (!window.marked || !window.DOMPurify) return escapeHtml(text);
+  try {
+    return DOMPurify.sanitize(marked.parseInline(String(text || "")), PURIFY_OPTIONS);
+  } catch {
+    return escapeHtml(text);
+  }
+}
+function workRenderMarkdownBlockHtml(tok, raw, hasLinks) {
+  if (tok.type === "def") return `<div class="work-md-def">${escapeHtml(raw)}</div>`;
+  if (!hasLinks || !window.marked || !window.DOMPurify) return renderMarkdown(raw);
+  try {
+    return DOMPurify.sanitize(marked.parser([tok]), PURIFY_OPTIONS);
+  } catch {
+    return renderMarkdown(raw);
+  }
+}
+function workRenderMarkdownEditor(tab, draft, trigger = null) {
+  if (!window.marked) return workRenderTextEditor(tab, draft, trigger);
+  const tokens = marked.lexer(draft.text);
+  if (tokens.length > 400) return workRenderTextEditor(tab, draft, trigger, t("内容较多，已切换源码编辑"));
+  const hasLinks = !!Object.keys(tokens.links || {}).length,
+    blocks = [];
+  let offset = 0;
+  for (const tok of tokens) {
+    const start = offset,
+      end = offset + tok.raw.length;
+    offset = end;
+    if (tok.type === "space") continue;
+    const raw = tok.raw.replace(/\n+$/, "");
+    blocks.push({ start, end: start + raw.length, raw, tok });
+  }
+  const html = `<div class="file-viewer-text markdown work-md-editor">${blocks
+    .map(
+      (b, i) =>
+        `<div class="work-md-block" data-md-block="${i}" data-md-start="${b.start}" data-md-end="${b.end}" data-md-type="${escapeHtml(b.tok.type)}" tabindex="-1">${workRenderMarkdownBlockHtml(b.tok, b.raw, hasLinks)}</div>`
+    )
+    .join("")}<button type="button" class="work-md-append" data-md-append>${t("继续写作…")}</button></div>`;
+  const stage = workShowEditorFrame(tab, html, trigger),
+    root = /** @type {HTMLElement} */ (stage.querySelector(".work-md-editor"));
+  renderEnhancements(root);
+  const shiftAfter = (el, delta) => {
+    if (!delta) return;
+    let passed = false;
+    for (const node of root.querySelectorAll(".work-md-block")) {
+      const b = /** @type {HTMLElement} */ (node);
+      if (b === el) {
+        b.dataset.mdEnd = String(Number(b.dataset.mdEnd) + delta);
+        passed = true;
+        continue;
+      }
+      if (!passed) continue;
+      b.dataset.mdStart = String(Number(b.dataset.mdStart) + delta);
+      b.dataset.mdEnd = String(Number(b.dataset.mdEnd) + delta);
+    }
+  };
+  const bindMdTable = (block, tok) => {
+    const table = block.querySelector("table");
+    if (!table || tok.type !== "table") return;
+    const matrix = [tok.header.map(c => c.text), ...tok.rows.map(r => r.map(c => c.text))],
+      lines = draft.text.slice(Number(block.dataset.mdStart), Number(block.dataset.mdEnd)).split("\n"),
+      sepLine =
+        lines[1] ||
+        `| ${Array(matrix[0]?.length || 1)
+          .fill("---")
+          .join(" | ")} |`,
+      rows = [...table.querySelectorAll("tr")];
+    rows.forEach((tr, r) => {
+      [...tr.children].forEach((cellEl, c) => {
+        const cell = /** @type {HTMLElement} */ (cellEl);
+        if (!cell.matches("th, td") || !matrix[r]) return;
+        cell.contentEditable = "plaintext-only";
+        cell.spellcheck = false;
+        cell.classList.add("work-md-cell");
+        cell.setAttribute("role", "textbox");
+        cell.setAttribute("aria-label", t("编辑"));
+        cell.addEventListener("focus", () => {
+          const raw = matrix[r][c] ?? "";
+          if (cell.textContent === raw && !cell.querySelector("*")) return;
+          cell.textContent = raw;
+          document.getSelection()?.collapse(cell.firstChild || cell, raw.length);
+        });
+        cell.addEventListener("mousedown", event => {
+          if (event.button !== 0 || document.activeElement === cell) return;
+          const raw = matrix[r][c] ?? "";
+          if (cell.textContent === raw && !cell.querySelector("*")) return;
+          event.preventDefault();
+          cell.focus({ preventScroll: true });
+        });
+        cell.addEventListener("beforeinput", event => {
+          const input = /** @type {InputEvent} */ (event);
+          if (["insertParagraph", "insertLineBreak", "insertFromDrop"].includes(input.inputType)) input.preventDefault();
+        });
+        cell.addEventListener("paste", event => {
+          event.preventDefault();
+          const value = /** @type {ClipboardEvent} */ (event).clipboardData?.getData("text/plain").replace(/[\u0000-\u001f]/g, " ");
+          if (value && !document.execCommand?.("insertText", false, value)) cell.textContent += value;
+        });
+        cell.addEventListener("input", () => {
+          const val = cell.textContent.replace(/[\u0000-\u001f]/g, " ");
+          if (val !== cell.textContent) cell.textContent = val;
+          matrix[r][c] = val;
+          const formatRow = row => `| ${row.map(v => String(v || "").replace(/(?<!\\)\|/g, "\\|") || " ").join(" | ")} |`,
+            nextRaw = [formatRow(matrix[0]), sepLine, ...matrix.slice(1).map(formatRow)].join("\n"),
+            s = Number(block.dataset.mdStart),
+            e = Number(block.dataset.mdEnd);
+          draft.text = draft.text.slice(0, s) + nextRaw + draft.text.slice(e);
+          shiftAfter(block, nextRaw.length - (e - s));
+          workPaintTabs();
+        });
+        cell.addEventListener("blur", () => {
+          cell.innerHTML = workRenderMarkdownInlineHtml(matrix[r][c] ?? "");
+        });
+      });
+    });
+    workBindTableGrid(table, { selector: ".work-md-cell" });
+  };
+  const mdBlocks = root.querySelectorAll(".work-md-block");
+  blocks.forEach((b, i) => {
+    if (b.tok.type === "table") bindMdTable(mdBlocks[i], b.tok);
+  });
+  const openBlock = (block, { initialValue = /** @type {string|undefined} */ (undefined), appendMode = false } = {}) => {
+    if (!block || block.querySelector(".work-md-inline")) return;
+    const start = Number(block.dataset.mdStart),
+      end = Number(block.dataset.mdEnd),
+      raw = initialValue ?? draft.text.slice(start, end);
+    let prefix = "";
+    block.classList.add("editing");
+    block.innerHTML = `<textarea class="work-md-inline" spellcheck="false" aria-label="${escapeHtml(t("编辑"))}"></textarea>`;
+    const textarea = /** @type {HTMLTextAreaElement} */ (block.querySelector(".work-md-inline"));
+    textarea.value = raw;
+    workBindTextArea(
+      textarea,
+      value => {
+        if (appendMode && !prefix && value) {
+          const before = draft.text.slice(0, Number(block.dataset.mdStart));
+          prefix = before ? (before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n") : "";
+          if (prefix) {
+            draft.text = before + prefix + draft.text.slice(Number(block.dataset.mdStart));
+            block.dataset.mdStart = String(Number(block.dataset.mdStart) + prefix.length);
+            block.dataset.mdEnd = String(Number(block.dataset.mdEnd) + prefix.length);
+          }
+        }
+        const s = Number(block.dataset.mdStart),
+          e = Number(block.dataset.mdEnd);
+        draft.text = draft.text.slice(0, s) + value + draft.text.slice(e);
+        shiftAfter(block, value.length - (e - s));
+        workPaintTabs();
+      },
+      { indent: true }
+    );
+    textarea.addEventListener("blur", () => {
+      const s = Number(block.dataset.mdStart),
+        e = Number(block.dataset.mdEnd),
+        val = draft.text.slice(s, e);
+      block.classList.remove("editing");
+      if (!val.trim()) {
+        if (appendMode) return block.remove();
+        setTimeout(() => {
+          if (root.isConnected && !root.querySelector(".work-md-inline, .work-md-cell:focus")) {
+            workRememberPosition();
+            workRenderMarkdownEditor(tab, draft, trigger);
+          }
+        }, 0);
+        return;
+      }
+      const sub = marked.lexer(val).filter(item => item.type !== "space");
+      if (sub.length === 1 && sub[0].type !== "table" && !hasLinks) {
+        block.dataset.mdType = sub[0].type;
+        block.innerHTML = workRenderMarkdownBlockHtml(sub[0], val, false);
+        renderEnhancements(block);
+      } else {
+        setTimeout(() => {
+          if (root.isConnected && !root.querySelector(".work-md-inline, .work-md-cell:focus")) {
+            workRememberPosition();
+            workRenderMarkdownEditor(tab, draft, trigger);
+          }
+        }, 0);
+      }
+    });
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+  };
+  root.addEventListener("click", event => {
+    const target = /** @type {Element} */ (event.target);
+    if (target.closest("[data-copy-code], .work-md-cell, .work-md-inline")) return;
+    if (target.closest("[data-md-append]")) {
+      const block = document.createElement("div");
+      block.className = "work-md-block";
+      block.dataset.mdStart = String(draft.text.length);
+      block.dataset.mdEnd = String(draft.text.length);
+      block.tabIndex = -1;
+      root.querySelector("[data-md-append]")?.before(block);
+      return openBlock(block, { initialValue: "", appendMode: true });
+    }
+    const block = /** @type {HTMLElement|null} */ (target.closest(".work-md-block"));
+    if (!block || block.dataset.mdType === "table") return;
+    if (target.closest("a")) event.preventDefault();
+    openBlock(block);
+  });
+  if (!blocks.length) {
+    const block = document.createElement("div");
+    block.className = "work-md-block";
+    block.dataset.mdStart = "0";
+    block.dataset.mdEnd = "0";
+    block.tabIndex = -1;
+    root.querySelector("[data-md-append]")?.before(block);
+    openBlock(block, { initialValue: "", appendMode: true });
+  }
+  workRestorePosition(workPositions.get(tab.path));
+}
+function workRenderNotebookEditor(tab, draft, trigger = null) {
+  let book;
+  try {
+    book = JSON.parse(draft.text);
+  } catch {
+    return workRenderTextEditor(tab, draft, trigger);
+  }
+  if (!book || typeof book !== "object" || !Array.isArray(book.cells) || book.cells.length > 200) {
+    return workRenderTextEditor(tab, draft, trigger);
+  }
+  const indentMatch = /\n([ \t]+)"cells"/.exec(draft.text),
+    indent = indentMatch ? indentMatch[1] : 1,
+    trailing = /\n$/.test(draft.text) ? "\n" : "";
+  const body = book.cells
+    .map((cell, i) => {
+      if (cell.cell_type !== "markdown" && cell.cell_type !== "code") return "";
+      const code = cell.cell_type === "code",
+        outputs = code ? ipynbOutputs(cell.outputs) : "";
+      return `<div class="work-ipynb-block" data-ipynb-cell="${i}"><div class="work-ipynb-head"><span>${code ? t("代码") : "Markdown"}${cell.execution_count != null ? ` [${cell.execution_count}]` : ""}</span></div><textarea class="work-ipynb-cell${code ? " code" : ""}" spellcheck="false" aria-label="${escapeHtml(t("编辑"))}"></textarea>${outputs ? `<div class="work-ipynb-out">${renderMarkdown(outputs)}</div>` : ""}</div>`;
+    })
+    .join("");
+  const stage = workShowEditorFrame(
+    tab,
+    `<div class="file-viewer-text markdown work-ipynb-editor">${body || `<p class="file-viewer-note">${escapeHtml(t("空文件"))}</p>`}</div>`,
+    trigger
+  );
+  renderEnhancements(stage);
+  for (const block of stage.querySelectorAll("[data-ipynb-cell]")) {
+    const i = Number(/** @type {HTMLElement} */ (block).dataset.ipynbCell),
+      cell = book.cells[i],
+      wasArray = Array.isArray(cell.source),
+      textarea = /** @type {HTMLTextAreaElement} */ (block.querySelector(".work-ipynb-cell"));
+    textarea.value = wasArray ? cell.source.join("") : String(cell.source || "");
+    workBindTextArea(
+      textarea,
+      value => {
+        cell.source = wasArray ? (value ? value.match(/[^\n]*\n|[^\n]+$/g) || [] : []) : value;
+        draft.text = JSON.stringify(book, null, indent) + trailing;
+        workPaintTabs();
+      },
+      { indent: cell.cell_type === "code" }
+    );
+  }
+  workRestorePosition(workPositions.get(tab.path));
+}
+async function workRenderHtmlEditorPreview(tab, draft, trigger = null) {
+  const name = tab.path.split("/").pop(),
+    revision = ++viewerRevision,
+    reader = {
+      url: () => localFileUrl(tab.path),
+      text: async () => draft.text,
+      blob: async () => new Blob([draft.text], { type: "text/html" }),
+      extracted: "",
+      stamp: ""
+    };
+  const html = await fileViewerBody(reader, name, "html", revision);
+  if (!work.open || work.tabs[work.active] !== tab || workDrafts.get(tab.path) !== draft || tab.raw) return;
+  showInFileViewer(name, html, trigger, t("览"), "stage");
+  viewerSource = { file: tab.path };
+  $("#fileViewerOpen").classList.remove("hidden");
+}
 function workRenderEditor(tab, trigger = null) {
   const draft = workDrafts.get(tab.path);
   if (!draft) return;
@@ -70,7 +617,7 @@ function workRenderEditor(tab, trigger = null) {
     const values = JSON.parse(draft.text),
       original = JSON.parse(draft.office.original),
       preview = draft.office.preview,
-      position = draft.office.position;
+      position = workPositions.get(tab.path) || draft.office.position;
     showInFileViewer(tab.path.split("/").pop(), preview.html, trigger, t("览"), "stage");
     viewerSource = { file: tab.path };
     $("#fileViewerOpen").classList.remove("hidden");
@@ -127,42 +674,45 @@ function workRenderEditor(tab, trigger = null) {
         workPaintTabs();
       });
     }
+    for (const sheetTable of stage.querySelectorAll(".viewer-sheet table")) {
+      workBindTableGrid(/** @type {HTMLTableElement} */ (sheetTable), { selector: "[data-office-field]" });
+    }
     renderEnhancements(stage);
-    workRestoreOfficePosition(position);
+    workRestorePosition(position);
     return;
   }
-  showInFileViewer(
-    tab.path.split("/").pop(),
-    '<textarea class="work-file-editor" spellcheck="false" aria-label="' + escapeHtml(t("编辑")) + '"></textarea>',
-    trigger,
-    t("览"),
-    "stage"
-  );
-  const input = /** @type {HTMLTextAreaElement} */ ($("#fileViewerStage .work-file-editor"));
-  input.value = draft.text;
-  input.addEventListener("input", () => {
-    draft.text = input.value;
-    workPaintTabs();
-  });
+  const kind = fileKind(tab.path).view,
+    ext = fileExtension(tab.path);
+  if (!tab.raw) {
+    if (kind === "table") return workRenderTableEditor(tab, draft, trigger);
+    if (kind === "markdown") return workRenderMarkdownEditor(tab, draft, trigger);
+    if (ext === "ipynb") return workRenderNotebookEditor(tab, draft, trigger);
+    if (kind === "html") return void workRenderHtmlEditorPreview(tab, draft, trigger);
+  }
+  workRenderTextEditor(tab, draft, trigger);
 }
-function workOfficePosition() {
-  const stage = $("#fileViewerStage"),
-    sheet = stage.querySelector("[data-viewer-tab].active"),
-    panel = stage.querySelector(".viewer-sheet:not(.hidden)");
+function workCapturePosition() {
+  const stage = $("#fileViewerStage");
+  if (!stage) return null;
+  const sheet = stage.querySelector("[data-viewer-tab].active"),
+    panel = stage.querySelector(".viewer-sheet:not(.hidden)") || stage.querySelector(".file-viewer-fit");
   return { top: stage.scrollTop, left: stage.scrollLeft, sheet: sheet?.getAttribute("data-viewer-tab"), sheetLeft: panel?.scrollLeft || 0 };
 }
-function workRememberOfficePosition() {
-  const tab = work.tabs[work.active],
-    draft = tab && !tab.diff && workDrafts.get(tab.path);
-  if (draft?.office && viewerHost === "stage" && viewerSource?.file === tab.path && $("#fileViewerStage [data-office-field]")) {
-    draft.office.position = workOfficePosition();
-  }
+function workRememberPosition() {
+  const tab = work.tabs[work.active];
+  if (!tab || tab.diff || viewerHost !== "stage" || viewerSource?.file !== tab.path) return;
+  const pos = workCapturePosition();
+  if (!pos) return;
+  workPositions.set(tab.path, pos);
+  const draft = workDrafts.get(tab.path);
+  if (draft?.office && $("#fileViewerStage [data-office-field]")) draft.office.position = pos;
 }
-function workRestoreOfficePosition(position) {
+function workRestorePosition(position) {
   if (!position) return;
   const stage = $("#fileViewerStage");
+  if (!stage) return;
   if (position.sheet != null) stage.querySelector(`[data-viewer-tab="${CSS.escape(position.sheet)}"]`)?.click();
-  const panel = stage.querySelector(".viewer-sheet:not(.hidden)");
+  const panel = stage.querySelector(".viewer-sheet:not(.hidden)") || stage.querySelector(".file-viewer-fit");
   if (panel) panel.scrollLeft = position.sheetLeft;
   stage.scrollTop = position.top;
   stage.scrollLeft = position.left;
@@ -175,10 +725,9 @@ async function workToggleEditor() {
     if (draft.saving) return;
     if (workDirty(tab.path) && !(await askConfirm({ title: t("放弃未保存的修改？"), ok: t("放弃") }))) return;
     if (work.tabs[work.active] !== tab || workDrafts.get(tab.path) !== draft || draft.saving) return;
-    const position = draft.office ? workOfficePosition() : null;
+    workRememberPosition();
     workDrafts.delete(tab.path);
     await workActivate(work.active);
-    if (work.tabs[work.active] === tab && viewerHost === "stage" && viewerSource?.file === tab.path) workRestoreOfficePosition(position);
     return;
   }
   const scope = { workdir: work.root, path: tab.path, roam: false };
@@ -188,13 +737,14 @@ async function workToggleEditor() {
     const data = await bridge("/api/work/read", { ...scope, editor: office ? "office" : true }, AbortSignal.timeout(8000));
     if (!work.open || work.tabs[work.active] !== tab || workDrafts.has(tab.path)) return;
     if (typeof data.sig !== "string" || !data.sig) throw Error(t("取回失败"));
+    workRememberPosition();
     if (office) {
       const { fields } = officeEditorModel(data.parts, extension),
         text = JSON.stringify(fields.map(field => field.value)),
         reader = await viewerReader({ file: tab.path }),
         preview = await officeInlinePreview(reader, tab.path.split("/").pop(), data.parts, extension, fields);
       if (!work.open || work.tabs[work.active] !== tab || workDrafts.has(tab.path) || viewerHost !== "stage") return;
-      const position = workOfficePosition();
+      const position = workPositions.get(tab.path) || workCapturePosition();
       workDrafts.set(tab.path, {
         scope,
         base: text,
@@ -205,6 +755,7 @@ async function workToggleEditor() {
       });
     } else {
       if (typeof data.text !== "string") throw Error(t("取回失败"));
+      if (fileKind(tab.path).view === "html") tab.raw = true;
       workDrafts.set(tab.path, { scope, base: data.text, text: data.text, sig: data.sig, saving: false });
     }
     tab.pinned = true;
@@ -306,7 +857,7 @@ function workLeave() {
 function workCloseViewer() {
   const viewer = $("#fileViewer");
   if (!viewer?.classList?.contains("in-stage") || !isShown("#fileViewer")) return;
-  workRememberOfficePosition();
+  workRememberPosition();
   closeFileViewer();
 }
 /** 选一处目录：系统的选夹子窗（与卷宗「收入文件」同一个口，见 server/work/picker.js） */
@@ -343,6 +894,7 @@ function workSetRoot(root) {
 function workResetWorkspace() {
   work.expanded.clear();
   work.branches.clear();
+  workPositions.clear();
   for (const [path, draft] of workDrafts) if (!workDirty(path) && !draft.saving) workDrafts.delete(path);
   work.tabs = [];
   work.active = -1;
@@ -852,17 +1404,24 @@ function workPaintTabs() {
     })
   );
   const active = work.tabs[work.active],
-    kind = active && fileKind(active.path).view;
-  const editing = active && !active.diff && workDrafts.has(active.path);
+    kind = active && fileKind(active.path).view,
+    ext = active && fileExtension(active.path),
+    editing = active && !active.diff && workDrafts.has(active.path),
+    dirty = active && !active.diff && workDirty(active.path);
   let views = "";
-  if (active && !active.diff && !editing && (kind === "markdown" || kind === "html")) {
-    views = `<button type="button" data-work-raw="false" aria-pressed="${!active.raw}" title="${t("预览")}" aria-label="${t("预览")}">${brushIcon("preview")}</button><button type="button" data-work-raw="true" aria-pressed="${active.raw}" title="${t("源码")}" aria-label="${t("源码")}">${brushIcon("code")}</button>`;
+  if (active && !active.diff && (kind === "markdown" || kind === "html" || kind === "table" || (editing && ext === "ipynb"))) {
+    const viewLabel = kind === "table" ? t("表格") : t("预览");
+    views = `<button type="button" data-work-raw="false" aria-pressed="${!active.raw}" title="${viewLabel}" aria-label="${viewLabel}">${brushIcon("preview")}</button><button type="button" data-work-raw="true" aria-pressed="${active.raw}" title="${t("源码")}" aria-label="${t("源码")}">${brushIcon("code")}</button>`;
   }
   if (active?.diff && work.changeEntries.get(active.path)?.kind === "file")
     views = `<button type="button" data-work-current title="${t("查看当前文件")}" aria-label="${t("查看当前文件")}">${brushIcon("preview")}</button>`;
   let edit = "";
   if (workCanEdit(active)) {
-    edit = `<button type="button" data-work-edit aria-pressed="${!!editing}" title="${t("编辑")} · Ctrl/⌘+S" aria-label="${t("编辑")}">${brushIcon("edit")}</button>`;
+    const save =
+      editing && dirty
+        ? `<button type="button" class="work-save-btn" data-work-save title="${t("保存")} · Ctrl/⌘+S">${t("保存")}</button>`
+        : "";
+    edit = `${save}<button type="button" data-work-edit aria-pressed="${!!editing}" title="${t("编辑")} · Ctrl/⌘+S" aria-label="${t("编辑")}">${brushIcon("edit")}</button>`;
   }
   stageSetHtml(mode, views + edit);
 }
@@ -934,7 +1493,7 @@ function workPaint() {
 function workActivate(index, trigger = null) {
   const tab = work.tabs[index];
   if (!tab || !work.open) return;
-  workRememberOfficePosition();
+  workRememberPosition();
   work.active = index;
   workPaint();
   if (tab.diff) {
@@ -944,7 +1503,12 @@ function workActivate(index, trigger = null) {
     showInFileViewer(t`${tab.path} · 这一答的改动`, html, trigger, t("览"), "stage");
     $("#fileViewerStage")._workDiffHtml = html;
   } else if (workDrafts.has(tab.path)) workRenderEditor(tab, trigger);
-  else return openFileViewer({ file: tab.path }, "", trigger, "stage", tab.raw);
+  else
+    return openFileViewer({ file: tab.path }, "", trigger, "stage", tab.raw).then(() => {
+      if (work.open && work.tabs[work.active] === tab && viewerHost === "stage" && viewerSource?.file === tab.path) {
+        workRestorePosition(workPositions.get(tab.path));
+      }
+    });
 }
 // 单击只占一张临时页签；双击固定后，才为下一次查看留出新的临时页签。
 function workOpenPath(path, trigger = null, pin = false, diff = work.mode === "changes") {
@@ -1200,6 +1764,7 @@ function bindWork() {
       if (active?.diff && work.changeEntries.get(active.path)?.kind === "file") workOpenPath(active.path, current, false, false);
       return;
     }
+    if (target.closest("[data-work-save]")) return void workSaveEditor(work.tabs[work.active]);
     if (target.closest("[data-work-edit]")) return void workToggleEditor();
     const raw = /** @type {HTMLElement|null} */ (target.closest("[data-work-raw]"));
     if (raw && work.tabs[work.active]) {
