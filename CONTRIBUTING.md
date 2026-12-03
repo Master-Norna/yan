@@ -18,7 +18,7 @@
 ```bash
 npm start          # 起本机桥接并打开浏览器（http://127.0.0.1:8787）
 npm run unit       # 单元测试，几秒跑完
-npm run check      # 类型检查（tsc --checkJs，临时装进不入库的 node_modules）
+npm run check      # 类型检查（tsc --checkJs；首次联网装一次 TypeScript，之后离线可用）
 npm run format     # Prettier 统一格式，提 PR 前跑一次
 npm test           # 单测 + 端到端；端到端需 Edge 或 Chrome；Windows 与 macOS 都跑
 ```
