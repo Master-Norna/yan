@@ -9,6 +9,8 @@ const zlib = require("node:zlib");
 const { spawn } = require("node:child_process");
 
 const isWindows = process.platform === "win32";
+// 解开后的总量上限：真包解开约 200 MB（包内那份 Node 最大），再翻几倍也够；中央目录里的 size 可以撒谎，按实际字节算
+const MAX_EXTRACTED = 900 * 1024 * 1024;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const stamp = () => new Date().toISOString();
 
@@ -49,21 +51,41 @@ function zipEntries(buffer) {
   }
   return entries;
 }
-function zipData(buffer, entry) {
+function zipData(buffer, entry, max = 0) {
   const at = entry.offset;
   if (buffer.readUInt32LE(at) !== 0x04034b50) throw Error("ZIP 的条目损坏");
   const start = at + 30 + buffer.readUInt16LE(at + 26) + buffer.readUInt16LE(at + 28),
     body = buffer.subarray(start, start + entry.packed);
   if (entry.method === 0) return Buffer.from(body);
-  if (entry.method === 8) return zlib.inflateRawSync(body);
+  // 中央目录里的 size 可以撒谎（声明 1 字节、解出 8 MB）：解压时就按预算封顶，别等解出来再量
+  if (entry.method === 8) return max > 0 ? zlib.inflateRawSync(body, { maxOutputLength: max }) : zlib.inflateRawSync(body);
   throw Error(`不支持的压缩方式 ${entry.method}`);
 }
-// 解开到 target；条目名不许指到 target 之外。返回文件数
-function extractZip(zipFile, target) {
+// 真实路径（跟着链接走到底）也要落在目标之内：目标目录里原有的 junction、软链同样会把写入带出去
+function insideReal(dir, realRoot) {
+  try {
+    const real = fs.realpathSync(dir);
+    return real === realRoot || real.startsWith(realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep);
+  } catch {
+    return false;
+  }
+}
+function isLinked(file) {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+// 解开到 target；条目名、链接目标、真实落在哪儿，三样都得在 target 之内。返回文件数。
+// 解开后的总量按实际写出的字节算，挨着上限就不解了
+function extractZip(zipFile, target, limit = MAX_EXTRACTED) {
   const buffer = fs.readFileSync(zipFile),
     root = path.resolve(target);
   fs.mkdirSync(root, { recursive: true });
-  let files = 0;
+  const realRoot = fs.realpathSync(root);
+  let files = 0,
+    written = 0;
   for (const entry of zipEntries(buffer)) {
     const name = entry.name.replace(/\\/g, "/");
     if (!name) continue;
@@ -74,11 +96,27 @@ function extractZip(zipFile, target) {
       continue;
     }
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    const data = zipData(buffer, entry);
-    if ((entry.mode & 0xf000) === 0xa000 && !isWindows) {
-      fs.rmSync(to, { force: true });
-      fs.symlinkSync(data.toString("utf8"), to);
+    if (!insideReal(path.dirname(to), realRoot)) throw Error("ZIP 里有一条会写到目录外的路径");
+    let data;
+    try {
+      data = zipData(buffer, entry, limit - written);
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code === "ERR_BUFFER_TOO_LARGE") throw Error("更新包解开后超过大小上限");
+      throw error;
+    }
+    if ((entry.mode & 0xf000) === 0xa000) {
+      const link = path.resolve(path.dirname(to), data.toString("utf8"));
+      if (link !== root && !link.startsWith(root + path.sep)) throw Error("ZIP 里有一条指到目录外的链接");
+      if (isWindows) fs.writeFileSync(to, data);
+      else {
+        fs.rmSync(to, { force: true });
+        fs.symlinkSync(data.toString("utf8"), to);
+      }
     } else {
+      written += data.length;
+      if (written > limit) throw Error("更新包解开后超过大小上限");
+      // 原处若是个链接，写进去会顺着它落到别处
+      if (isLinked(to)) fs.rmSync(to, { force: true });
       fs.writeFileSync(to, data);
       if (entry.mode & 0o111) fs.chmodSync(to, entry.mode & 0o777 || 0o755);
     }
@@ -93,11 +131,20 @@ function copyTree(from, to) {
   for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
     const source = path.join(from, entry.name),
       dest = path.join(to, entry.name);
-    if (entry.isDirectory()) copyTree(source, dest);
-    else if (entry.isSymbolicLink()) {
+    if (entry.isDirectory()) {
+      // 旧目录里同名的一处若是链接，写进去会落到别处：先把它换成真目录
+      if (isLinked(dest)) {
+        fs.rmSync(dest, { recursive: true, force: true });
+        fs.mkdirSync(dest, { recursive: true });
+      }
+      copyTree(source, dest);
+    } else if (entry.isSymbolicLink()) {
       fs.rmSync(dest, { force: true });
       fs.symlinkSync(fs.readlinkSync(source), dest);
-    } else fs.copyFileSync(source, dest);
+    } else {
+      if (isLinked(dest)) fs.rmSync(dest, { force: true });
+      fs.copyFileSync(source, dest);
+    }
   }
 }
 // 旧目录先整体让开（干净、可回滚）；目录里有进程的当前工作目录时 Windows 不让改名，退回逐文件覆盖
