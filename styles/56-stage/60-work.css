@@ -105,6 +105,7 @@
   margin-top: auto;
 }
 .work-explorer {
+  position: relative;
   flex: 0 0 auto;
   --work-pane-open: 1;
   width: calc(clamp(112px, var(--work-tree-width, 215px), 42cqi) * var(--work-pane-open));
@@ -139,10 +140,10 @@
 .work-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: none;
   height: var(--stage-row-height);
-  padding: 0 8px;
+  padding: 0 6px 0 8px;
   border-bottom: 1px solid var(--line);
 }
 .work-bar .library-crumbs {
@@ -157,10 +158,49 @@
 .work-bar .library-crumbs > * {
   flex: none;
 }
-.work-bar button .brush,
+.work-bar-acts {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 1px;
+}
+.work-bar-acts button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-s);
+  color: var(--ink-3);
+  transition:
+    background var(--dur-quick),
+    color var(--dur-quick);
+}
+.work-bar-acts button:hover:not(:disabled) {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+.work-bar-acts button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.work-bar-acts button .brush,
 #workFind button .brush {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
+}
+.work-bar-acts button .brush {
+  opacity: 0.72;
+  transition: opacity var(--dur-quick);
+}
+.work-bar-acts button:hover:not(:disabled) .brush {
+  opacity: 1;
+}
+.work-bar-sep {
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  background: var(--line);
 }
 .work-tree {
   flex: 1;
@@ -183,6 +223,26 @@
 }
 .work-row[aria-current="true"] {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.work-row.ctx-target {
+  background: color-mix(in srgb, var(--accent) 7%, var(--paper-3));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+.work-row.renaming {
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.work-rename {
+  flex: 1;
+  min-width: 0;
+  height: 21px;
+  padding: 0 4px;
+  border: 0;
+  border-bottom: 1.5px solid var(--accent);
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: var(--fs-small) var(--body);
 }
 .work-row:focus-visible {
   outline: 1px solid var(--accent);
@@ -227,7 +287,7 @@
   display: block;
   padding: 8px;
 }
-.work-find-mode .work-bar [data-work-pick] {
+.work-find-mode .work-bar :is([data-work-pick], [data-work-new], .work-bar-sep) {
   display: none;
 }
 #workFind {
@@ -860,4 +920,15 @@
   padding-left: 10px;
   border-left: 2px solid var(--line);
   font-size: var(--fs-small);
+}
+
+.chip-pop[data-kind="work-ctx"] {
+  min-width: 216px;
+}
+.chip-pop[data-kind="work-ctx"] button {
+  padding: 6px 10px;
+}
+.chip-pop[data-kind="work-ctx"] button.danger {
+  margin-top: 2px;
+  padding-top: 7px;
 }

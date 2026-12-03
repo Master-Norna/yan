@@ -46,6 +46,12 @@ const work = {
   changeReply: null,
   truncated: false,
   error: "",
+  /** @type {{ dir: string, kind: "file"|"dir" }|null} */
+  creating: null,
+  /** @type {string} */
+  renaming: "",
+  renameSaving: false,
+  searchDir: "",
   /** 画着的是哪一副样子（""/list/empty）：壳子只在换样子时重画 */
   rev: 0
 };
@@ -907,6 +913,10 @@ function workResetWorkspace() {
   work.branches.clear();
   workPositions.clear();
   workTextFiles.clear();
+  work.creating = null;
+  work.renaming = "";
+  work.renameSaving = false;
+  work.searchDir = "";
   for (const [path, draft] of workDrafts) if (!workDirty(path) && !draft.saving) workDrafts.delete(path);
   work.tabs = [];
   work.active = -1;
@@ -953,6 +963,7 @@ async function workLoadBranch(path, animate = false) {
   }
   if (animate && !previous?.ready && work.open && work.mode === "list" && work.expanded.has(path)) workPaintBranch(path);
   else workPaint();
+  if (work.creating?.dir === path) workFocusRename();
 }
 // 仅点开的这一夹开合；后台刷新仍直接画，不让整棵树跟着动。
 function workPaintBranch(path) {
@@ -984,7 +995,8 @@ function workCancelSearch() {
 }
 async function workSearch(query) {
   const rev = ++work.rev,
-    root = work.root;
+    root = work.root,
+    scope = work.searchDir || ".";
   workCancelSearch();
   work.search = String(query || "").trim();
   work.searchRows = [];
@@ -992,16 +1004,17 @@ async function workSearch(query) {
   workPaint();
   if (!work.search || !root) return;
   const controller = (work.searchController = new AbortController());
+  const base = scope !== "." ? joinFile(root, scope) : root;
   try {
     const data = await bridge(
       "/api/work/search",
-      { workdir: root, path: ".", query: work.search, literal: true, limit: 200 },
+      { workdir: root, path: scope, query: work.search, literal: true, limit: 200 },
       AbortSignal.any([controller.signal, AbortSignal.timeout(20000)])
     );
     if (rev !== work.rev || work.mode !== "search") return;
     work.searchRows = (data.matches || []).map(hit => {
       const rel = slashed(hit.file);
-      const path = /^(?:[a-z]:\/|\/)/i.test(rel) ? rel : joinFile(root, rel);
+      const path = /^(?:[a-z]:\/|\/)/i.test(rel) ? rel : joinFile(base, rel);
       return { dir: false, name: rel.split("/").pop() || rel, path, where: parentDir(rel), note: String(hit.line) + ": " + hit.text };
     });
     const limited = data.truncated || data.skipped?.length || data.large || data.unread;
@@ -1251,7 +1264,7 @@ function workViewsHtml() {
   return `<div class="stage-views" role="group" aria-label="${t("工作区")}">${buttons}<button type="button" data-work-terminal aria-pressed="${work.terminal}" title="${t("终端")}" aria-label="${t("终端")}">${brushIcon("code")}</button></div>`;
 }
 function workShellHtml() {
-  return `<div class="work-inner"><div class="work-rail">${workViewsHtml()}</div><div class="work-explorer"><div class="work-bar"><div id="workCrumbs" class="library-crumbs"></div><button type="button" data-work-pick title="${t("选择文件夹…")}" aria-label="${t("选择文件夹…")}">${brushIcon("folder")}</button></div><form id="workFind" class="hidden"><input type="search" aria-label="${t("搜索文件内容")}" placeholder="${t("搜索文件内容")}" maxlength="200"><button type="submit" title="${t("搜索")}" aria-label="${t("搜索")}">${brushIcon("search")}</button></form><div id="workStrips" class="work-tree"></div></div><div class="work-resize" role="separator" aria-orientation="vertical" aria-label="${t("调整目录栏宽度")}" tabindex="0"></div><section class="work-editor"><div class="work-tabbar"><div id="workTabs" class="work-tabs" role="tablist"></div><div id="workDocMode" class="work-docmode stage-views"></div></div><div id="workContent" class="work-content">${workEmptyBody(t("选择文件以查看"))}</div>${workTerminalHtml()}</section></div>`;
+  return `<div class="work-inner"><div class="work-rail">${workViewsHtml()}</div><div class="work-explorer"><div class="work-bar"><div id="workCrumbs" class="library-crumbs"></div><div class="work-bar-acts" role="group" aria-label="${t("目录操作")}"><button type="button" data-work-new="file" title="${t("新建文件")}" aria-label="${t("新建文件")}">${brushIcon("newfile")}</button><button type="button" data-work-new="dir" title="${t("新建文件夹")}" aria-label="${t("新建文件夹")}">${brushIcon("newdir")}</button><button type="button" data-work-refresh title="${t("刷新目录")}" aria-label="${t("刷新目录")}">${brushIcon("reload")}</button><span class="work-bar-sep" aria-hidden="true"></span><button type="button" data-work-pick title="${t("选择文件夹…")}" aria-label="${t("选择文件夹…")}">${brushIcon("folder")}</button></div></div><form id="workFind" class="hidden"><input type="search" aria-label="${t("搜索文件内容")}" placeholder="${t("搜索文件内容")}" maxlength="200"><button type="submit" title="${t("搜索")}" aria-label="${t("搜索")}">${brushIcon("search")}</button></form><div id="workStrips" class="work-tree"></div><i id="workCtxAt" class="stage-pick-at" aria-hidden="true"></i></div><div class="work-resize" role="separator" aria-orientation="vertical" aria-label="${t("调整目录栏宽度")}" tabindex="0"></div><section class="work-editor"><div class="work-tabbar"><div id="workTabs" class="work-tabs" role="tablist"></div><div id="workDocMode" class="work-docmode stage-views"></div></div><div id="workContent" class="work-content">${workEmptyBody(t("选择文件以查看"))}</div>${workTerminalHtml()}</section></div>`;
 }
 function workTerminalHtml() {
   const button = (action, label, icon) =>
@@ -1286,13 +1299,25 @@ function workCrumbsHtml() {
     })
     .join("");
 }
+/** @param {string} dir @param {number} depth @returns {Part|null} */
+function workCreatePart(dir, depth) {
+  if (!work.creating || work.mode !== "list" || work.creating.dir !== dir) return null;
+  const kind = work.creating.kind,
+    indent = Math.min(depth, 30) * 14,
+    icon = kind === "dir" ? caseFigure() : fileFigure(""),
+    label = kind === "dir" ? t("新建文件夹") : t("新建文件"),
+    placeholder = kind === "dir" ? t("文件夹名称") : t("文件名（如 notes.md、.gitignore）"),
+    html = `<div class="work-row renaming" data-work-create="${kind}" style="--work-indent:${indent}px"><span class="work-chevron"></span><span>${icon}</span><input class="work-rename" type="text" value="" placeholder="${escapeHtml(placeholder)}" aria-label="${escapeHtml(label)}" spellcheck="false" autocomplete="off"></div>`;
+  return { key: `create:${kind}:${dir}`, sig: `create:${kind}:${dir}`, html: () => html };
+}
 /** 夹里的提示和文件同行对齐，不能留下 syncList 看不到的裸文本。 @param {string} path @param {number} depth @returns {Part[]} */
 function workBranchParts(path, depth) {
   const branch = work.branches.get(path);
   if (!branch) return [];
   const note = branch.loading && !branch.ready ? t("正在翻…") : branch.error;
   if (note) return [{ key: "status", sig: note, html: () => `<span>${escapeHtml(note)}</span>` }];
-  const parts = workRowParts(workDirectoryRows(path, branch.dirs, branch.entries), depth + 1);
+  const createPart = workCreatePart(path, depth + 1),
+    parts = [...(createPart ? [createPart] : []), ...workRowParts(workDirectoryRows(path, branch.dirs, branch.entries), depth + 1)];
   if (!parts.length) {
     const empty = t("此层尚空");
     parts.push({ key: "status", sig: empty, html: () => `<span>${escapeHtml(empty)}</span>` });
@@ -1308,26 +1333,34 @@ function workRowHtml(row, depth = 0) {
   const name = escapeHtml(row.name),
     path = escapeHtml(row.path),
     details = [row.path, row.note, row.size == null ? "" : formatFileSize(row.size), row.when].filter(Boolean).join(" · "),
-    indent = Math.min(depth, 30) * 14;
+    indent = Math.min(depth, 30) * 14,
+    renaming = work.mode === "list" && work.renaming === row.path;
   if (row.dir) {
     const expanded = work.expanded.has(row.path),
       children = expanded
         ? workBranchParts(row.path, depth)
             .map(part => part.html())
             .join("")
-        : "";
-    return `<div data-work-branch="${path}"><div class="work-row" role="button" tabindex="0" data-work-dir="${path}" aria-expanded="${expanded}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron">›</span><span>${caseFigure()}</span><strong>${name}</strong></div>${expanded ? `<div class="work-children">${children}</div>` : ""}</div>`;
+        : "",
+      nameHtml = renaming
+        ? `<input class="work-rename" type="text" value="${name}" aria-label="${escapeHtml(t("重命名"))}" spellcheck="false" autocomplete="off">`
+        : `<strong>${name}</strong>`;
+    return `<div data-work-branch="${path}"><div class="work-row${renaming ? " renaming" : ""}" role="button" tabindex="${renaming ? "-1" : "0"}" data-work-dir="${path}" aria-expanded="${expanded}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron">›</span><span>${caseFigure()}</span>${nameHtml}</div>${expanded ? `<div class="work-children">${children}</div>` : ""}</div>`;
   }
-  return `<div class="work-row" role="button" tabindex="0" data-work-file="${path}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron"></span><span>${fileFigure(row.name, "", row.state)}</span><span class="work-name"><strong>${name}</strong>${row.where ? `<small>${escapeHtml(row.where)}</small>` : ""}${work.mode !== "list" && row.note ? `<small>${escapeHtml(row.note)}</small>` : ""}</span></div>`;
+  const nameHtml = renaming
+    ? `<input class="work-rename" type="text" value="${name}" aria-label="${escapeHtml(t("重命名"))}" spellcheck="false" autocomplete="off">`
+    : `<span class="work-name"><strong>${name}</strong>${row.where ? `<small>${escapeHtml(row.where)}</small>` : ""}${work.mode !== "list" && row.note ? `<small>${escapeHtml(row.note)}</small>` : ""}</span>`;
+  return `<div class="work-row${renaming ? " renaming" : ""}" role="button" tabindex="${renaming ? "-1" : "0"}" data-work-file="${path}" style="--work-indent:${indent}px" title="${escapeHtml(details)}"><span class="work-chevron"></span><span>${fileFigure(row.name, "", row.state)}</span>${nameHtml}</div>`;
 }
 /** @param {WorkRow[]} rows @param {number} [depth] @returns {Part[]} */
 function workRowParts(rows, depth = 0) {
   return rows.map((row, index) => {
-    const html = workRowHtml(row, depth);
+    const html = workRowHtml(row, depth),
+      renaming = work.mode === "list" && work.renaming === row.path;
     if (row.dir) {
       return {
         key: `dir:${row.path}`,
-        sig: html,
+        sig: renaming ? `rename:${row.path}` : html,
         html: () => html,
         paint: (el, created) => {
           if (created) return;
@@ -1335,9 +1368,14 @@ function workRowParts(rows, depth = 0) {
             expanded = work.expanded.has(row.path),
             freshHead = elementFrom(html).firstElementChild;
           if (head && freshHead) {
-            head.setAttribute("aria-expanded", String(expanded));
-            head.setAttribute("title", freshHead.getAttribute("title") || "");
-            head.setAttribute("style", freshHead.getAttribute("style") || "");
+            const wasRenaming = head.classList.contains("renaming"),
+              nowRenaming = freshHead.classList.contains("renaming");
+            if (wasRenaming !== nowRenaming) head.replaceWith(freshHead);
+            else if (!nowRenaming) {
+              head.setAttribute("aria-expanded", String(expanded));
+              head.setAttribute("title", freshHead.getAttribute("title") || "");
+              head.setAttribute("style", freshHead.getAttribute("style") || "");
+            }
           }
           let box = el.children[1];
           if (!expanded) {
@@ -1355,13 +1393,22 @@ function workRowParts(rows, depth = 0) {
     }
     return {
       key: work.mode === "search" ? `search:${index}:${row.path}` : `file:${row.path}`,
-      sig: html,
+      sig: renaming ? `rename:${row.path}` : html,
       html: () => html,
       paint: (el, created) => {
         if (created) return;
         // 同一行内容真变了（大小、状态）也只在原地改细节，保住整行节点，双击才不会被吃掉。
         const fresh = elementFrom(html),
-          icon = el.children[1],
+          wasRenaming = el.classList.contains("renaming"),
+          nowRenaming = fresh.classList.contains("renaming");
+        if (wasRenaming !== nowRenaming) {
+          el.className = fresh.className;
+          el.setAttribute("tabindex", fresh.getAttribute("tabindex") || "0");
+          el.children[2]?.replaceWith(fresh.children[2]);
+          return;
+        }
+        if (nowRenaming) return;
+        const icon = el.children[1],
           nextIcon = fresh.children[1],
           nameBox = el.children[2],
           nextName = fresh.children[2];
@@ -1440,6 +1487,7 @@ function workPaintTabs() {
 // 目录树重画（展开回包、工具刷新）时记住焦点落在哪一行：整树换掉后焦点会掉到 body，键盘的下一步就从别处开始了。
 // 只认稳定的路径；重画前焦点已经移到工作区之外（点了工具栏、输入框）就不抢回来。
 function workFocusKey() {
+  if (document.activeElement?.classList?.contains("work-rename")) return null;
   const row = document.activeElement?.closest?.("#workStrips .work-row");
   if (!row) return null;
   if (row.dataset.workFile) return { file: row.dataset.workFile };
@@ -1469,7 +1517,17 @@ function workPaint() {
   box.classList.toggle("work-find-mode", work.mode !== "list");
   stageSetHtml($("#workCrumbs"), workCrumbsHtml());
   $("#workFind").classList.toggle("hidden", work.mode !== "search");
-  const rows = workRows();
+  const findInput = /** @type {HTMLInputElement|null} */ ($("#workFind input"));
+  if (findInput) {
+    const scope = work.searchDir && work.searchDir !== "." ? work.searchDir : "";
+    findInput.placeholder = scope ? t`在 ${scope} 中搜索` : t("搜索文件内容");
+  }
+  /** @type {HTMLButtonElement} */ for (const button of document.querySelectorAll("#stageWork [data-work-new]"))
+    button.disabled = !work.root || work.mode !== "list";
+  const refreshBtn = /** @type {HTMLButtonElement|null} */ ($("#stageWork [data-work-refresh]"));
+  if (refreshBtn) refreshBtn.disabled = !work.root;
+  const rows = workRows(),
+    createPart = workCreatePart(work.root, 0);
   let empty = t("此层尚空");
   if (work.mode === "search") empty = work.searchStatus;
   else if (work.error) empty = t`目录不可用：${work.error}`;
@@ -1479,9 +1537,10 @@ function workPaint() {
   let notice = "";
   if (work.mode === "list" && work.truncated) notice = t("目录列表已截断");
   else if (work.mode === "search" && rows.length && work.searchStatus) notice = work.searchStatus;
+  const listParts = [...(createPart ? [createPart] : []), ...workRowParts(rows)];
   const parts = [
-    ...(rows.length
-      ? workRowParts(rows)
+    ...(listParts.length
+      ? listParts
       : [{ key: "empty", sig: empty, html: () => `<small class="work-tree-note">${escapeHtml(empty)}</small>` }]),
     ...(notice ? [{ key: "notice", sig: notice, html: () => `<small class="work-tree-note">${escapeHtml(notice)}</small>` }] : [])
   ];
@@ -1582,6 +1641,7 @@ function workSwitch(mode) {
   work.collapsed = false;
   if (!same) {
     work.mode = mode;
+    if (mode === "search") work.searchDir = "";
     workResetRows();
   }
   workPaint();
@@ -1593,6 +1653,326 @@ function workSwitch(mode) {
     }
     input.focus();
   } else if (!same) void workRefresh();
+}
+function workFocusRename(selectBase = false) {
+  const input = /** @type {HTMLInputElement|null} */ ($("#workStrips .work-rename"));
+  if (!input) return;
+  if (document.activeElement !== input) input.focus({ preventScroll: true });
+  const v = input.value;
+  if (selectBase) {
+    const dot = v.lastIndexOf(".");
+    input.setSelectionRange(0, dot > 0 ? dot : v.length);
+  } else input.setSelectionRange(0, v.length);
+}
+function workTargetCreateDir() {
+  if (!work.root) return "";
+  const row = document.activeElement?.closest?.("#workStrips .work-row");
+  if (row?.dataset.workDir) return row.dataset.workDir;
+  if (row?.dataset.workFile) return parentDir(row.dataset.workFile) || work.root;
+  return work.root;
+}
+function workStartCreate(dir, kind) {
+  if (work.mode !== "list" || !work.root) return;
+  const targetDir = dir || workTargetCreateDir();
+  if (!targetDir) return;
+  work.collapsed = false;
+  work.renaming = "";
+  work.renameSaving = false;
+  work.creating = { dir: targetDir, kind };
+  if (targetDir !== work.root && !work.expanded.has(targetDir)) {
+    work.expanded.add(targetDir);
+    void workLoadBranch(targetDir, true);
+    return;
+  }
+  workPaint();
+  workFocusRename(false);
+}
+function workStartRename(path) {
+  if (work.mode !== "list" || !work.root || !path || path === work.root) return;
+  work.creating = null;
+  work.renameSaving = false;
+  work.renaming = path;
+  workPaint();
+  const el = document.querySelector(`#workStrips .work-row[data-work-file="${CSS.escape(path)}"]`);
+  workFocusRename(!!el);
+}
+function workCancelInline(restoreFocusPath = "") {
+  if (!work.creating && !work.renaming) return;
+  const back = restoreFocusPath || work.renaming;
+  work.creating = null;
+  work.renaming = "";
+  work.renameSaving = false;
+  workPaint();
+  if (back) {
+    const row =
+      document.querySelector(`#workStrips .work-row[data-work-file="${CSS.escape(back)}"]`) ||
+      document.querySelector(`#workStrips .work-row[data-work-dir="${CSS.escape(back)}"]`);
+    row?.focus({ preventScroll: true });
+  }
+}
+function workPathMatchesPrefix(path, target, isDir) {
+  return path === target || (isDir && path.startsWith(target + "/"));
+}
+function workRebasePath(oldPath, newPath, isDir) {
+  const swap = p => (p === oldPath ? newPath : isDir && p.startsWith(oldPath + "/") ? newPath + p.slice(oldPath.length) : p);
+  for (const tab of work.tabs) tab.path = swap(tab.path);
+  for (const [key, draft] of [...workDrafts.entries()]) {
+    const next = swap(key);
+    if (next !== key) {
+      workDrafts.delete(key);
+      workDrafts.set(next, draft);
+    }
+  }
+  work.expanded = new Set([...work.expanded].map(swap));
+  const nextBranches = new Map();
+  for (const [key, branch] of work.branches) nextBranches.set(swap(key), branch);
+  work.branches = nextBranches;
+  if (work.terminalDir) work.terminalDir = swap(work.terminalDir);
+}
+async function workCommitInline() {
+  if (work.renameSaving || (!work.creating && !work.renaming)) return;
+  const input = /** @type {HTMLInputElement|null} */ ($("#workStrips .work-rename")),
+    rawName = input ? input.value.trim() : "";
+  if (!rawName) return workCancelInline();
+  if (rawName === "." || rawName === ".." || /[\\/\0]/.test(rawName)) {
+    toast(t("名称不能包含斜杠或空字符"));
+    workFocusRename(false);
+    return;
+  }
+  const creating = work.creating,
+    renaming = work.renaming;
+  if (renaming) {
+    const oldName = renaming.split("/").pop() || "";
+    if (rawName === oldName) return workCancelInline(renaming);
+    const isDir = !!document.querySelector(`#workStrips .work-row.renaming[data-work-dir]`);
+    work.renameSaving = true;
+    try {
+      const res = await bridge(
+          "/api/archive/move",
+          { root: work.root, path: renaming, name: rawName, workspace: true },
+          AbortSignal.timeout(8000)
+        ),
+        nextPath = slashed(res.path || joinFile(parentDir(renaming) || work.root, rawName));
+      work.renaming = "";
+      workRebasePath(renaming, nextPath, isDir);
+      await workRefresh();
+      const active = work.tabs[work.active];
+      if (active && workPathMatchesPrefix(active.path, nextPath, isDir)) workActivate(work.active);
+      else workPaintTabs();
+    } catch (error) {
+      toast(t`重命名失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
+      workFocusRename(!isDir);
+    } finally {
+      work.renameSaving = false;
+    }
+    return;
+  }
+  if (!creating) return;
+  work.renameSaving = true;
+  try {
+    if (creating.kind === "dir") {
+      const dirRel = relInside(work.root, creating.dir);
+      await bridge(
+        "/api/archive/mkdir",
+        { root: work.root, ...(dirRel ? { dir: dirRel } : {}), name: rawName, workspace: true, exact: true },
+        AbortSignal.timeout(8000)
+      );
+      const nextDir = joinFile(creating.dir, rawName);
+      work.creating = null;
+      work.expanded.add(nextDir);
+      await workRefresh();
+      const row = document.querySelector(`#workStrips .work-row[data-work-dir="${CSS.escape(nextDir)}"]`);
+      row?.focus({ preventScroll: true });
+    } else {
+      const nextFile = joinFile(creating.dir, rawName),
+        rel = relInside(work.root, nextFile) || rawName;
+      await bridge("/api/work/write", { workdir: work.root, path: rel, content: "", create: true }, AbortSignal.timeout(8000));
+      work.creating = null;
+      await workRefresh();
+      workOpenPath(nextFile, null, true, false);
+    }
+  } catch (error) {
+    toast(t`创建失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
+    workFocusRename(false);
+  } finally {
+    work.renameSaving = false;
+  }
+}
+async function workDeletePath(targetPath, isDir) {
+  if (!work.root || !targetPath || targetPath === work.root) return;
+  const name = targetPath.split("/").pop() || targetPath,
+    dirtyAffected = [...workDrafts.keys()].some(path => workPathMatchesPrefix(path, targetPath, isDir) && workDirty(path)),
+    baseBody = isDir ? t("将一并删除其中的全部文件，且无法恢复。") : t("删除后将从磁盘移除，无法恢复。"),
+    ok = await askConfirm({
+      title: isDir ? t`删除文件夹「${name}」？` : t`删除文件「${name}」？`,
+      body: dirtyAffected ? baseBody + "\n" + t("包含尚未保存的修改。") : baseBody,
+      ok: t("删除")
+    });
+  if (!ok) return;
+  try {
+    await bridge("/api/archive/remove", { root: work.root, path: targetPath }, AbortSignal.timeout(8000));
+    for (const key of [...workDrafts.keys()]) if (workPathMatchesPrefix(key, targetPath, isDir)) workDrafts.delete(key);
+    if (isDir) {
+      for (const path of [...work.expanded]) if (workPathMatchesPrefix(path, targetPath, true)) work.expanded.delete(path);
+      for (const path of [...work.branches.keys()]) if (workPathMatchesPrefix(path, targetPath, true)) work.branches.delete(path);
+      if (work.terminalDir && workPathMatchesPrefix(work.terminalDir, targetPath, true)) work.terminalDir = "";
+    }
+    const activeTab = work.tabs[work.active],
+      activeRemoved = activeTab && workPathMatchesPrefix(activeTab.path, targetPath, isDir);
+    let nextActive = work.active;
+    const kept = [];
+    for (let i = 0; i < work.tabs.length; i++) {
+      if (workPathMatchesPrefix(work.tabs[i].path, targetPath, isDir)) {
+        if (i < nextActive) nextActive--;
+      } else kept.push(work.tabs[i]);
+    }
+    work.tabs = kept;
+    if (!work.tabs.length) {
+      work.active = -1;
+      workCloseViewer();
+    } else if (activeRemoved) {
+      work.active = Math.min(Math.max(0, nextActive), work.tabs.length - 1);
+    } else {
+      work.active = nextActive;
+    }
+    await workRefresh();
+    if (activeRemoved && work.active >= 0) workActivate(work.active);
+  } catch (error) {
+    toast(t`删除失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
+  }
+}
+async function workRevealPath(path) {
+  if (!path) return;
+  try {
+    await bridge("/api/archive/open", { file: path, reveal: true }, AbortSignal.timeout(8000));
+  } catch (error) {
+    toast(t`打开失败：${String(/** @type {any} */ (error).message || error).slice(0, 80)}`);
+  }
+}
+async function workOpenNative(path) {
+  if (!path) return;
+  try {
+    await bridge("/api/archive/open", { file: path }, AbortSignal.timeout(8000));
+  } catch (error) {
+    toast(t`打开失败：${String(/** @type {any} */ (error).message || error).slice(0, 80)}`);
+  }
+}
+function workOpenTerminalAt(dir) {
+  if (!dir || !work.root) return;
+  work.terminalDir = slashed(dir);
+  work.terminal = true;
+  workPaint();
+  $("#workCommand input")?.focus();
+}
+function workSearchInDir(dir) {
+  if (!dir || !work.root) return;
+  const rel = relInside(work.root, dir) || ".";
+  if (work.mode !== "search") {
+    work.mode = "search";
+    workResetRows();
+  }
+  work.collapsed = false;
+  work.searchDir = rel;
+  workPaint();
+  const input = /** @type {HTMLInputElement|null} */ ($("#workFind input"));
+  if (input) {
+    input.value = work.search;
+    if (work.search) void workSearch(work.search);
+    input.focus();
+  }
+}
+async function workCopyPath(text) {
+  if (!text) return;
+  await copyText(text);
+  toast(t("已复制路径"));
+}
+function workDisplayPath(path) {
+  return bootstrap.work?.platform === "win32" ? path.replace(/\//g, "\\") : path;
+}
+function workQuotePath(path, dir) {
+  if (!path) return;
+  const rel = relInside(work.root, path) || path;
+  pendingQuote = {
+    text: t`工作区 · ${rel}`,
+    model: dir ? t`工作区目录：${path}` : t`工作区文件：${path}`
+  };
+  renderQuote();
+  persistDraft();
+  $("#chatInput")?.focus();
+}
+function workContextMenu(event) {
+  if (!work.open || work.collapsed || !work.root) return;
+  const target = /** @type {HTMLElement} */ (event.target);
+  if (!target.closest("#workStrips")) return;
+  const row = /** @type {HTMLElement|null} */ (target.closest("#workStrips .work-row"));
+  if (target.closest(".work-rename") || row?.classList.contains("renaming")) return;
+  const dirPath = row?.dataset.workDir || "",
+    filePath = row?.dataset.workFile || "";
+  if (!row && work.mode !== "list") return;
+  event.preventDefault();
+  closeChipPop();
+  let anchor = row || $("#workStrips");
+  const at = $("#workCtxAt"),
+    explorer = $(".work-explorer");
+  if (at && explorer && (event.clientX || event.clientY)) {
+    const rect = explorer.getBoundingClientRect();
+    at.style.left = `${event.clientX - rect.left}px`;
+    at.style.top = `${event.clientY - rect.top}px`;
+    anchor = at;
+  }
+  const canTreeEdit = work.mode === "list";
+  /** @type {(MenuItem|string|false|null|undefined)[]} */
+  let items = [];
+  if (dirPath) {
+    const rel = relInside(work.root, dirPath) || dirPath;
+    items = [
+      canTreeEdit && { id: "newfile", label: t("新建文件…"), run: () => workStartCreate(dirPath, "file") },
+      canTreeEdit && { id: "newdir", label: t("新建文件夹…"), run: () => workStartCreate(dirPath, "dir") },
+      canTreeEdit && '<i class="stage-pop-rule"></i>',
+      { id: "reveal", label: t("在文件管理器中显示"), note: "Shift+Alt+R", run: () => void workRevealPath(dirPath) },
+      { id: "terminal", label: t("在终端中打开"), run: () => workOpenTerminalAt(dirPath) },
+      { id: "search", label: t("在此文件夹中搜索"), run: () => workSearchInDir(dirPath) },
+      '<i class="stage-pop-rule"></i>',
+      { id: "copy-path", label: t("复制路径"), note: "Shift+Alt+C", run: () => void workCopyPath(workDisplayPath(dirPath)) },
+      { id: "copy-rel", label: t("复制相对路径"), run: () => void workCopyPath(rel) },
+      '<i class="stage-pop-rule"></i>',
+      { id: "quote", label: t("引用到对话"), run: () => workQuotePath(dirPath, true) },
+      canTreeEdit && '<i class="stage-pop-rule"></i>',
+      canTreeEdit && { id: "rename", label: t("重命名…"), note: "F2", run: () => workStartRename(dirPath) },
+      canTreeEdit && { id: "delete", label: t("删除"), note: "Del", danger: true, run: () => void workDeletePath(dirPath, true) }
+    ];
+  } else if (filePath) {
+    const rel = relInside(work.root, filePath) || filePath,
+      exists = work.mode !== "changes" || work.changeEntries.get(filePath)?.kind === "file";
+    items = [
+      exists && { id: "open", label: t("打开"), run: () => workOpenPath(filePath, row, true) },
+      exists && { id: "native", label: t("以本机程序打开"), run: () => void workOpenNative(filePath) },
+      exists && { id: "reveal", label: t("在文件管理器中显示"), note: "Shift+Alt+R", run: () => void workRevealPath(filePath) },
+      exists && { id: "terminal", label: t("在终端中打开所在目录"), run: () => workOpenTerminalAt(parentDir(filePath) || work.root) },
+      exists && '<i class="stage-pop-rule"></i>',
+      { id: "copy-path", label: t("复制路径"), note: "Shift+Alt+C", run: () => void workCopyPath(workDisplayPath(filePath)) },
+      { id: "copy-rel", label: t("复制相对路径"), run: () => void workCopyPath(rel) },
+      '<i class="stage-pop-rule"></i>',
+      { id: "quote", label: t("引用到对话"), run: () => workQuotePath(filePath, false) },
+      canTreeEdit && '<i class="stage-pop-rule"></i>',
+      canTreeEdit && { id: "rename", label: t("重命名…"), note: "F2", run: () => workStartRename(filePath) },
+      canTreeEdit && { id: "delete", label: t("删除"), note: "Del", danger: true, run: () => void workDeletePath(filePath, false) }
+    ];
+  } else {
+    items = [
+      { id: "newfile", label: t("新建文件…"), run: () => workStartCreate(work.root, "file") },
+      { id: "newdir", label: t("新建文件夹…"), run: () => workStartCreate(work.root, "dir") },
+      '<i class="stage-pop-rule"></i>',
+      { id: "refresh", label: t("刷新目录"), run: () => void workRefresh() },
+      { id: "reveal", label: t("在文件管理器中显示"), run: () => void workRevealPath(work.root) },
+      { id: "terminal", label: t("在终端中打开"), run: () => workOpenTerminalAt(work.root) }
+    ];
+  }
+  const pop = openMenu(anchor, items, { align: "left", kind: "work-ctx", className: "stage-pop stage-ctx" });
+  if (pop) {
+    if (row) row.classList.add("ctx-target");
+    $("#workStrips")?.addEventListener("scroll", closeChipPop, { once: true, passive: true });
+  }
 }
 // 终端只是用户独立的命令区；每次仍由原有 shell 执行，不假装支持 PTY。
 function workTerminalCwd() {
@@ -1748,7 +2128,10 @@ function bindWork() {
   });
   box.addEventListener("click", event => {
     const target = /** @type {HTMLElement} */ (event.target),
-      mode = /** @type {HTMLElement|null} */ (target.closest("[data-work-mode]"));
+      newKind = /** @type {HTMLElement|null} */ (target.closest("[data-work-new]"));
+    if (newKind) return workStartCreate(workTargetCreateDir(), /** @type {"file"|"dir"} */ (newKind.dataset.workNew));
+    if (target.closest("[data-work-refresh]")) return void workRefresh();
+    const mode = /** @type {HTMLElement|null} */ (target.closest("[data-work-mode]"));
     if (mode) return void workSwitch(/** @type {any} */ (mode.dataset.workMode));
     if (target.closest("[data-work-pick]")) return void workPick();
     if (target.closest("[data-work-terminal]")) {
@@ -1783,6 +2166,7 @@ function bindWork() {
       work.tabs[work.active].raw = raw.dataset.workRaw === "true";
       return workActivate(work.active, raw);
     }
+    if (target.closest(".work-rename") || target.closest(".work-row.renaming")) return;
     const dir = /** @type {HTMLElement|null} */ (target.closest("[data-work-dir]"));
     if (dir) return void (dir.closest("#workCrumbs") ? workEnterDir(dir.dataset.workDir) : workToggleDir(dir.dataset.workDir));
     const file = /** @type {HTMLElement|null} */ (target.closest("[data-work-file]"));
@@ -1832,9 +2216,27 @@ function bindWork() {
       void workRunCommand(command);
     }
   });
+  box.addEventListener("contextmenu", workContextMenu);
+  box.addEventListener("focusout", event => {
+    const input = /** @type {HTMLElement} */ (event.target);
+    if (!input.classList.contains("work-rename") || work.renameSaving) return;
+    if (!work.creating && !work.renaming) return;
+    void workCommitInline();
+  });
   box.addEventListener("keydown", event => {
     const input = /** @type {HTMLInputElement} */ (event.target);
     if (event.isComposing) return;
+    if (input.classList.contains("work-rename")) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void workCommitInline();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        workCancelInline();
+      }
+      return;
+    }
     const active = work.tabs[work.active];
     if (
       (event.ctrlKey || event.metaKey) &&
@@ -1896,8 +2298,28 @@ function bindWork() {
       event.preventDefault();
       return workPinTab(Number(tabButton.dataset.workTab));
     }
+    const row = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (event.target).closest(".work-row")),
+      key = event.key.toLowerCase();
+    if (event.shiftKey && event.altKey && !event.ctrlKey && !event.metaKey && (key === "r" || key === "c")) {
+      const targetPath = row?.dataset.workFile || row?.dataset.workDir || (!active?.diff ? active?.path : "") || work.root;
+      if (!targetPath) return;
+      event.preventDefault();
+      if (key === "r") void workRevealPath(targetPath);
+      else void workCopyPath(workDisplayPath(targetPath));
+      return;
+    }
+    if (row && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      const rowPath = row.dataset.workFile || row.dataset.workDir || "";
+      if (event.key === "F2" && rowPath && work.mode === "list") {
+        event.preventDefault();
+        return workStartRename(rowPath);
+      }
+      if (event.key === "Delete" && rowPath && (work.mode === "list" || (work.mode === "search" && row.dataset.workFile))) {
+        event.preventDefault();
+        return void workDeletePath(rowPath, !!row.dataset.workDir);
+      }
+    }
     if (event.key !== "Enter" && event.key !== " ") return;
-    const row = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (event.target).closest(".work-row"));
     if (!row) return;
     event.preventDefault();
     if (event.key === "Enter" && row.dataset.workFile) workOpenPath(row.dataset.workFile, row, true);

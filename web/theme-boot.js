@@ -28,13 +28,16 @@ if (location.protocol === "file:") {
     // 与 support.js 里的 FONT_STACKS 同一份表：--title 是读的字，--body 是界面的字
     const sans = '"Noto Sans SC","Microsoft YaHei UI",system-ui,sans-serif',
       serif = '"Noto Serif SC","Songti SC","STSong",serif',
+      latinSans = 'system-ui,"Noto Sans SC","Microsoft YaHei UI",sans-serif',
       title = {
         sans,
         kai: '"Kaiti SC","KaiTi","STKaiti","楷体","AR PL UKai CN",serif',
-        fangsong: '"Fangsong SC","FangSong","STFangsong","仿宋","AR PL UMing CN",serif'
+        fangsong: '"Fangsong SC","FangSong","STFangsong","仿宋","AR PL UMing CN",serif',
+        latin: 'Georgia,"Palatino Linotype",Palatino,"Times New Roman",' + serif
       }[settings.font];
     if (title) html.style.setProperty("--title", title);
     if (settings.font === "serif") html.style.setProperty("--body", serif);
+    if (settings.font === "latin") html.style.setProperty("--body", latinSans);
     if (title || settings.font === "serif") html.dataset.font = settings.font;
     // 侧栏上次是收着的就先收着（宽屏才记；见 toggleSidebar），免得开页先展开再缩回去
     if (localStorage.getItem("yan-sidebar") === "collapsed" && innerWidth > 760) html.dataset.sidebar = "collapsed";
