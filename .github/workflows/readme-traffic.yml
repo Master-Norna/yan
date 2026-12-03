@@ -52,7 +52,9 @@ jobs:
       - name: Refresh clone counts
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          TRAFFIC_TOKEN: ${{ secrets.YAN_TRAFFIC_TOKEN }}
+          # 仓库里配的名字是 YAN_TRAFFIC；旧名 YAN_TRAFFIC_TOKEN 也认，先取到的那个算数。
+          # 两边都没有时脚本只留已记下的克隆数并打一条 warning（见 readme_traffic.py）
+          TRAFFIC_TOKEN: ${{ secrets.YAN_TRAFFIC || secrets.YAN_TRAFFIC_TOKEN }}
         run: python3 .github/scripts/readme_traffic.py "$RUNNER_TEMP/traffic"
       - name: Publish generated assets only
         run: |
