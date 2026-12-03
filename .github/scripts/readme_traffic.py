@@ -94,7 +94,7 @@ def main():
     if token:
         days = merge_days(days, fetch_clones(repo, token))
     else:
-        print("::warning::YAN_TRAFFIC_TOKEN is not configured; retaining known clone counts.")
+        print("::warning::YAN_TRAFFIC (or the legacy YAN_TRAFFIC_TOKEN) is not configured; retaining known clone counts.")
     archive.write_text(json.dumps(days, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     (args.output / "downloads.svg").write_text(render_badge(days, downloads), encoding="utf-8")
 
