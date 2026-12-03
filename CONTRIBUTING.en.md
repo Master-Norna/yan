@@ -18,7 +18,7 @@ All you need is Node 22 or later — there is no `npm install` step.
 ```bash
 npm start          # start the local bridge and open the browser (http://127.0.0.1:8787)
 npm run unit       # unit tests, a few seconds
-npm run check      # type check (tsc --checkJs, installed into an untracked node_modules)
+npm run check      # type check (tsc --checkJs; fetches TypeScript once, then works offline)
 npm run format     # format with Prettier; run it before opening a PR
 npm test           # unit + end-to-end; e2e needs Edge or Chrome; runs on both Windows and macOS
 ```
