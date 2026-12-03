@@ -69,9 +69,26 @@ try {
     )
   );
 
-  // 从「思考深度」到「预设」：切栏有宽限，开着的先留一下
+  // 从「思考深度」到「预设」：切栏有宽限，开着的先留一下。
+  // 不在移开之后问一句「还开着没有」——那是又一次往返，慢机器（CI 的 macOS）上往返本身就可能超过 120ms 的宽限，
+  // 问到时已经切走了（2026-12-03 主干 3cd8f5fc 那次 macOS 就这么红的）。改在页内量：指针落到预设行 → 思考深度栏被收起，隔了多久。
+  await evalJs(`(() => {
+    const sub = ${subOf("reasoning")}, row = document.querySelector(${JSON.stringify(FLY("preset"))});
+    window.__flyGap = { at: 0, hiddenAt: 0 };
+    row.addEventListener("mouseover", () => { window.__flyGap.at ||= performance.now(); }, true);
+    new MutationObserver(() => {
+      if (sub.classList.contains("hidden") && !window.__flyGap.hiddenAt) window.__flyGap.hiddenAt = performance.now();
+    }).observe(sub, { attributes: true, attributeFilter: ["class"] });
+    return true;
+  })()`);
   await moveTo(FLY("preset"));
-  check("switching rows waits a moment", await evalJs(shown("reasoning")));
+  await waitFor(`window.__flyGap.hiddenAt > 0`);
+  const flyGap = await evalJs(`window.__flyGap.at && window.__flyGap.hiddenAt ? window.__flyGap.hiddenAt - window.__flyGap.at : NaN`);
+  check(
+    "switching rows waits a moment",
+    flyGap >= 90,
+    Number.isFinite(flyGap) ? `指针落到预设行到收栏相隔 ${Math.round(flyGap)}ms` : "没量到指针落行或收栏的时刻"
+  );
   await waitFor(`${shown("preset")} && !(${shown("reasoning")})`);
   check("then the other row's column takes over", true);
   // 路过别的栏就到了浮列上：不换。两处坐标先量好，两次移出去一条也不等回话——等一次回话就要一次往返，
