@@ -1,15 +1,9 @@
 // 言 · 桥接 · 执事的文字：文本文件的编码认读与写回、PowerShell 的编码指令与 CLIXML 报错还原、截尾、数行、对不上时找最像的一段。纯函数
 "use strict";
 const { isUtf8 } = require("node:buffer");
-const fs = require("node:fs");
-const path = require("node:path");
 const { decodeEntities } = require("../web.js");
-
-// 切行与行比法都与页面共用（src/15-tools/05-line-ops.js）：页面将普通脚本拼进闭包，这里整段读进去取函数
-/** @type {{ splitLines: (text: string) => string[], lcsOps: (a: string[], b: string[]) => Array<[string, string]> }} */
-const { splitLines, lcsOps } = new Function(
-  `"use strict";\n${fs.readFileSync(path.join(__dirname, "../../src/15-tools/05-line-ops.js"), "utf8")}\nreturn { splitLines, lcsOps };`
-)();
+// 切行与行比法都与页面共用（src/15-tools/05-line-ops.js）：那一份末尾按 CommonJS 导出，页面拼接时没有 module，跳过导出
+const { splitLines, lcsOps } = require("../../src/15-tools/05-line-ops.js");
 
 function tail(text, limit) {
   return text.length > limit ? `…（前面 ${text.length - limit} 字已省略）\n${text.slice(-limit)}` : text;
