@@ -5,6 +5,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { createHash } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
@@ -12,9 +13,11 @@ const { jsonRoute, requestSignal, onResponseSettled } = require("./http.js");
 const { fetchPublicResponse } = require("./web.js");
 
 const RELEASES = "https://github.com/Master-Norna/yan/releases";
-const LATEST = "https://api.github.com/repos/Master-Norna/yan/releases/latest";
+const API = "https://api.github.com/repos/Master-Norna/yan/releases";
+const LATEST = `${API}/latest`;
 const MAX_ZIP = 300 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT = 15 * 60 * 1000;
+const ZIP_HEAD = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 
 function versionParts(value) {
   const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(String(value || ""));
@@ -68,11 +71,82 @@ const inside = (child, parent) => {
     to = path.resolve(child);
   return to === from || to.startsWith(from.endsWith(path.sep) ? from : from + path.sep);
 };
-// 下载：先写 .part，完整了再改名；已有的同名包直接复用
-async function downloadTo(url, file, signal) {
+// 发布信息（Release 的 JSON）有大小上限，过了一律不认
+async function readReleaseJson(response) {
+  const reader = response.body?.getReader();
+  if (!reader) throw Error("发布信息为空");
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (size + value.length > 1024 * 1024) {
+      await reader.cancel().catch(() => {});
+      throw Error("发布信息过长");
+    }
+    chunks.push(value);
+    size += value.length;
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw Error("发布信息读不出来");
+  }
+}
+// 要装的那一版里这个包应有的 SHA-256：GitHub 给每个上传的资产算好了 digest，与发布信息同一条 TLS 回来。
+// 只从服务端取，不认页面回传的——页面说这份包是什么，是它自己的事
+async function releaseDigest(version, name, url, signal) {
+  const { response } = await fetchPublicResponse(`${API}/tags/v${version}`, {
+    headers: { Accept: "application/vnd.github+json" },
+    signal
+  });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw Error(`取更新包的校验值失败（${response.status}）`);
+  }
+  const release = await readReleaseJson(response),
+    assets = Array.isArray(release?.assets) ? release.assets : [],
+    asset = assets.find(item => item?.name === name && item.state === "uploaded" && item.browser_download_url === url),
+    digest = typeof asset?.digest === "string" ? /^sha256:([0-9a-f]{64})$/.exec(asset.digest) : null;
+  if (!digest) throw Error("发布信息里没有这个更新包的校验值，请手动下载");
+  return digest[1];
+}
+async function sha256Of(file) {
+  const hash = createHash("sha256");
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+}
+// 手里这一份对不对：ZIP 头、长度、发布方给的 SHA-256。缓存里翻出来的也照这套判，不看「文件在、非空」就复用
+async function verifyPackage(file, { expected = 0, digest = "" } = {}) {
+  const head = Buffer.alloc(4),
+    fd = fs.openSync(file, "r");
+  try {
+    fs.readSync(fd, head, 0, 4, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (!head.equals(ZIP_HEAD)) throw Error("下载到的不是 ZIP 包");
+  const bytes = fs.statSync(file).size;
+  if (expected > 0 && bytes !== expected) throw Error("更新包没有下载完整");
+  if (digest && (await sha256Of(file)) !== digest) throw Error("更新包与发布时的校验值不符");
+  return bytes;
+}
+// 缓存：核得过才复用；核不过就删掉，让下面重新下一份（不把坏掉的包一直留在那儿）
+async function reusablePackage(file, digest) {
+  if (!fs.existsSync(file) || !fs.statSync(file).size) return 0;
+  try {
+    return await verifyPackage(file, { digest });
+  } catch {
+    fs.rmSync(file, { force: true });
+    return 0;
+  }
+}
+// 下载：先写 .part，完整了再改名；缓存里已有的一份也要核过才复用
+async function downloadTo(url, file, signal, digest = "") {
   const temp = `${file}.part`;
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  if (fs.existsSync(file) && fs.statSync(file).size > 0) return { file, bytes: fs.statSync(file).size, cached: true };
+  const cached = await reusablePackage(file, digest);
+  if (cached) return { file, bytes: cached, cached: true };
   const { response } = await fetchPublicResponse(url, { signal, timeout: DOWNLOAD_TIMEOUT });
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
@@ -93,15 +167,8 @@ async function downloadTo(url, file, signal) {
   });
   try {
     await pipeline(Readable.fromWeb(response.body), meter, fs.createWriteStream(temp));
-    const head = Buffer.alloc(4);
-    const fd = fs.openSync(temp, "r");
-    try {
-      fs.readSync(fd, head, 0, 4, 0);
-    } finally {
-      fs.closeSync(fd);
-    }
-    if (!head.equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) throw Error("下载到的不是 ZIP 包");
-    if (expected > 0 && bytes !== expected) throw Error("更新包没有下载完整");
+    const written = await verifyPackage(temp, { expected, digest });
+    if (!written) throw Error("更新包是空的");
     fs.renameSync(temp, file);
   } catch (error) {
     fs.rmSync(temp, { force: true });
@@ -142,32 +209,16 @@ function routes({ version, port, storeRoot, busy }) {
           await response.body?.cancel().catch(() => {});
           throw Error(`检查更新失败（${response.status}）`);
         }
-        const chunks = [];
-        let size = 0,
-          truncated = false;
-        if (response.body) {
-          const reader = response.body.getReader();
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            if (size + value.length > 1024 * 1024) {
-              truncated = true;
-              await reader.cancel().catch(() => {});
-              break;
-            }
-            chunks.push(value);
-            size += value.length;
-          }
-        }
-        if (truncated) throw Error("发布信息过长");
-        return selectRelease(version, JSON.parse(Buffer.concat(chunks).toString("utf8")), process.platform, process.arch);
+        return selectRelease(version, await readReleaseJson(response), process.platform, process.arch);
       })
     },
     routes: {
       "POST /api/update/download": jsonRoute(async (body, _req, res) => {
         const { name, url, file, version: clean } = plan(body);
         if (String(body?.url || "") !== url) throw Error("下载地址不对");
-        const result = await downloadTo(url, file, requestSignal(res));
+        // 校验值由服务端按要装的这一版去发布信息里取，别让页面带一个过来
+        const digest = await releaseDigest(clean, name, url, requestSignal(res));
+        const result = await downloadTo(url, file, requestSignal(res), digest);
         return { ok: true, version: clean, name, file, bytes: result.bytes, cached: result.cached };
       }),
       "POST /api/update/install": jsonRoute(async (body, _req, res) => {
@@ -193,4 +244,4 @@ function routes({ version, port, storeRoot, busy }) {
     }
   };
 }
-module.exports = { routes, selectRelease, releaseName, programDirOf, downloadTo, versionParts };
+module.exports = { routes, selectRelease, releaseName, programDirOf, downloadTo, verifyPackage, reusablePackage, versionParts };
