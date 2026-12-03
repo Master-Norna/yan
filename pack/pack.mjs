@@ -9,6 +9,7 @@ import zlib from "node:zlib";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { assertCleanWorkingTree } from "./clean.mjs";
+import { portableReadme } from "./readme-links.mjs";
 
 const require = createRequire(import.meta.url);
 const { fasterSide } = require("../server/mirror.js");
@@ -64,6 +65,22 @@ function copyTracked() {
   say(`言的文件 ${files.length} 件`);
 }
 
+// 包内只有 README 与 LICENSE：docs/、assets/ 的链接与图片在本地打开会断，目标不在包内的改指 GitHub
+function localizeReadmes() {
+  for (const name of ["README.md", "README.en.md"]) {
+    const file = path.join(OUT, name);
+    fs.writeFileSync(file, portableReadme(fs.readFileSync(file, "utf8"), { has: rel => fs.existsSync(path.join(OUT, rel)) }));
+  }
+}
+
+// npm 自带的文档在便携包里用不上：node_modules/npm/docs 一个就 1.9 MB、185 个零碎文件。
+// 删掉 npm 的 docs / man / 变更记录与说明，以及 Node 根目录的安装说明；npm、npx 照常能用。
+function trimNode() {
+  const npm = path.join(OUT, "node", "node_modules", "npm");
+  for (const rel of ["docs", "man", "CHANGELOG.md", "README.md"]) fs.rmSync(path.join(npm, rel), { recursive: true, force: true });
+  for (const rel of ["CHANGELOG.md", "README.md", "install_tools.bat"]) fs.rmSync(path.join(OUT, "node", rel), { force: true });
+}
+
 async function fetchNode() {
   const name = `node-${NODE}-${NODE_TARGET}`,
     archiveName = `${name}.${MAC ? "tar.gz" : "zip"}`,
@@ -92,6 +109,7 @@ async function fetchNode() {
   execFileSync(SYSTEM_TAR, ["-xf", archive, "-C", temp]);
   fs.renameSync(path.join(temp, name), path.join(OUT, "node"));
   fs.rmSync(temp, { recursive: true, force: true });
+  trimNode();
   const version = execFileSync(path.join(OUT, "node", NODE_BIN), ["-v"], { encoding: "utf8" }).trim();
   if (version !== NODE) throw Error(`包里的 Node 报 ${version}，应是 ${NODE}`);
   if (MAC && execFileSync(path.join(OUT, "node", NODE_BIN), ["-p", "process.arch"], { encoding: "utf8" }).trim() !== "arm64")
@@ -200,6 +218,7 @@ const version = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
 copyTracked();
+localizeReadmes();
 await fetchNode();
 const zipFile = path.join(DIST, `yan-${version}-${TARGET}.zip`);
 if (MAC) {
