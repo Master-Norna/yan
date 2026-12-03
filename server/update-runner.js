@@ -131,13 +131,13 @@ async function swap(programDir, staging, log) {
   return { backup: "", mode: "copy" };
 }
 function launch(programDir) {
-  if (isWindows) {
-    const child = spawn(path.join(programDir, "言.exe"), [], { cwd: programDir, detached: true, stdio: "ignore", windowsHide: false });
+  const [command, args] = isWindows ? [path.join(programDir, "言.exe"), []] : ["/usr/bin/open", [path.join(programDir, "start.command")]];
+  try {
+    const child = spawn(command, args, { cwd: programDir, detached: true, stdio: "ignore", windowsHide: false });
+    // 起不来也别把执行器带崩：失败路径上还等着记日志、退出
+    child.on("error", () => {});
     child.unref();
-    return;
-  }
-  const child = spawn("/usr/bin/open", [path.join(programDir, "start.command")], { cwd: programDir, detached: true, stdio: "ignore" });
-  child.unref();
+  } catch {}
 }
 async function gone(pid, timeout) {
   if (!pid) return true;
@@ -184,7 +184,9 @@ async function main() {
   const log = createLog(params.log);
   log(`开始更新到 ${params.version}（${params.zip}）`);
   const staging = `${params.programDir}.new-${Date.now()}`;
-  let backup = "";
+  let backup = "",
+    bridgeGone = false,
+    waited = false;
   try {
     fs.rmSync(staging, { recursive: true, force: true });
     let count;
@@ -198,7 +200,9 @@ async function main() {
     const packageDir = path.join(staging, "言");
     checkPackage(packageDir, params.version);
     log(`新包已解开${count >= 0 ? `（${count} 件）` : ""}`);
+    waited = true;
     if (!(await gone(params.pid, 90000))) throw Error("旧桥接一直没有退出");
+    bridgeGone = true;
     log("旧桥接已退出");
     const swapped = await swap(params.programDir, packageDir, log);
     backup = swapped.backup;
@@ -228,6 +232,17 @@ async function main() {
       } catch (restore) {
         log(`回滚也没成：${restore.message}`);
       }
+    } else if (!params.noStart) {
+      // 还没动过旧目录（解包、核版本这类失败）：旧版就在原地，把它拉起来，别把用户按在
+      // 「更新没成，应用自己关掉了」这一步。旧桥接在回执之后才退，解包失败可能比它早，
+      // 所以先等它走完——上面已经等过 90 秒的那一回不再等
+      const down = bridgeGone || (!waited && (await gone(params.pid, 30000)));
+      const entry = path.join(params.programDir, isWindows ? "言.exe" : "start.command");
+      if (!down) log("旧桥接还开着，旧版本没动");
+      else if (fs.existsSync(entry)) {
+        launch(params.programDir);
+        log("已重新拉起旧版本");
+      } else log(`旧目录里没有 ${path.basename(entry)}，请手动打开`);
     }
     process.exitCode = 1;
   } finally {
