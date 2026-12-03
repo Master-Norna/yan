@@ -55,6 +55,8 @@ const work = {
 const workDrafts = new Map();
 /** @type {Map<string, ReturnType<typeof workCapturePosition>>} */
 const workPositions = new Map();
+/** @type {Set<string>} */
+const workTextFiles = new Set();
 function workDirty(path) {
   const draft = workDrafts.get(path);
   // 保存中另有一份已交出去的快照：回执未到之前，即便输入又改回旧文（与 base 相同），盘上也可能已写成提交的那份，
@@ -63,7 +65,16 @@ function workDirty(path) {
 }
 function workCanEdit(tab) {
   if (!tab || tab.diff) return false;
-  return fileKind(tab.path).group === "text" || ["docx", "xlsx", "odt", "ods", "ipynb"].includes(fileExtension(tab.path));
+  return (
+    fileKind(tab.path).group === "text" ||
+    workTextFiles.has(tab.path) ||
+    ["docx", "xlsx", "odt", "ods", "ipynb"].includes(fileExtension(tab.path))
+  );
+}
+function workSyncViewerText(path, stage) {
+  if (stage?.querySelector(".file-viewer-code")) workTextFiles.add(path);
+  else workTextFiles.delete(path);
+  workPaintTabs();
 }
 function workSyncTextareaHeight(input) {
   if (CSS.supports?.("field-sizing", "content")) return;
@@ -895,6 +906,7 @@ function workResetWorkspace() {
   work.expanded.clear();
   work.branches.clear();
   workPositions.clear();
+  workTextFiles.clear();
   for (const [path, draft] of workDrafts) if (!workDirty(path) && !draft.saving) workDrafts.delete(path);
   work.tabs = [];
   work.active = -1;

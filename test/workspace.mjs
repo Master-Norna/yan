@@ -41,6 +41,8 @@ mkdirSync(`${ROOT}/子夹`, { recursive: true });
 mkdirSync(`${ROOT}/空夹`, { recursive: true });
 writeFileSync(`${ROOT}/笔记.md`, "# 笔记\n\n工作区里的这一份。\n");
 writeFileSync(`${ROOT}/一页.txt`, "只有一页字。\n");
+writeFileSync(`${ROOT}/.gitattributes`, "* text=auto eol=lf\n");
+writeFileSync(`${ROOT}/CustomConfig`, "alpha=1\n");
 writeFileSync(`${ROOT}/文档编辑.md`, "# 标题\n\n第一段说明。\n\n| 列名 | 数值 |\n| --- | --- |\n| 甲 | 10 |\n");
 writeFileSync(`${ROOT}/数据表.csv`, '"品名",数量,备注\n藜麦,2,"原备注"\n燕麦,5,普通\n');
 writeFileSync(
@@ -628,6 +630,16 @@ check(
   check("纯文本点编辑后仍在 .file-viewer-text 纸面上，底色不变", previewPaperBg === editPaperBg, `${previewPaperBg} vs ${editPaperBg}`);
   await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
   await waitFor(`!document.querySelector("#fileViewerStage .work-file-editor")`);
+
+  for (const name of [".gitattributes", "CustomConfig"]) {
+    await evalJs(`document.querySelector('[data-work-file$="/${name}"]').click(); true`);
+    await waitFor(`!!document.querySelector("#fileViewerStage .file-viewer-code") && !!document.querySelector("[data-work-edit]")`);
+    await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+    await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`);
+    check(`${name} 等嗅探为文本的文件也可编辑`, true);
+    await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+    await waitFor(`!document.querySelector("#fileViewerStage .work-file-editor")`);
+  }
 
   await evalJs(`document.querySelector('[data-work-file$="/文档编辑.md"]').click(); true`);
   await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "标题"`);

@@ -56,7 +56,20 @@ const FILE_KINDS = [
       "conf",
       "properties",
       "env",
-      "lock"
+      "lock",
+      "gitignore",
+      "gitattributes",
+      "gitmodules",
+      "prettierignore",
+      "eslintignore",
+      "dockerignore",
+      "editorconfig",
+      "npmrc",
+      "nvmrc",
+      "prettierrc",
+      "eslintrc",
+      "babelrc",
+      "command"
     ].concat([
       // 前端
       "js",
@@ -145,15 +158,35 @@ const FILE_KINDS = [
 /** @type {FileKind} 认不出的 */
 const OTHER_FILE = { name: "other", exts: [], group: "file", figure: "other" };
 const FILE_KIND_BY_EXT = new Map(FILE_KINDS.flatMap(kind => kind.exts.map(ext => /** @type {[string, FileKind]} */ ([ext, kind]))));
+const TEXT_BASENAMES = new Set([
+  "license",
+  "copying",
+  "notice",
+  "authors",
+  "changelog",
+  "dockerfile",
+  "makefile",
+  "procfile",
+  "rakefile",
+  "gemfile",
+  "cname"
+]);
 function fileExtension(name) {
-  return String(name || "")
-    .split(".")
-    .pop()
-    .toLowerCase();
+  const base = String(name || "")
+    .split(/[\\/]/)
+    .pop();
+  return base.includes(".") ? base.split(".").pop().toLowerCase() : "";
 }
 /** @returns {FileKind} */
 function fileKind(name) {
-  return FILE_KIND_BY_EXT.get(fileExtension(name)) || OTHER_FILE;
+  const ext = fileExtension(name);
+  if (ext) return FILE_KIND_BY_EXT.get(ext) || OTHER_FILE;
+  const base = String(name || "")
+    .split(/[\\/]/)
+    .pop()
+    .toLowerCase();
+  if (TEXT_BASENAMES.has(base)) return FILE_KIND_BY_EXT.get("txt") || OTHER_FILE;
+  return OTHER_FILE;
 }
 // 当不当文字读：浏览器报的类型（拖进来、选进来的文件带着）认得出的，或扩展名在表里属文字一类的
 const TEXT_MIMES = [

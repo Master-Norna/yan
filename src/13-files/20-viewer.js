@@ -182,6 +182,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
       note.classList.add("moved");
     }
     renderEnhancements(stage);
+    if (host === "stage" && source.file) workSyncViewerText(source.file, stage);
   } catch (error) {
     if (revision !== viewerRevision) return;
     delete stage._workDiffHtml;
