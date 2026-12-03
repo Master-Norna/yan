@@ -31,6 +31,11 @@ interface Window {
   }; // 端到端测试读看台的状态、立即去连、在当前页打开、递文件、当作执事亲手定了视口、当作执事调了浏览器、重算入口、当作某段正在作答
 }
 
+// ---- 双端共用的那一段：15-tools/05-line-ops.js 页面里是普通脚本（函数落在同一闭包，22-changes.js 直接用），
+// 桥接侧 require 它取这两件；文件末尾的 CommonJS 导出让 tsc 把它当模块、名字便不落进全局，这里补上声明 ----
+declare function splitLines(text: string): string[];
+declare function lcsOps(a: string[], b: string[]): Array<[string, string]>;
+
 // ---- 宽松的 DOM：代码里 querySelector / closest / e.target 拿到的节点直接当表单控件、details、文本节点用，
 // 不在每处写类型断言；把常用的属性并进 Element / EventTarget / Node，类型检查的重心放在数据模型而非 DOM ----
 interface Element {

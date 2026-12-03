@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 const { changeHunks, countLines, splitLines } = createRequire(import.meta.url)("../../server/work/text.js");
@@ -51,4 +52,14 @@ test("桥接切行与只数行各自保留非字符串归一", () => {
   const multiline = { toString: () => "一\r\n二\n" };
   assert.deepEqual(lineDiffCounts(multiline, ""), { added: 0, removed: 2 });
   assert.equal(countLines(multiline), 2);
+});
+
+test("页面拼接不经过 require：直接执行源文件也能取到切行与比法", () => {
+  const source = readFileSync(new URL("../../src/15-tools/05-line-ops.js", import.meta.url), "utf8");
+  const page = new Function(`"use strict";\n${source}\nreturn { splitLines, lcsOps };`)();
+  assert.deepEqual(page.splitLines("一\n二\n"), ["一", "二"]);
+  assert.deepEqual(page.lcsOps(["a"], ["b"]), [
+    ["d", "a"],
+    ["i", "b"]
+  ]);
 });

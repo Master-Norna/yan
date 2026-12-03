@@ -1,6 +1,6 @@
 // 言 · 工具 · 切行与行比法。行迹与预览的红绿（22-changes.js）、桥接读文件与覆盖写的清单共用这一份，
-// 清单与红绿才对得上。纯函数，不碰页面：桥接整段读进去取切行与比法，加东西别依赖闭包里的别的段
-// 本文件是 support.js 的一段，由桥接按文件名顺序拼进同一个闭包；无需模块系统
+// 清单与红绿才对得上。纯函数，不碰页面：桥接直接 require 本文件取切行与比法，加东西别依赖闭包里的别的段
+// 本文件是 support.js 的一段，由桥接按文件名顺序拼进同一个闭包；页面里没有 module，文件末的导出不执行
 // 空文本没有行；只去掉末尾的一个 LF 或 CRLF，其余空行照留
 /** @param {string} text */
 function splitLines(text) {
@@ -115,3 +115,6 @@ function dpOps(x, y) {
   }
   return ops;
 }
+
+// 桥接侧（server/work/text.js）直接 require 本文件取这两件；页面拼接时没有 module，这一段不执行
+if (typeof module === "object" && module.exports) module.exports = { splitLines, lcsOps };
