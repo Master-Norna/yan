@@ -182,6 +182,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
       note.classList.add("moved");
     }
     renderEnhancements(stage);
+    if (host === "stage" && source.file) workSyncViewerText(source.file, stage);
   } catch (error) {
     if (revision !== viewerRevision) return;
     delete stage._workDiffHtml;
@@ -911,14 +912,19 @@ function looksLikeText(text) {
 }
 // CSV / TSV：引号里的换行仍属于同一个字段，显示上限按记录计。
 // open＝给进来的这一段是被截断的（字符先到顶），末条多半没写完，不算
-function parseDelimited(text, split, limit = Infinity, open = false) {
-  const rows = [];
-  let row = [];
-  let cell = "",
+function scanDelimited(text, split, limit = Infinity, open = false) {
+  const rows = [],
+    spans = [];
+  let row = [],
+    cell = "",
     quoted = false,
-    started = false;
-  const finish = () => {
-    if (started || row.length) rows.push([...row, cell]);
+    started = false,
+    rowStart = 0;
+  const finish = end => {
+    if (started || row.length) {
+      rows.push([...row, cell]);
+      spans.push([rowStart, end]);
+    }
     row = [];
     cell = "";
     started = false;
@@ -934,9 +940,10 @@ function parseDelimited(text, split, limit = Infinity, open = false) {
       continue;
     }
     if (ch === "\r" || ch === "\n") {
-      finish();
-      if (rows.length >= limit) return rows;
+      finish(i);
+      if (rows.length >= limit) return { rows, spans, trailingNewline: true };
       if (ch === "\r" && text[i + 1] === "\n") i++;
+      rowStart = i + 1;
     } else if (ch === '"') {
       quoted = true;
       started = true;
@@ -949,8 +956,18 @@ function parseDelimited(text, split, limit = Infinity, open = false) {
       started = true;
     }
   }
-  if (!open) finish();
-  return rows;
+  if (!open) finish(text.length);
+  return { rows, spans, trailingNewline: /\r?\n$/.test(text) };
+}
+function parseDelimited(text, split, limit = Infinity, open = false) {
+  return scanDelimited(text, split, limit, open).rows;
+}
+function serializeDelimitedCell(value, split) {
+  const text = String(value ?? "");
+  return text.includes(split) || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+function serializeDelimitedRow(row, split) {
+  return row.map(cell => serializeDelimitedCell(cell, split)).join(split);
 }
 /** @param {boolean} [stop] 点的是 ×：摊着的若是正放的那一曲，一并停下；别的关法只收起，正放着的挂上顶栏接着放 */
 function closeFileViewer(stop = false) {
