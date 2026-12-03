@@ -235,13 +235,16 @@ await evalJs(
 );
 await sleep(1500);
 await send("Page.navigate", { url: PAGE });
-await waitFor(
-  `typeof __yanState === "function" && __yanState().conversations.some(c => c.messages.some(m => m.id === "a9" && m.status === "interrupted"))`,
-  8000
-);
-const recovered = await evalJs(
-  `(() => { const m = __yanState().conversations.flatMap(c => c.messages).find(m => m.id === "a9"); return { status: m.status, step: m.steps[0].status, result: m.steps[0].result }; })()`
-);
+// 刷新前那一页若有一笔租约没送到桥接（机器慢时离页的 keepalive 容易被丢），桥接仍当它活着：这段先停在
+// 「生成中」，要等租约过期才收束（server/chats.js 的 LEASE_MS，15 秒）。先等开页把事件绑上（bindEvents 在
+// 第一次报到之后），再给足这段租约的时间；量到的状态写进失败信息，下次红了直接看得出停在哪。
+await waitFor(`typeof document.querySelector("#openLibrary")?.onclick === "function"`, 30000);
+const readA9 = `(() => { if (typeof __yanState !== "function") return { status: "booting" }; const m = __yanState().conversations.flatMap(c => c.messages).find(m => m.id === "a9"); return m ? { status: m.status, step: m.steps?.[0]?.status, result: m.steps?.[0]?.result } : { status: "missing" }; })()`;
+let recovered = await evalJs(readA9);
+for (let waited = 0; waited < 25000 && recovered.status !== "interrupted"; waited += 250) {
+  await sleep(250);
+  recovered = await evalJs(readA9);
+}
 check(
   "reload settles pending step",
   recovered.status === "interrupted" && recovered.step === "skipped" && recovered.result === "连接中断",
