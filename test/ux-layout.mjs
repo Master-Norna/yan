@@ -62,4 +62,43 @@ const colors = await evalJs(
   `(() => { const input = [...document.querySelectorAll("#settingsModal .profile-grid input")].find(i => i.value === "fake"), label = input.closest("label, .profile-cell"); return { value: getComputedStyle(input).color, label: getComputedStyle(label).color }; })()`
 );
 check("model field values are not as faint as their captions", colors.value !== colors.label, JSON.stringify(colors));
+
+// 设置左下角：检查结果那行浮在版本行之下、不占布局——横线在状态出来前后是同一条，
+// 结果也不许溢出左栏（12-03 用户报：检查之后上面那条横线往上跳了）
+const lineBefore = await evalJs(`document.querySelector(".settings-release").getBoundingClientRect().top`);
+const after = await evalJs(
+  `(() => {
+     document.querySelector("#releaseStatus").textContent = "发现新版本 v1.4.14";
+     const line = document.querySelector(".settings-release").getBoundingClientRect().top;
+     const st = document.querySelector("#releaseStatus").getBoundingClientRect();
+     const nav = document.querySelector(".settings-nav").getBoundingClientRect();
+     return { line, statusBottom: st.bottom, navBottom: nav.bottom };
+   })()`
+);
+check(
+  "a check result doesn't move the line above the version row",
+  Math.abs(after.line - lineBefore) < 0.5,
+  `${lineBefore} → ${after.line}`
+);
+check(
+  "the check result stays inside the settings rail",
+  after.statusBottom > after.line && after.statusBottom <= after.navBottom,
+  JSON.stringify(after)
+);
+// 正在做什么与还没完分开画：笔意图标让位给一枚墨圈，不再把下载那一笔原地转起来
+const ring = await evalJs(
+  `(() => {
+     const b = document.querySelector("#releaseCheck");
+     b.classList.add("checking");
+     const before = getComputedStyle(b, "::before");
+     const out = { content: before.content, radius: before.borderTopLeftRadius, brush: getComputedStyle(b.querySelector("svg.brush")).display };
+     b.classList.remove("checking");
+     return out;
+   })()`
+);
+check(
+  "waiting shows a ring instead of spinning the brush icon",
+  ring.content === '""' && ring.radius === "50%" && ring.brush === "none",
+  JSON.stringify(ring)
+);
 await close();

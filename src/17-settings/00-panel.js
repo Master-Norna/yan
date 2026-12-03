@@ -65,6 +65,7 @@ function renderReleaseFooter() {
     };
     const show = (text, fresh = false) => {
       status.textContent = text;
+      status.title = text; // 一行放不下时省略，悬停看全文
       status.classList.toggle("has-update", fresh);
     };
     const settle = () => {

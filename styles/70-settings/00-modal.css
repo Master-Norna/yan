@@ -40,6 +40,7 @@
 }
 
 .settings-release {
+  position: relative;
   margin: 10px 10px 0;
   padding-top: 9px;
   border-top: 1px solid var(--line);
@@ -74,22 +75,44 @@
 .settings-release-row button:disabled {
   cursor: default;
 }
+/* 正在做的那一步用一枚墨圈：笔意是「做什么」，转的是「还没完」，两件事分开画。
+   原来给下载那一笔（竖落纸）整枚加旋转，纸线转到顶上、箭头绕心打转，读起来像加载圈坏了 */
 .settings-release-row .checking .brush {
-  animation: release-check-spin 1s linear infinite;
+  display: none;
 }
-@keyframes release-check-spin {
+.settings-release-row button.checking::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border: 1.5px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: release-ring-spin 1s linear infinite;
+}
+@keyframes release-ring-spin {
   to {
     transform: rotate(360deg);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .settings-release-row .checking .brush {
+  .settings-release-row button.checking::before {
     animation: none;
   }
 }
-#releaseStatus:not(:empty) {
+/* 状态另起一层浮在版本行之下：不占布局（空着也不另藏，读屏要能听见后来的结果），
+   检查前后横线与版本行都不动。一行宽 142，过长省略、悬停给全文 */
+#releaseStatus {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
   margin-top: 4px;
   line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #releaseStatus.has-update {
   color: var(--accent, #9b5540);
