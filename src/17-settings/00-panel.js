@@ -259,7 +259,7 @@ function appearanceSettingsHtml() {
 function fontRow(active = "mixed") {
   const items = [
     ["mixed", t("混排")],
-    ["latin", t("中西")],
+    ["latin", t("罗马")],
     ["sans", t("黑体")],
     ["serif", t("宋体")],
     ["kai", t("楷体")],
