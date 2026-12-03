@@ -496,7 +496,7 @@ const handleFetch = jsonRoute(async (body, _req, res) => {
 
 module.exports = {
   // 翻网页、调接口、取外链图都列为受信路由：地址由调用方给，开放给别的本机页面就等于替它往本机与内网发请求。
-  // 翻网页原先开放，能连本机与内网之后一并收进受信的一半（只受理本站页面，见 server.js 的 TRUSTED_PATHS）
+  // 翻网页原先开放，能连本机与内网之后一并收进受信的一半（只受理本站页面，见 server.js 的 dispatch）
   routes: { "POST /api/fetch": handleFetch, "POST /api/http": handleHttp, "POST /api/remote-image": handleImage },
   OUTBOUND_MARK,
   decodeEntities,
