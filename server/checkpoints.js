@@ -14,6 +14,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { pipeline } = require("node:stream/promises");
+const { debugWarn } = require("./debug.js");
 const { Transform } = require("node:stream");
 const { jsonRoute, errorText, writeAtomic, readJsonFile, fileHash } = require("./http.js");
 const { WORK_SKIP, INTENT_PATH, INTENT_LEGACY_PATH } = require("./work/paths.js");
@@ -114,7 +115,8 @@ function rulesIn(file, rel, rules) {
   let text = "";
   try {
     text = fs.readFileSync(file, "utf8");
-  } catch {
+  } catch (error) {
+    if (error.code !== "ENOENT") debugWarn(`忽略规则读不出（${file}）`, error);
     return rules;
   }
   const own = text

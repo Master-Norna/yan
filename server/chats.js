@@ -9,6 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { expandHome, describeFsError: describe } = require("./work/paths.js");
+const { debugWarn } = require("./debug.js");
 
 module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete = (/** @type {string} */ _id) => {} }) {
   // 旧版的设置镜像：迁进来的目录里可能还躺着一份，读目录时跳过它
@@ -140,7 +141,9 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       try {
         const match = /^\uFEFF?\{"言":"对话","version":\d+,"savedAt":(\d+)/.exec(conversationHead(path.join(home, name)));
         latest = Math.max(latest, match ? Number(match[1]) : readConversationFile(home, name).savedAt);
-      } catch {}
+      } catch (error) {
+        debugWarn(`对话的保存时间读不出（${name}）`, error);
+      }
     return latest;
   }
   function matchesKnown(file, id, stamp) {
@@ -222,7 +225,8 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
           }
           seen.set(item.id, item);
           if (prior) removeStale(home, prior.file);
-        } catch {
+        } catch (error) {
+          debugWarn(`对话文件读不出（${name}）`, error);
           skipped += 1;
         }
       }
@@ -300,7 +304,7 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       } catch (error) {
         console.warn(`⚠ 行迹没能删掉（${id}）：${error?.code || error?.message || error}`);
       }
-      void Promise.resolve(onDelete(id)).catch(() => {});
+      void Promise.resolve(onDelete(id)).catch(error => debugWarn("对话删除回调出错", error));
       return { removed };
     },
     error => `对话未能删除：${describe(error)}`
@@ -411,7 +415,8 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       const home = chatsHome(),
         at = Number(readTombstones(home)[id]) || 0;
       return at ? savedAtOf(home, id) > at : filesFor(home, id).length > 0;
-    } catch {
+    } catch (error) {
+      debugWarn("对话是否存在没能确认", error);
       return false;
     }
   }
