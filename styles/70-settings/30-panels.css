@@ -375,6 +375,8 @@
 .font-segmented button {
   font-size: var(--fs-mid);
   letter-spacing: 0.04em;
+  /* 每个钮用各自的字写名字，各家 normal 行高不同；定死行高，几个钮才一般高（Georgia 一档比楷、仿宋高出 4px） */
+  line-height: 1.5;
 }
 /* 印色：未选的几粒淡一些 */
 .accent-segmented button:not(.active) {

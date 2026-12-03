@@ -735,6 +735,7 @@ var YAN_EN = {
   印色: "Accent color",
   界面中的点睛之色: "The highlight color of the interface",
   混排: "Mixed",
+  中西: "Latin",
   黑体: "Sans",
   宋体: "Serif",
   楷体: "Kai",

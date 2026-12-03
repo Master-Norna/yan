@@ -277,15 +277,20 @@ function applyAppearance() {
 }
 // 字体档。--title 是读的字（回复正文、标题、印），--body 是界面的字（侧栏、输入、设置）：混排（默认）界面黑、读宋；黑与宋是通体一种；
 // 楷与仿宋只换读的字，界面仍是黑——楷与仿宋清瘦，小字号的界面用它费眼。楷与仿宋取自系统（Windows 的 KaiTi / FangSong，
-// macOS 的楷体-简 / 仿宋-简），没有的机器落到宋。theme-boot.js 里有同一份表，改这里也要改那里
+// macOS 的楷体-简 / 仿宋-简），没有的机器落到宋。
+// 中西把西文单列一种：西文字体排在栈首，汉字由后面的族按字形回落——不必分包，也不必随项目内置字体文件。
+// theme-boot.js 里有同一份表，改这里也要改那里
 const SANS = '"Noto Sans SC","Microsoft YaHei UI",system-ui,sans-serif',
   SERIF = '"Noto Serif SC","Songti SC","STSong",serif',
   KAI = '"Kaiti SC","KaiTi","STKaiti","楷体","AR PL UKai CN",serif',
-  FANGSONG = '"Fangsong SC","FangSong","STFangsong","仿宋","AR PL UMing CN",serif';
+  FANGSONG = '"Fangsong SC","FangSong","STFangsong","仿宋","AR PL UMing CN",serif',
+  LATIN_SERIF = 'Georgia,"Palatino Linotype",Palatino,"Times New Roman",' + SERIF,
+  LATIN_SANS = 'system-ui,"Noto Sans SC","Microsoft YaHei UI",sans-serif';
 const FONT_STACKS = {
   mixed: { body: SANS, title: SERIF },
   sans: { body: SANS, title: SANS },
   serif: { body: SERIF, title: SERIF },
   kai: { body: SANS, title: KAI },
-  fangsong: { body: SANS, title: FANGSONG }
+  fangsong: { body: SANS, title: FANGSONG },
+  latin: { body: LATIN_SANS, title: LATIN_SERIF }
 };
