@@ -1,5 +1,5 @@
 // 工作区：独立树、页签、预览、搜索、命令区与浏览器切换。
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { officeZipFixture } from "./helpers/office-zip.mjs";
 import { createRequire } from "node:module";
 const { readOffice } = createRequire(import.meta.url)("../server/work/office.js");
@@ -591,6 +591,146 @@ check(
   );
   await evalJs('document.querySelector("[data-work-edit]").click(); true');
   await waitFor('!document.querySelector("[data-office-field]")');
+}
+
+// 目录树顶栏操作、右键纸签菜单与行内新建/改名/删除（含 .gitignore 一类点文件）
+{
+  const contextClick = async (selector, offsetX = 12, offsetY = 10) => {
+    const point = await evalJs(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (${offsetY} >= 0) el.scrollIntoView({ block: "nearest" });
+      const rect = el.getBoundingClientRect();
+      return { x: rect.x + ${offsetX}, y: ${offsetY} < 0 ? rect.bottom + ${offsetY} : rect.y + ${offsetY} };
+    })()`);
+    await send("Input.dispatchMouseEvent", { ...point, type: "mousePressed", button: "right", clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { ...point, type: "mouseReleased", button: "right", clickCount: 1 });
+  };
+  const keyPress = async (key, code, windowsVirtualKeyCode, modifiers = 0, text = "") => {
+    const event = { key, code, windowsVirtualKeyCode, modifiers };
+    await send("Input.dispatchKeyEvent", { ...event, type: text ? "keyDown" : "rawKeyDown", ...(text && { text }) });
+    await send("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
+  };
+  await evalJs(
+    'if (document.querySelector(\'[data-work-mode="list"]\')?.getAttribute("aria-pressed") !== "true") document.querySelector(\'[data-work-mode="list"]\').click(); true'
+  );
+  await waitFor('!!document.querySelector(".work-bar [data-work-new]")');
+
+  // 顶栏新建文件：行内展开输入框并支持点文件 .env.test
+  await evalJs("document.querySelector('.work-bar [data-work-new=\"file\"]').click(); true");
+  await waitFor('document.activeElement?.classList.contains("work-rename")');
+  await evalJs('document.activeElement.value = ".env.test"; true');
+  await keyPress("Enter", "Enter", 13);
+  await waitFor(
+    "!!document.querySelector('#workStrips [data-work-file$=\"/.env.test\"]') && !!document.querySelector('#workTabs [data-work-tab]')"
+  );
+  check(
+    "顶栏新建点文件写盘并自动打开页签",
+    existsSync(`${ROOT}/.env.test`) && (await evalJs('document.querySelector(".work-tab.on")?.textContent.includes(".env.test")'))
+  );
+
+  // 右键文件行：浮出文件纸签，不含文件夹专属项
+  await contextClick('#workStrips [data-work-file$="/.env.test"]');
+  await waitFor("document.querySelector('.chip-pop[data-kind=\"work-ctx\"]') !== null");
+  const ctxDiag = await evalJs(`JSON.stringify((() => {
+      const pop = document.querySelector('.chip-pop[data-kind="work-ctx"]');
+      const ids = [...pop.querySelectorAll("[data-menu]")].map(el => el.dataset.menu);
+      const row = document.querySelector('#workStrips [data-work-file$="/.env.test"]');
+      return { ctx: !!row?.classList.contains("ctx-target"), cls: row?.className || "", ids };
+    })())`);
+  const ctxInfo = JSON.parse(ctxDiag);
+  check(
+    "右键文件行高亮目标并展示文件菜单（无新建与夹内搜索）",
+    ctxInfo.ctx &&
+      ctxInfo.ids.includes("open") &&
+      ctxInfo.ids.includes("native") &&
+      ctxInfo.ids.includes("reveal") &&
+      ctxInfo.ids.includes("rename") &&
+      ctxInfo.ids.includes("delete") &&
+      !ctxInfo.ids.includes("newfile") &&
+      !ctxInfo.ids.includes("search"),
+    ctxDiag
+  );
+  // 点重命名改作 .env.local
+  await evalJs('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="rename"]\').click(); true');
+  await waitFor('document.activeElement?.classList.contains("work-rename") && !document.querySelector(".work-row.ctx-target")');
+  await evalJs('document.activeElement.value = ".env.local"; true');
+  await keyPress("Enter", "Enter", 13);
+  await waitFor("!!document.querySelector('#workStrips [data-work-file$=\"/.env.local\"]')");
+  check(
+    "行内重命名同步写盘与已打开页签",
+    existsSync(`${ROOT}/.env.local`) &&
+      !existsSync(`${ROOT}/.env.test`) &&
+      (await evalJs('document.querySelector(".work-tab.on")?.textContent.includes(".env.local")'))
+  );
+
+  // 右键引用到对话
+  await contextClick('#workStrips [data-work-file$="/.env.local"]');
+  await waitFor('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="quote"]\') !== null');
+  await evalJs('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="quote"]\').click(); true');
+  check(
+    "右键引用到对话写入输入框引文",
+    await evalJs(
+      '!document.querySelector("#composerQuote").classList.contains("hidden") && document.querySelector("#composerQuote").textContent.includes(".env.local")'
+    )
+  );
+  await evalJs('document.querySelector("#composerQuote button")?.click(); true');
+
+  // 顶栏新建文件夹并测试文件夹右键（在终端中打开 + 在此文件夹中搜索）
+  await evalJs("document.querySelector('.work-bar [data-work-new=\"dir\"]').click(); true");
+  await waitFor('document.activeElement?.classList.contains("work-rename")');
+  await evalJs('document.activeElement.value = "新建子夹"; true');
+  await keyPress("Enter", "Enter", 13);
+  await waitFor("!!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
+  writeFileSync(`${ROOT}/新建子夹/in-folder.txt`, "folder-needle\n");
+
+  await contextClick('#workStrips [data-work-dir$="/新建子夹"]');
+  await waitFor("document.querySelector('.chip-pop[data-kind=\"work-ctx\"]') !== null");
+  await evalJs('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="terminal"]\').click(); true');
+  await waitFor('document.querySelector("#workTerminal").clientHeight > 100');
+  check("文件夹右键在终端中打开切换到该目录", await evalJs('document.querySelector("#workTerminalPrompt").title.includes("新建子夹")'));
+  await evalJs("document.querySelector('#workTerminal [data-work-terminal]').click(); true");
+  await waitFor('document.querySelector("#workTerminal").clientHeight === 0');
+
+  await contextClick('#workStrips [data-work-dir$="/新建子夹"]');
+  await waitFor('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="search"]\') !== null');
+  await evalJs('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="search"]\').click(); true');
+  await waitFor('!document.querySelector("#workFind").classList.contains("hidden")');
+  await evalJs(
+    '(() => { const f = document.querySelector("#workFind"); f.querySelector("input").value = "folder-needle"; f.requestSubmit(); return true; })()'
+  );
+  await waitFor("!!document.querySelector('#workStrips [data-work-file$=\"/新建子夹/in-folder.txt\"]')");
+  check("在此文件夹中搜索只命中该子目录内文件", await evalJs('document.querySelectorAll("#workStrips [data-work-file]").length === 1'));
+  await evalJs("document.querySelector('[data-work-mode=\"list\"]').click(); true");
+  await waitFor("!!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
+
+  // 右键空白处弹出精简菜单
+  await contextClick("#workStrips", 20, -16);
+  await waitFor("document.querySelector('.chip-pop[data-kind=\"work-ctx\"]') !== null");
+  check(
+    "右键目录空白处弹出空白菜单（无全部折叠、无删改）",
+    await evalJs(`(() => {
+      const ids = [...document.querySelectorAll('.chip-pop[data-kind="work-ctx"] [data-menu]')].map(el => el.dataset.menu);
+      return ids.includes("newfile") && ids.includes("newdir") && ids.includes("refresh") && ids.includes("reveal") && !ids.includes("rename") && !ids.includes("delete");
+    })()`)
+  );
+  await keyPress("Escape", "Escape", 27);
+  await waitFor("!document.querySelector('.chip-pop[data-kind=\"work-ctx\"]')");
+
+  // Del 快捷键确认删除文件与文件夹
+  await evalJs("document.querySelector('#workStrips [data-work-file$=\"/.env.local\"]').focus(); true");
+  await keyPress("Delete", "Delete", 46);
+  await waitFor('!document.querySelector("#confirmModal").classList.contains("hidden")');
+  await evalJs('document.querySelector("#confirmOk").click(); true');
+  await waitFor("!document.querySelector('#workStrips [data-work-file$=\"/.env.local\"]')");
+  check("Del 删除文件移出磁盘与页签", !existsSync(`${ROOT}/.env.local`));
+
+  await contextClick('#workStrips [data-work-dir$="/新建子夹"]');
+  await waitFor('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="delete"]\') !== null');
+  await evalJs('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="delete"]\').click(); true');
+  await waitFor('!document.querySelector("#confirmModal").classList.contains("hidden")');
+  await evalJs('document.querySelector("#confirmOk").click(); true');
+  await waitFor("!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
+  check("删除非空文件夹连同子件一并移除", !existsSync(`${ROOT}/新建子夹`));
 }
 
 check("全程没有页面异常", await evalJs(`window.__yanExceptions.length === 0`), await evalJs(`JSON.stringify(window.__yanExceptions)`));

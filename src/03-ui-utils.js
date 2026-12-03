@@ -197,6 +197,7 @@ function isShown(selector) {
 // ---------- 浮着的小菜单与弹层：挂在 body 上、按锚点定位，点别处、Esc、锚点所在容器滚动都收 ----------
 function closeChipPop() {
   document.querySelectorAll(".chip-pop").forEach(pop => pop.remove());
+  document.querySelectorAll("#workStrips .work-row.ctx-target").forEach(row => row.classList.remove("ctx-target"));
 }
 function openChipPop(anchor, host, html) {
   closeChipPop();
