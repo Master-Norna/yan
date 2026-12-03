@@ -18,14 +18,27 @@ await waitFor(
   20000
 ).catch(() => {});
 // 块高由块里的 ResizeObserver 报来（见 sizeHtmlApp），CSS 给这个高带 0.24 秒过渡：读真实几何会抢在过渡中间，
-// 读到样式里的默认高（快的机器更容易中——它 ready 得早）。等真实几何追上设定高再量，既避开过渡时序，也守住实际布局
+// 读到样式里的默认高（快的机器更容易中——它 ready 得早）。等真实几何追上设定高再量，既避开过渡时序，也守住实际布局。
+// 光等一次「对上了」还不够：内容晚定型时会在对上的下一瞬把高从 78 报成 84（12-03 主干 3cd8f5fc 的 macOS 2/2 就这么红了一条，
+// 日志里 height 78 / expectedHeight 84），内联高立刻改成 84、过渡才刚起步，随后那次求值就量到这对不上。
+// 改为等内联高连着 350ms 没再变、且几何与之相符，并在满足的那一刻把数据定在页内——量与判之间便没有缝。
 await waitFor(
-  `(() => { const apps = [...document.querySelectorAll(".html-app")]; return apps.length === 4 && apps.every(a => { const stage = a.querySelector(".html-app-stage"); return stage.style.height && Math.abs(stage.getBoundingClientRect().height - parseFloat(stage.style.height)) < 1; }); })()`,
-  5000
+  `(() => {
+    const apps = [...document.querySelectorAll(".html-app")];
+    if (apps.length !== 4) return false;
+    const stages = apps.map(a => a.querySelector(".html-app-stage")), now = performance.now();
+    const key = stages.map(s => s.style.height).join("|"), still = window.__vizStill || (window.__vizStill = { key: "", since: 0 });
+    if (still.key !== key) { still.key = key; still.since = now; return false; }
+    if (now - still.since < 350) return false;
+    if (!stages.every(s => s.style.height && Math.abs(s.getBoundingClientRect().height - parseFloat(s.style.height)) < 1)) return false;
+    window.__vizApps = apps.map(a => ({ state: a.dataset.appState, label: a.querySelector(".code-lang").textContent, detail: a.querySelector(".code-lang").title, height: a.querySelector(".html-app-stage").getBoundingClientRect().height, expectedHeight: parseFloat(a.querySelector(".html-app-stage").style.height) }));
+    return true;
+  })()`,
+  8000
 ).catch(() => {});
 const apps = JSON.parse(
   await evalJs(
-    `JSON.stringify([...document.querySelectorAll(".html-app")].map(a => ({ state: a.dataset.appState, label: a.querySelector(".code-lang").textContent, detail: a.querySelector(".code-lang").title, height: a.querySelector(".html-app-stage").getBoundingClientRect().height, expectedHeight: parseFloat(a.querySelector(".html-app-stage").style.height) })))`
+    `JSON.stringify(window.__vizApps || [...document.querySelectorAll(".html-app")].map(a => ({ state: a.dataset.appState, label: a.querySelector(".code-lang").textContent, detail: a.querySelector(".code-lang").title, height: a.querySelector(".html-app-stage").getBoundingClientRect().height, expectedHeight: parseFloat(a.querySelector(".html-app-stage").style.height) })))`
   )
 );
 check(
