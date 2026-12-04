@@ -46,7 +46,7 @@ for (const kind of ["bg", "timer"])
     assert.deepEqual(painted.at(-1), [], "别处结束后也立即撤下入口");
   });
 
-test("在途跟读未接纳更新：不刷候，历史与后台监听照旧", async () => {
+test("在途跟读未接纳更新、也没松手：不重画侧栏与候，不翻全库找后台步骤", async () => {
   const f = load([
     "store",
     "followConversations",
@@ -59,7 +59,7 @@ test("在途跟读未接纳更新：不刷候，历史与后台监听照旧", as
       renderHistory = () => calls.push("history");
       renderClepsydra = () => calls.push("clepsydra");
       renderConversation = () => calls.push("conversation");
-      rewatchBackground = () => calls.push("watch");
+      rewatchBackground = ids => calls.push(ids ? "watch:" + ids.join(",") : "watch:*");
     }`
   ]);
   const c = conversation([]),
@@ -79,7 +79,48 @@ test("在途跟读未接纳更新：不刷候，历史与后台监听照旧", as
   await f.followConversations(["c1", "missing", "local"], []);
   assert.equal(f.store.conversations[0], c);
   assert.equal(f.store.conversations[1], local);
-  assert.deepEqual(calls, ["history", "watch", "history", "watch"]);
+  assert.deepEqual(calls, []);
+});
+
+test("跟读接纳新版：重画侧栏与候，后台监听只补这一段", async () => {
+  const f = load([
+    "store",
+    "followConversations",
+    `install: (read, calls) => {
+      bridge = read;
+      currentId = "c1";
+      remoteBusy.add("c1");
+      chatDiskStamps.set("c1", 2);
+      renderHistory = () => calls.push("history");
+      renderClepsydra = () => calls.push("clepsydra");
+      renderConversation = () => calls.push("conversation");
+      rewatchBackground = ids => calls.push(ids ? "watch:" + ids.join(",") : "watch:*");
+    }`
+  ]);
+  const calls = [];
+  f.install(async () => ({ items: [{ id: "c1", savedAt: 3, conversation: conversation([]) }] }), calls);
+  f.store.conversations = [conversation([])];
+  await f.followConversations(["c1"], []);
+  assert.deepEqual(calls, ["history", "clepsydra", "conversation", "watch:c1"]);
+});
+
+test("松手但这一轮只回省略：仍给这一段补后台监听", async () => {
+  const f = load([
+    "store",
+    "followConversations",
+    `install: (read, calls) => {
+      bridge = read;
+      renderHistory = () => calls.push("history");
+      renderClepsydra = () => calls.push("clepsydra");
+      rewatchBackground = ids => calls.push(ids ? "watch:" + ids.join(",") : "watch:*");
+    }`
+  ]);
+  const calls = [];
+  f.install(async () => ({ items: [], skipped: 1 }), calls);
+  f.store.conversations = [conversation([])];
+  // 报到已经把「别处持有」清掉了，而这一轮读回按版本略过正文：别就此不挂后台监听
+  await f.followConversations(["c1"], ["c1"]);
+  assert.deepEqual(calls, ["history", "clepsydra", "watch:c1"]);
 });
 
 test("别处松手：磁盘版本没变也刷候，终稿确认后才接后台监听", async () => {
