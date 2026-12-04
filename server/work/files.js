@@ -138,6 +138,9 @@ module.exports = function createFiles(work) {
       if (body.editor === true) editorText(output, decodeText(output));
       const stale = await commit(output);
       if (stale) return stale;
+      // 页面里人的保存（editor: true）：回包只带指纹就够了。几千行的文件不必为它算一份行级增删与旧侧原文
+      // （页面只读 stale 与 sig；4000 行的样本回包约 164 KB）。模型工具的写入不带 editor，照旧回真正的增删行。
+      if (body.editor === true) return { sig: fingerprint(output) };
       // 覆盖时按行比出真增删，并把改动那一带的旧侧行捎回页面，删去的那些才有红可看。
       // 新的一侧整份就在这一步的参数里，不必另存；也不按「开头 N 字」截——改在文件后头时两截开头一模一样，
       // 并排一比成了「什么都没改」（见 text.js 的 changeHunks）

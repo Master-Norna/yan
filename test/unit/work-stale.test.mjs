@@ -168,3 +168,19 @@ test("比对通过后、替换之前原件被改：不覆盖，回 stale", async
     fs.rmdirSync(root);
   }
 });
+
+// 页面里的保存只回指纹：几千行的文件不必算一份页面不读的行级增删（4000 行样本回包约 164 KB）
+test("编辑器保存只回指纹，模型写入仍报增删行", async () => {
+  const { root, call } = setup(),
+    file = path.join(root, "a.txt");
+  fs.writeFileSync(file, "one\ntwo\n");
+  const read = await call("read", { editor: true });
+  const saved = await call("write", { editor: true, seen: read.sig, content: "one\nTWO\nthree\n" });
+  assert.deepEqual(Object.keys(saved), ["sig"]);
+  assert.match(saved.sig, /^[0-9a-f]{16}$/);
+  assert.equal(fs.readFileSync(file, "utf8"), "one\nTWO\nthree\n");
+  const tool = await call("write", { content: "one\nTWO\nthree\nfour\n" });
+  assert.equal(tool.added, 1);
+  assert.equal(tool.removed, 0);
+  assert.ok(tool.diff && Array.isArray(tool.diff.hunks), "模型工具照旧带行级差异");
+});
