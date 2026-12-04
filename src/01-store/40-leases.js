@@ -180,6 +180,8 @@ async function followConversations(ids, released, finishRelease = _id => true) {
   if (bootstrap.store !== scope || chatsDir() !== root || !Array.isArray(data?.items)) return;
   let accepted = false,
     current = false;
+  // 这一趟真正接过手的几段：接纳了新版的、松手交接成的。只给它们补后台监听，不在心跳里全库翻。
+  const taken = new Set();
   for (const item of data.items) {
     if (
       !store.conversations.some(c => c.id === item.id) ||
@@ -189,9 +191,13 @@ async function followConversations(ids, released, finishRelease = _id => true) {
       continue;
     catchUpConversation(item, { quiet: true });
     accepted = true;
+    taken.add(item.id);
     if (item.id === currentId) current = true;
   }
   for (const id of released) {
+    // 别处松了手：即便这一轮按版本略过了正文、或交接被更晚的报到作废，也先记下——
+    // 这一段回到本页时要重新挂上后台监听（还记在别处持有的，rewatchBackground 自己跳过）。
+    taken.add(id);
     const c = store.conversations.find(item => item.id === id);
     if (data.skipped && !(data.items || []).some(item => item.id === id)) continue;
     if (!finishRelease(id)) continue;
@@ -201,13 +207,15 @@ async function followConversations(ids, released, finishRelease = _id => true) {
       if (id === currentId) current = true;
     }
   }
-  renderHistory();
-  // 在途跟读没有接纳新版时，不随心跳重画漏壶；有松手待处理仍照常刷新。
-  if (accepted || released.length) renderClepsydra();
+  // 在途跟读没有接纳新版、也没有松手时，侧栏与漏壶都不必重画；有松手待处理仍照常刷新。
+  if (accepted || released.length) {
+    renderHistory();
+    renderClepsydra();
+  }
   if (current && view === "chat") renderConversation(false);
   // 别处松了手（写完、关页、崩了）：刚接手过来的这些对话里还记着「在等」的后台指令由这边重新等上，
   // 结束时会叫醒、寄回报。只在开页时挂一次的话，多页接手后长任务做完就没人叫醒了（见 rewatchBackground）
-  rewatchBackground();
+  if (taken.size) rewatchBackground([...taken]);
   // 到点补读还要分辨「确知没有」与「读不出」，不能只看跟读后留在内存里的副本。
   return data;
 }

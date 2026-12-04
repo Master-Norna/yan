@@ -293,8 +293,11 @@ function settleBackgroundReports(conversation) {
 }
 // 开页时：还记着「在等」的后台指令重新等上（桥接没重启过，它们多半还在跑，或已结束等着报）；别处正作答的那几段留给别处。
 // 帮手开的也等上：帮手已随刷新收工，信不再送（见 mailHelper），签照样改成已结束
-function rewatchBackground() {
+// 跟读每三秒走一趟：只给这一趟真正接过手的几段补（传 ids），别每次把全库的步骤翻一遍；开页、换根不给 ids，照旧全查
+function rewatchBackground(ids = null) {
+  const wanted = Array.isArray(ids) ? new Set(ids) : null;
   for (const conversation of store.conversations) {
+    if (wanted && !wanted.has(conversation.id)) continue;
     if (remoteBusy.has(conversation.id)) continue;
     for (const message of conversation.messages)
       for (const step of allSteps(message)) if (step.bg?.state === "running") watchBackground(conversation, message, step);
