@@ -789,7 +789,10 @@ async function workToggleEditor() {
 async function workSaveEditor(tab) {
   const draft = tab && workDrafts.get(tab.path);
   if (!draft || draft.saving || !workDirty(tab.path)) return;
-  const text = draft.text;
+  const text = draft.text,
+    // 这一趟照开始时的路径与指纹发：中途改了名，回执对应的是旧路，不能拿它去改新名下的基准
+    scope = { ...draft.scope },
+    seen = draft.sig;
   draft.saving = true;
   // 记下真正提交出去的那一份：回执到之前输入改回去，未结清的仍是这一份。
   draft.sent = text;
@@ -797,8 +800,8 @@ async function workSaveEditor(tab) {
     const data = await bridge(
       "/api/work/write",
       {
-        ...draft.scope,
-        seen: draft.sig,
+        ...scope,
+        seen,
         ...(draft.office
           ? { editor: "office", parts: officeEditorChanges(draft.office.parts, draft.office.extension, JSON.parse(text)) }
           : { editor: true, content: text })
@@ -810,6 +813,9 @@ async function workSaveEditor(tab) {
       return;
     }
     if (typeof data.sig !== "string" || !data.sig) throw Error(t("保存失败"));
+    // 保存途中这一份改了名：内容已经写到旧路（或旧路已被移走），新名下的指纹此刻还不知道，
+    // 别把旧路的回执记到新名字上；稿仍是脏的，再存一次就照新路径重发。
+    if (draft.scope.path !== scope.path) return;
     draft.sig = data.sig;
     draft.base = text;
     workPaintTabs();
@@ -1725,6 +1731,23 @@ function workRebasePath(oldPath, newPath, isDir) {
     if (next !== key) {
       workDrafts.delete(key);
       workDrafts.set(next, draft);
+    }
+    // 稿跟着文件走：保存请求按 scope.path 发出，这里不改，改名之后仍往旧路径写，桥接回 stale，稿一直存不进去
+    if (draft.scope) draft.scope.path = swap(draft.scope.path);
+  }
+  for (const [key, position] of [...workPositions.entries()]) {
+    const next = swap(key);
+    if (next !== key) {
+      workPositions.delete(key);
+      workPositions.set(next, position);
+    }
+  }
+  // 嗅探为文本的记号按路径记：不跟着改名走，新名字下就既没有编辑入口，也显示不出保存按钮
+  for (const path of [...workTextFiles]) {
+    const next = swap(path);
+    if (next !== path) {
+      workTextFiles.delete(path);
+      workTextFiles.add(next);
     }
   }
   work.expanded = new Set([...work.expanded].map(swap));
