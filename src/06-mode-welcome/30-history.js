@@ -225,6 +225,8 @@ function bindHistoryEvents() {
     }
     const repo = e.target.closest("[data-history-workdir]");
     if (repo) {
+      // 从目录组新起：这一张不归进上一处待归的组（与「翻页」两样都清同一口径）
+      delete store.settings.pendingGroupId;
       store.settings.pendingWorkdir = repo.dataset.historyWorkdir;
       saveStore();
       newChat();
