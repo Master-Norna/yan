@@ -9,7 +9,7 @@ function pathTail(dir) {
 }
 function renderChips(work) {
   const dirChip = $("#workdirChip"),
-    pending = (store.settings.pendingWorkdir || "").trim() || pendingGroup()?.workdir || "";
+    pending = welcomeWorkdir();
   dirChip.classList.remove("hidden");
   dirChip.querySelector(".chip-text").textContent = pending ? pathTail(pending) : t("卷宗");
   dirChip.title = pending ? t`${pending}\n行：指令与改动落在此目录` : t`言：产出收入卷宗（${archiveDir()}）`;
@@ -130,11 +130,26 @@ function renderArchivePicker(pop, anchor) {
 // 目录签的弹层，欢迎页与对话页共用：输入 / 选择；不列「最近」——删掉的目录会留在那儿、点了又能把它绑回来，每次自己选。
 // live 时每敲一字都落值（欢迎页记到待绑目录），否则回车、点选才落值（对话页要经桥接绑定）
 // floating：不挂在 host 里而是浮在锚点旁（侧栏历史条目的「绑定目录」用），其余一样
-function openWorkdirPop({ anchor, host, value, live, bound, onCommit, floating = false }) {
+// onSettle：弹层落定（回车、选好、解开、点别处、Esc）时叫一声；逐字输入的半截路径不算落定
+function openWorkdirPop({ anchor, host, value, live, bound, onCommit, onSettle = null, floating = false }) {
   if ((floating ? document : host).querySelector(".chip-pop[data-kind=workdir]")) return closeChipPop();
   const html = `<div class="chip-pop-row"><input id="workdirInput" class="field" spellcheck="false" autocomplete="off" placeholder="${live ? t("留空则为言") : t("输入或选择目录")}" value="${escapeHtml(value || "")}"><button id="workdirPick" class="outline-btn" type="button">${t(`选择…`)}</button>${live ? "" : `<button id="workdirCommit" class="outline-btn" type="button">${bound ? t("更换") : t("绑定")}</button>`}</div>${bound ? `<button type="button" class="chip-pop-unbind" data-unbind>${t(`解开目录，回到言`)}</button>` : live ? `<button type="button" class="chip-pop-unbind${value ? "" : " hidden"}" data-unbind>${t(`不绑目录，回到言`)}</button>` : ""}`;
   const pop = floating ? openFloatingPop(anchor, html, { align: "right", menu: false }) : openChipPop(anchor, host, html);
   pop.dataset.kind = "workdir";
+  // 落定只报一次；点别处收起来的，等这一下点击走完、弹层真不在页上了再报（点在弹层里不算）
+  let settled = false;
+  const settle = () => {
+    if (settled) return;
+    settled = true;
+    document.removeEventListener("click", outside, true);
+    onSettle?.();
+  };
+  function outside() {
+    setTimeout(() => {
+      if (!pop.isConnected) settle();
+    }, 0);
+  }
+  if (onSettle) document.addEventListener("click", outside, true);
   const input = pop.querySelector("#workdirInput"),
     commit = (dir, close = false) => {
       onCommit(dir.trim());
@@ -143,15 +158,27 @@ function openWorkdirPop({ anchor, host, value, live, bound, onCommit, floating =
     };
   if (live) input.addEventListener("input", () => commit(input.value));
   input.addEventListener("keydown", event => {
+    if (event.key === "Escape") settle();
     if (event.key !== "Enter") return;
     event.preventDefault();
     if (live) {
+      commit(input.value);
+      settle();
       closeChipPop();
       $("#welcomeInput").focus();
-    } else commit(input.value, true);
+    } else {
+      commit(input.value, true);
+      settle();
+    }
   });
-  pop.querySelector("#workdirCommit")?.addEventListener("click", () => commit(input.value, true));
-  pop.querySelector("[data-unbind]")?.addEventListener("click", () => commit("", true));
+  pop.querySelector("#workdirCommit")?.addEventListener("click", () => {
+    commit(input.value, true);
+    settle();
+  });
+  pop.querySelector("[data-unbind]")?.addEventListener("click", () => {
+    commit("", true);
+    settle();
+  });
   // 「选择…」：由桥接弹出本机的文件夹对话框，选好回填
   pop.querySelector("#workdirPick").onclick = async () => {
     const button = pop.querySelector("#workdirPick");
@@ -162,6 +189,7 @@ function openWorkdirPop({ anchor, host, value, live, bound, onCommit, floating =
       if (data.paths[0]) {
         input.value = data.paths[0];
         commit(data.paths[0], !live);
+        settle();
       }
     } catch (error) {
       toast(String(error.message || error).slice(0, 80));
@@ -227,7 +255,9 @@ function setupChips() {
         saveStoreSoon();
         renderHeader();
         renderHistory();
-      }
+      },
+      // 落定后工作区跟着换根；打字途中的半截路径不跟（工作区正开着时）
+      onSettle: () => workSyncConversation()
     });
   $("#approveChip").onclick = () => {
     store.settings.commandPolicyDefault = nextCommandPolicy(store.settings.commandPolicyDefault);

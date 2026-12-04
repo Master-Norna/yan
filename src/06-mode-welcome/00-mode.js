@@ -10,11 +10,20 @@ function isWork(c) {
 function sandboxed() {
   return store.settings.sandbox !== false;
 }
-function workMode() {
+// 欢迎页这一张新纸将落在哪：目录签待绑的目录，其次是待归组自带的默认目录；都没有为空。
+// 与发送时同一口径（见 14-chat-engine/10-send.js），工作区也认这一处，别各写一套。
+function welcomeWorkdir() {
+  return (store.settings.pendingWorkdir || "").trim() || pendingGroup()?.workdir || "";
+}
+// 此刻这一问落在哪：已开的对话看它的绑定，未开的看欢迎页待绑的；都没有为空（工具落卷宗）
+function currentWorkdir() {
   const c = currentConversation();
-  // 与发送时同一口径（见 14-chat-engine/10-send.js）：待绑的目录优先，其次是待归组自带默认目录——
-  // 后者发出去也是执事，欢迎页的印章、副标题与推荐语都得照这个说，不能一边称对谈、一边落进绑了目录的对话
-  return c ? isWork(c) : !!(store.settings.pendingWorkdir || "").trim() || !!pendingGroup()?.workdir;
+  return c ? c.workdir || "" : welcomeWorkdir();
+}
+function workMode() {
+  // 待绑的目录或组的默认目录也算：后者发出去也是执事，欢迎页的印章、副标题与推荐语都得照这个说，
+  // 不能一边称对谈、一边落进绑了目录的对话
+  return !!currentWorkdir();
 }
 // 卷宗目录：存储根里的 卷宗/（桥接报来的位置）；没绑目录的对话，工具都落在这里
 function archiveDir() {
