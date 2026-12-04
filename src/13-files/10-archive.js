@@ -819,7 +819,9 @@ function bindLibraryEvents() {
     if (files.length) void addFiles(files);
   });
   // 正文里指向本地文件的链接（模型写的「[报告](报告.md)」）：页面上没有那样的路，点了打开预览（预览里可下载），与答末成品条同一个入口。
-  // 答复后又动了手，那段话退进行迹成了 .trail-note，帮手的回报是 .sub-report，同样认
+  // 答复后又动了手，那段话退进行迹成了 .trail-note，帮手的回报是 .sub-report，同样认。
+  // 在预览里点文档内的引用（README 指向另一份）不算从正文点开：留在预览此刻在的那一层，
+  // 工作区里就还在工作区里换一份看，不把浮层整个挪到整页上去。
   document.addEventListener("click", async event => {
     const link = event.target.closest(":is(.markdown, .trail-note, .sub-report) a[data-file]");
     if (!link) return;
@@ -827,7 +829,8 @@ function bindLibraryEvents() {
     const name = link.dataset.file,
       target = await locateRef(link.dataset.path, name, refAnchor(link));
     if (!target) return toast(t`找不到「${name}」`);
-    void openFileViewer(target, name, link);
+    const host = link.closest("#fileViewer") && viewerHost === "stage" && isShown("#fileViewer") ? "stage" : "page";
+    void openFileViewer(target, name, link, host);
   });
   $("#messages").addEventListener("click", event => {
     const more = event.target.closest(".deliver-more");

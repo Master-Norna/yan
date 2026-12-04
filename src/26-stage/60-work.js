@@ -913,6 +913,16 @@ function workCloseViewer() {
   workRememberPosition();
   closeFileViewer();
 }
+/** 预览顶栏的关闭（× 与 Esc）：关的应是「这一份文件」。工作区里从文档的引用点开的另一份没有页签，
+ * 先回到页签那一份；页签本就在看，才关掉页签——否则退出新看的一份，会把原来那份一起收走。 */
+function workClosePreview() {
+  const tab = work.tabs[work.active];
+  if (tab && !tab.diff && viewerSource?.file && slashed(viewerSource.file) !== slashed(tab.path)) {
+    void workActivate(work.active);
+    return;
+  }
+  workCloseTab(work.active);
+}
 /** 选一处目录：系统的选夹子窗（与卷宗「收入文件」同一个口，见 server/work/picker.js） */
 async function workPick() {
   const context = work.context,

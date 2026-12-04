@@ -1118,7 +1118,7 @@ async function showImageAt(index, opening = false) {
 // 文件查看器与图片查看器
 function bindViewerEvents() {
   $("#fileViewerClose").onclick = () => {
-    if (viewerHost === "stage" && work.active >= 0) workCloseTab(work.active);
+    if (viewerHost === "stage" && work.active >= 0) workClosePreview();
     else closeFileViewer(true);
   };
   // 顶栏那枚小画的名字随语言走（index.html 里写的是中文原文）
@@ -1211,7 +1211,7 @@ defineLayer({
   rank: 120,
   open: () => isShown("#fileViewer") && (viewerHost !== "stage" || !!$("#fileViewer").contains(document.activeElement)),
   close: () => {
-    if (viewerHost === "stage" && work.active >= 0) workCloseTab(work.active);
+    if (viewerHost === "stage" && work.active >= 0) workClosePreview();
     else closeFileViewer();
   }
 });
