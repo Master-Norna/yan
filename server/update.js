@@ -49,19 +49,23 @@ function releaseName(version, platform = process.platform, arch = process.arch) 
   const clean = parts.join(".");
   return { version: clean, target, name: `yan-${clean}-${target}.zip`, url: `${RELEASES}/download/v${clean}/yan-${clean}-${target}.zip` };
 }
-// 程序目录：便携包内那份 Node 的上两级（Windows 是 言\node\node.exe，macOS 是 言/node/bin/node）。
-// 从源码或系统 Node 跑时没有 言.exe / start.command，不给自动替换。
+// 程序目录：便携包内那份 Node 的上两级（Windows 是 <目录>\node\node.exe，macOS 是 <目录>/node/bin/node）。
+// 认的是包内的布局——自带的 Node、启动器与 server.js 都在，而不是外层目录叫什么：解压后把文件夹改个名照样能更新。
+// 从源码或系统 Node 跑时，Node 不在 package 的 node/ 下、也没有 言.exe / start.command，不给自动替换。
 function programDirOf(execPath = process.execPath, platform = process.platform, exists = fs.existsSync) {
   try {
     if (platform === "win32") {
       if (path.basename(execPath).toLowerCase() !== "node.exe") return "";
       const dir = path.resolve(path.dirname(execPath), "..");
-      return path.basename(dir) === "言" && exists(path.join(dir, "言.exe")) ? dir : "";
+      // Node 必须正是这个目录自带的 node\node.exe：系统装在 Program Files\nodejs 的那份不算
+      if (path.resolve(execPath) !== path.join(dir, "node", "node.exe")) return "";
+      return exists(path.join(dir, "言.exe")) && exists(path.join(dir, "server.js")) ? dir : "";
     }
     if (platform === "darwin") {
       if (path.basename(execPath) !== "node") return "";
       const dir = path.resolve(path.dirname(execPath), "..", "..");
-      return exists(path.join(dir, "start.command")) ? dir : "";
+      if (path.resolve(execPath) !== path.join(dir, "node", "bin", "node")) return "";
+      return exists(path.join(dir, "start.command")) && exists(path.join(dir, "server.js")) ? dir : "";
     }
   } catch {}
   return "";
