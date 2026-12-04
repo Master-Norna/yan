@@ -1,7 +1,7 @@
 // 言 · 更新执行器：由桥接复制到临时目录、用一份临时 Node 起，等旧桥接退出后把新包换上去。
 // 它不 require 项目里的任何文件：换到一半时，那些文件已经可能不在原处了。
 // 参数是一份 JSON（argv[2] 指过去）：{ pid, port, programDir, zip, version, target, log, noStart }。
-// 日志写在存储根的 更新/更新日志.txt；失败尽力回滚到旧目录。
+// 日志写在存储根的 更新/更新日志.txt；整目录换不上就保留旧版，换上去之后失败的才回滚。
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -129,56 +129,49 @@ function extractZip(zipFile, target, limit = MAX_EXTRACTED) {
 }
 
 // —— 替换与启动 ——
-function copyTree(from, to) {
-  fs.mkdirSync(to, { recursive: true });
-  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
-    const source = path.join(from, entry.name),
-      dest = path.join(to, entry.name);
-    if (entry.isDirectory()) {
-      // 旧目录里同名的一处若是链接，写进去会落到别处：先把它换成真目录
-      if (isLinked(dest)) {
-        fs.rmSync(dest, { recursive: true, force: true });
-        fs.mkdirSync(dest, { recursive: true });
-      }
-      copyTree(source, dest);
-    } else if (entry.isSymbolicLink()) {
-      fs.rmSync(dest, { force: true });
-      fs.symlinkSync(fs.readlinkSync(source), dest);
-    } else {
-      if (isLinked(dest)) fs.rmSync(dest, { force: true });
-      fs.copyFileSync(source, dest);
-    }
-  }
-}
-// 旧目录先整体让开（干净、可回滚）；目录里有进程的当前工作目录时 Windows 不让改名，退回逐文件覆盖
-async function swap(programDir, staging, log) {
+// 旧目录先整体让开（干净、可回滚）。让不开就保留旧版：不再逐文件覆盖——覆盖到一半出错会留下新旧混装，
+// 也没有一份完整的旧目录可回。Windows 上目录里有进程的当前工作目录时就会让不开，提示关掉后重试即可。
+async function swap(programDir, staging, log, { attempts = 120, delay = 500 } = {}) {
   const backup = `${programDir}.old-${Date.now()}`;
-  for (let i = 0; i < 120; i++) {
+  let moved = false;
+  for (let i = 0; i < attempts; i++) {
     if (i === 0 || i % 10 === 0) log(`把旧目录让开（第 ${i + 1} 次）`);
     try {
       fs.renameSync(programDir, backup);
+      moved = true;
+      break;
     } catch (error) {
-      if (!["EPERM", "EBUSY", "EACCES", "ENOTEMPTY"].includes(error.code) || i === 119) break;
-      await sleep(500);
-      continue;
-    }
-    try {
-      fs.renameSync(staging, programDir);
-      return { backup, mode: "rename" };
-    } catch (error) {
-      try {
-        fs.renameSync(backup, programDir);
-      } catch {}
-      throw error;
+      if (!["EPERM", "EBUSY", "EACCES", "ENOTEMPTY"].includes(error.code)) throw error;
+      if (i === attempts - 1) break;
+      await sleep(delay);
     }
   }
-  log("旧目录让不开（可能还有进程把它当工作目录），改为逐文件覆盖");
+  if (!moved) throw Error("安装目录被占用，无法整体换新；请关掉仍在其中运行的进程后重试（旧版本未动）");
   try {
-    copyTree(staging, programDir);
+    fs.renameSync(staging, programDir);
+    return { backup, mode: "rename" };
   } catch (error) {
-    throw Error(`覆盖新文件失败：${error.message}`);
+    try {
+      fs.renameSync(backup, programDir);
+    } catch (restoreError) {
+      const failure = Error(`换上新目录失败，旧目录也未能换回：${restoreError.message}`);
+      /** @type {any} */ (failure).backup = backup;
+      throw failure;
+    }
+    throw error;
   }
-  return { backup: "", mode: "copy" };
+}
+// 已经换上新版之后的失败：删掉新版、把旧目录换回来。成了才算恢复；没成要把旧目录留在哪里说清楚
+function restore(programDir, backup, log) {
+  try {
+    fs.rmSync(programDir, { recursive: true, force: true });
+    fs.renameSync(backup, programDir);
+    log("已回滚到旧目录（恢复成功）");
+    return true;
+  } catch (error) {
+    log(`回滚没成：${error.message}；旧目录留在 ${backup}，请手动换回`);
+    return false;
+  }
 }
 function launch(programDir) {
   const [command, args] = isWindows ? [path.join(programDir, "言.exe"), []] : ["/usr/bin/open", [path.join(programDir, "start.command")]];
@@ -235,6 +228,8 @@ async function main() {
   log(`开始更新到 ${params.version}（${params.zip}）`);
   const staging = `${params.programDir}.new-${Date.now()}`;
   let backup = "",
+    // 旧目录此刻是什么样子：未动过 / 已经换上新版。恢复成功与否另由 restore() 说，不拿 backup 空不空猜
+    phase = "untouched",
     bridgeGone = false,
     waited = false;
   try {
@@ -256,7 +251,8 @@ async function main() {
     log("旧桥接已退出");
     const swapped = await swap(params.programDir, packageDir, log);
     backup = swapped.backup;
-    log(`已换上 ${params.version}（${swapped.mode === "rename" ? "整目录" : "逐文件"}）`);
+    phase = "swapped";
+    log(`已换上 ${params.version}（整目录）`);
     if (params.noStart) {
       log("测试模式：不启动新版本");
       return;
@@ -273,32 +269,27 @@ async function main() {
     }
   } catch (error) {
     log(`更新失败：${error.message}`);
-    if (backup) {
-      try {
-        fs.rmSync(params.programDir, { recursive: true, force: true });
-        fs.renameSync(backup, params.programDir);
-        log("已回滚到旧目录");
-        if (!params.noStart) launch(params.programDir);
-      } catch (restore) {
-        log(`回滚也没成：${restore.message}`);
-      }
+    const movedBackup = /** @type {any} */ (error).backup || backup;
+    if (phase === "swapped" || movedBackup) {
+      // 已经换过（或旧目录已经被挪开）：删新版、把旧目录换回来；恢复成了才拉起旧版，没成别在混装目录上再起一个
+      if (restore(params.programDir, movedBackup, log) && !params.noStart) launch(params.programDir);
     } else if (!params.noStart) {
-      // 还没动过旧目录（解包、核版本这类失败）：旧版就在原地，把它拉起来，别把用户按在
+      // 旧目录未动（解包、核版本、目录让不开这类失败）：旧版就在原地，把它拉起来，别把用户按在
       // 「更新没成，应用自己关掉了」这一步。旧桥接在回执之后才退，解包失败可能比它早，
       // 所以先等它走完——上面已经等过 90 秒的那一回不再等
       const down = bridgeGone || (!waited && (await gone(params.pid, 30000)));
       const entry = path.join(params.programDir, isWindows ? "言.exe" : "start.command");
-      if (!down) log("旧桥接还开着，旧版本没动");
+      if (!down) log("旧桥接还开着，旧版本未动");
       else if (fs.existsSync(entry)) {
         launch(params.programDir);
-        log("已重新拉起旧版本");
+        log("旧目录未动，已重新拉起旧版本");
       } else log(`旧目录里没有 ${path.basename(entry)}，请手动打开`);
-    }
+    } else log("旧目录未动，测试模式不启动");
     process.exitCode = 1;
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
   }
 }
 
-module.exports = { extractZip, zipEntries, checkPackage };
+module.exports = { extractZip, zipEntries, checkPackage, swap, restore };
 if (require.main === module) main();

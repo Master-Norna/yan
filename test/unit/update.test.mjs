@@ -7,7 +7,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 
 const { selectRelease, releaseName, programDirOf } = createRequire(import.meta.url)("../../server/update.js");
-const { extractZip } = createRequire(import.meta.url)("../../server/update-runner.js");
+const { extractZip, swap, restore } = createRequire(import.meta.url)("../../server/update-runner.js");
 const name = "yan-1.10.0-win-x64.zip";
 const url = "https://github.com/Master-Norna/yan/releases/download/v1.10.0/" + name;
 const release = {
@@ -145,6 +145,111 @@ test("ZIP 里的路径指到目标目录之外时整包不认", () => {
     fs.writeFileSync(zip, makeZip({ "../越界.txt": "不" }));
     assert.throws(() => extractZip(zip, path.join(dir, "out")), /指向目录外/);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// 换旧目录前的失败：让不开就保留旧版，不做逐文件覆盖（覆盖到一半会留下新旧混装，也没有完整的旧目录可回）
+test("旧目录让不开时整包不换、原样保留", async () => {
+  const parent = fs.realpathSync(os.tmpdir()),
+    dir = fs.mkdtempSync(path.join(parent, "yan-swap-busy-")),
+    program = path.join(dir, "言"),
+    staging = path.join(dir, "新包", "言");
+  try {
+    fs.mkdirSync(program, { recursive: true });
+    fs.mkdirSync(staging, { recursive: true });
+    fs.writeFileSync(path.join(program, "package.json"), '{"version":"1.0.0"}');
+    fs.writeFileSync(path.join(program, "旧版.txt"), "旧");
+    fs.writeFileSync(path.join(staging, "package.json"), '{"version":"2.0.0"}');
+    fs.writeFileSync(path.join(staging, "新版.txt"), "新");
+    const original = fs.renameSync;
+    fs.renameSync = () => {
+      const error = new Error("目录被占用");
+      error.code = "EBUSY";
+      throw error;
+    };
+    try {
+      await assert.rejects(
+        swap(program, staging, () => {}, { attempts: 2, delay: 1 }),
+        /被占用/
+      );
+    } finally {
+      fs.renameSync = original;
+    }
+    assert.equal(fs.readFileSync(path.join(program, "package.json"), "utf8"), '{"version":"1.0.0"}');
+    assert.equal(fs.readFileSync(path.join(program, "旧版.txt"), "utf8"), "旧");
+    assert.equal(fs.existsSync(path.join(program, "新版.txt")), false);
+    assert.equal(fs.readFileSync(path.join(staging, "新版.txt"), "utf8"), "新");
+    assert.equal(fs.readdirSync(dir).filter(name => name.includes(".old-")).length, 0);
+  } finally {
+    if (path.dirname(fs.realpathSync(dir)) !== parent || !path.basename(dir).startsWith("yan-swap-busy-")) throw Error("测试清理越界");
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("换上新版之后失败能整目录回滚，旧目录里的文件原样回来", async () => {
+  const parent = fs.realpathSync(os.tmpdir()),
+    dir = fs.mkdtempSync(path.join(parent, "yan-swap-restore-")),
+    program = path.join(dir, "言"),
+    staging = path.join(dir, "新包", "言");
+  try {
+    fs.mkdirSync(program, { recursive: true });
+    fs.mkdirSync(staging, { recursive: true });
+    fs.writeFileSync(path.join(program, "package.json"), '{"version":"1.0.0"}');
+    fs.writeFileSync(path.join(program, "旧版.txt"), "旧");
+    fs.writeFileSync(path.join(staging, "package.json"), '{"version":"2.0.0"}');
+    fs.writeFileSync(path.join(staging, "新版.txt"), "新");
+    const { backup } = await swap(program, staging, () => {}, { attempts: 1 });
+    assert.equal(fs.readFileSync(path.join(program, "package.json"), "utf8"), '{"version":"2.0.0"}');
+    assert.equal(fs.readFileSync(path.join(backup, "package.json"), "utf8"), '{"version":"1.0.0"}');
+    const log = [];
+    assert.equal(
+      restore(program, backup, message => log.push(message)),
+      true
+    );
+    assert.equal(fs.readFileSync(path.join(program, "package.json"), "utf8"), '{"version":"1.0.0"}');
+    assert.equal(fs.readFileSync(path.join(program, "旧版.txt"), "utf8"), "旧");
+    assert.equal(fs.existsSync(path.join(program, "新版.txt")), false);
+    assert.equal(fs.existsSync(backup), false);
+    assert.match(log.join("\n"), /恢复成功/);
+  } finally {
+    if (path.dirname(fs.realpathSync(dir)) !== parent || !path.basename(dir).startsWith("yan-swap-restore-")) throw Error("测试清理越界");
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("旧目录已让开、新目录换不上时，先把旧目录换回来", async () => {
+  const parent = fs.realpathSync(os.tmpdir()),
+    dir = fs.mkdtempSync(path.join(parent, "yan-swap-midway-")),
+    program = path.join(dir, "言"),
+    staging = path.join(dir, "新包", "言");
+  try {
+    fs.mkdirSync(program, { recursive: true });
+    fs.mkdirSync(staging, { recursive: true });
+    fs.writeFileSync(path.join(program, "package.json"), '{"version":"1.0.0"}');
+    fs.writeFileSync(path.join(staging, "package.json"), '{"version":"2.0.0"}');
+    const original = fs.renameSync;
+    let calls = 0;
+    fs.renameSync = (from, to) => {
+      if (++calls === 2) {
+        const error = new Error("新目录换不上");
+        error.code = "EPERM";
+        throw error;
+      }
+      return original(from, to);
+    };
+    try {
+      await assert.rejects(
+        swap(program, staging, () => {}, { attempts: 1 }),
+        /新目录换不上/
+      );
+    } finally {
+      fs.renameSync = original;
+    }
+    assert.equal(fs.readFileSync(path.join(program, "package.json"), "utf8"), '{"version":"1.0.0"}');
+    assert.ok(fs.existsSync(staging));
+  } finally {
+    if (path.dirname(fs.realpathSync(dir)) !== parent || !path.basename(dir).startsWith("yan-swap-midway-")) throw Error("测试清理越界");
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

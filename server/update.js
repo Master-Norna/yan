@@ -1,6 +1,6 @@
 // 言 · 更新：只认本仓库已正式发布的便携包，不跟踪源码分支。
 // 检查只读 Releases/latest；下载把当前平台的 ZIP 收进存储根的 更新/；安装交给一份临时 Node 起的执行器（update-runner.js），
-// 它等旧桥接退出后整目录换上（目录让不开时逐文件覆盖），失败回滚。
+// 它等旧桥接退出后整目录换上；目录让不开就保留旧版、提示关掉占用它的进程再试，换上去之后失败的才回滚。
 "use strict";
 const fs = require("node:fs");
 const os = require("node:os");
