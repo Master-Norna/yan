@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 
-const { selectRelease, releaseName, programDirOf } = createRequire(import.meta.url)("../../server/update.js");
+const { selectRelease, releaseName, programDirOf, sweepInstallers } = createRequire(import.meta.url)("../../server/update.js");
 const { extractZip, swap, restore } = createRequire(import.meta.url)("../../server/update-runner.js");
 const name = "yan-1.10.0-win-x64.zip";
 const url = "https://github.com/Master-Norna/yan/releases/download/v1.10.0/" + name;
@@ -264,6 +265,55 @@ test("旧目录已让开、新目录换不上时，先把旧目录换回来", as
     assert.ok(fs.existsSync(staging));
   } finally {
     if (path.dirname(fs.realpathSync(dir)) !== parent || !path.basename(dir).startsWith("yan-swap-midway-")) throw Error("测试清理越界");
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// 执行器那一份临时 Node（Windows 上近 90 MB）跑完留一枚记号，由下一次启动回收；还在跑的、别的临时目录都不动
+test("执行器目录只回收跑完的，运行中与别的临时文件不动", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-sweep-"));
+  try {
+    const done = path.join(base, "yan-update-done"),
+      running = path.join(base, "yan-update-running"),
+      other = path.join(base, "other-finished");
+    for (const dir of [done, running, other]) fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(done, "finished"), "t");
+    fs.writeFileSync(path.join(other, "finished"), "t");
+    fs.writeFileSync(path.join(running, "node.exe"), "x");
+    assert.equal(sweepInstallers(base), 1);
+    assert.equal(fs.existsSync(done), false);
+    assert.equal(fs.existsSync(running), true);
+    assert.equal(fs.existsSync(other), true);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// 失败退出也要留记号：否则一份近 90 MB 的 Node 副本会永远躺在临时目录里
+test("执行器失败退出也留完成记号", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-runner-"));
+  try {
+    // 按生产的样子把执行器复制到临时目录再跑：finished 写在它自己所在的目录
+    const runner = path.join(dir, "runner.js");
+    fs.copyFileSync(path.join("server", "update-runner.js"), runner);
+    const params = path.join(dir, "params.json");
+    fs.writeFileSync(
+      params,
+      JSON.stringify({
+        pid: 0,
+        port: 1,
+        programDir: path.join(dir, "言"),
+        zip: path.join(dir, "没有这个包.zip"),
+        version: "9.9.9",
+        target: "win-x64",
+        log: path.join(dir, "log.txt"),
+        noStart: true
+      })
+    );
+    const result = spawnSync(process.execPath, [runner, params], { encoding: "utf8", timeout: 20000 });
+    assert.notEqual(result.status, 0);
+    assert.equal(fs.existsSync(path.join(dir, "finished")), true);
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
