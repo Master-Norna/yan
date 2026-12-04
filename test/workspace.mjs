@@ -40,6 +40,7 @@ const ROOT = `${ARCHIVE}/工作区`,
 mkdirSync(`${ROOT}/子夹`, { recursive: true });
 mkdirSync(`${ROOT}/空夹`, { recursive: true });
 writeFileSync(`${ROOT}/笔记.md`, "# 笔记\n\n工作区里的这一份。\n");
+writeFileSync(`${ROOT}/引用.md`, "# 引用\n\n[去另一份](一页.txt)\n");
 writeFileSync(`${ROOT}/一页.txt`, "只有一页字。\n");
 writeFileSync(`${ROOT}/.gitattributes`, "* text=auto eol=lf\n");
 writeFileSync(`${ROOT}/CustomConfig`, "alpha=1\n");
@@ -183,6 +184,36 @@ check(
   "单击浏览只留一张临时页签",
   await evalJs(`document.querySelectorAll("#workTabs .work-tab").length === 1 && !!document.querySelector("#workTabs .work-tab-preview")`)
 );
+await evalJs(`document.querySelector('[data-work-file$="/笔记.md"]').click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "笔记"`);
+// 文档里的引用：点开仍在工作区里换一份看；退出这一份回到页签那份，不连页签一起关掉。
+await evalJs(`document.querySelector('[data-work-file$="/引用.md"]').click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "引用"`);
+await evalJs(`document.querySelector('#fileViewerStage a[data-file="一页.txt"]').click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("只有一页字")`);
+check(
+  "文档里的引用仍在工作区里打开，不跑成整页浮层",
+  await evalJs(
+    `document.querySelector("#fileViewer").parentElement.id === "workContent" && document.querySelector("#fileViewer").classList.contains("in-stage")`
+  )
+);
+check("点引用看别件不换页签", await evalJs(`document.querySelectorAll("#workTabs [data-work-tab]").length === 1`));
+check("点引用后焦点落在预览台，Esc 收得住", await evalJs(`document.activeElement.id === "fileViewerStage"`));
+for (const type of ["keyDown", "keyUp"])
+  await send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "引用"`);
+check(
+  "Esc 退出引用回到原文档，页签仍开着",
+  await evalJs(
+    `document.querySelectorAll("#workTabs [data-work-tab]").length === 1 && document.querySelector("#fileViewer").classList.contains("in-stage") && !document.querySelector("#fileViewer").classList.contains("hidden")`
+  )
+);
+// 顶栏的 × 同样先回页签那份
+await evalJs(`document.querySelector('#fileViewerStage a[data-file="一页.txt"]').click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("只有一页字")`);
+await evalJs(`document.querySelector("#fileViewerClose").click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "引用"`);
+check("× 退出引用也回到原文档", await evalJs(`document.querySelectorAll("#workTabs [data-work-tab]").length === 1`));
 await evalJs(`document.querySelector('[data-work-file$="/笔记.md"]').click(); true`);
 await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "笔记"`);
 // 真实鼠标双击，确保单击不会重建目录行而吞掉 dblclick。

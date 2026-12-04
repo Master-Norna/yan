@@ -146,6 +146,8 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
   const revision = ++viewerRevision;
   const viewer = $("#fileViewer");
   if (!viewer) return;
+  // 从预览里的引用跳过去的：焦点原本在那条链接上，替换后它就没了；落回预览台，Esc 才接着收得着（层序见 defineLayer）
+  const fromViewer = !!trigger?.closest?.("#fileViewer");
   placeViewer(host);
   const title =
       name ||
@@ -166,6 +168,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
   delete stage._workDiffHtml;
   stage.innerHTML = `<div class="file-viewer-empty">${t(`正在取出…`)}</div>`;
   if (host !== "stage") $("#fileViewerClose").focus();
+  else if (fromViewer) stage.focus({ preventScroll: true });
   try {
     const reader = await viewerReader(source);
     if (revision !== viewerRevision) return;
@@ -1118,7 +1121,7 @@ async function showImageAt(index, opening = false) {
 // 文件查看器与图片查看器
 function bindViewerEvents() {
   $("#fileViewerClose").onclick = () => {
-    if (viewerHost === "stage" && work.active >= 0) workCloseTab(work.active);
+    if (viewerHost === "stage" && work.active >= 0) workClosePreview();
     else closeFileViewer(true);
   };
   // 顶栏那枚小画的名字随语言走（index.html 里写的是中文原文）
@@ -1211,7 +1214,7 @@ defineLayer({
   rank: 120,
   open: () => isShown("#fileViewer") && (viewerHost !== "stage" || !!$("#fileViewer").contains(document.activeElement)),
   close: () => {
-    if (viewerHost === "stage" && work.active >= 0) workCloseTab(work.active);
+    if (viewerHost === "stage" && work.active >= 0) workClosePreview();
     else closeFileViewer();
   }
 });
