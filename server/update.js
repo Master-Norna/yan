@@ -193,8 +193,32 @@ function launchInstaller({ programDir, zip, version, target, log, port }) {
   child.unref();
   return temp;
 }
+// 执行器跑完后会在自己的目录里留一枚 finished 记号；它跑在临时目录里、还带着一份 Node（Windows 上近 90 MB）。
+// 正在跑时删不掉自己（node.exe 被占用），由下一次启动按记号回收：只认本应用建的那批目录，
+// 没记号的（可能还在跑、或被强杀）不动，别的临时文件也不碰。
+function sweepInstallers(base = os.tmpdir()) {
+  let entries;
+  try {
+    entries = fs.readdirSync(base, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith("yan-update-")) continue;
+    const dir = path.join(base, entry.name);
+    try {
+      if (!fs.existsSync(path.join(dir, "finished"))) continue;
+      fs.rmSync(dir, { recursive: true, force: true });
+      removed += 1;
+    } catch {}
+  }
+  return removed;
+}
 
 function routes({ version, port, storeRoot, busy }) {
+  // 上一回更新留下的执行器目录：这一次启动时收掉
+  sweepInstallers();
   const updateDir = () => path.join(storeRoot(), "更新");
   const plan = body => {
     const wanted = releaseName(String(body?.version || "").trim());
@@ -248,4 +272,14 @@ function routes({ version, port, storeRoot, busy }) {
     }
   };
 }
-module.exports = { routes, selectRelease, releaseName, programDirOf, downloadTo, verifyPackage, reusablePackage, versionParts };
+module.exports = {
+  routes,
+  selectRelease,
+  releaseName,
+  programDirOf,
+  downloadTo,
+  verifyPackage,
+  reusablePackage,
+  versionParts,
+  sweepInstallers
+};

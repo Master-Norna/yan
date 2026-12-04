@@ -292,4 +292,14 @@ async function main() {
 }
 
 module.exports = { extractZip, zipEntries, checkPackage, swap, restore };
-if (require.main === module) main();
+// 执行器自己的目录（一份临时 Node + 执行器与参数）由桥接下一次启动回收：Windows 上正在跑的 node.exe
+// 删不掉自己，所以只在这里留一枚「已跑完」的记号；被强杀时没有记号，宁可留着也不误删（见 update.js 的 sweepInstallers）。
+// 只作为主脚本时挂：测试 require 本文件取 extractZip 等函数，不能把记号写到仓库里。
+if (require.main === module) {
+  process.on("exit", () => {
+    try {
+      fs.writeFileSync(path.join(__dirname, "finished"), stamp(), "utf8");
+    } catch {}
+  });
+  main();
+}
