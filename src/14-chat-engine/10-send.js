@@ -309,6 +309,26 @@ async function deliverSupplements(job, history, budget, host, options = {}) {
     refreshSteps(host);
   }
 }
+// 未递出去的补言放回案上：与后来已有的草稿、引文、附件合并，不丢字，也不另起一问。
+// 收尾时没递成的、刷新后还在「待寄」的，都走这一条。
+/** @param {Conversation} conversation @param {Array<{content?: string, quote?: any, attachments?: any[]}>} users */
+function putSupplementsBack(conversation, users, { quiet = false } = {}) {
+  if (!users.length) return;
+  const quote = users.length === 1 ? users[0].quote || null : null,
+    contents = users.map(u => (!quote && u.quote ? quotedText(u) : u.content)),
+    key = draftKey(conversation.id),
+    draft = draftRecord(conversation.id),
+    keepQuote = quote && !draft.quote && !draft.text && !draft.attachments.length;
+  store.drafts ||= {};
+  store.drafts[key] = {
+    text: [draft.text, ...(quote && !keepQuote ? [quotedText(users[0])] : contents)].filter(Boolean).join("\n\n"),
+    attachments: [...draft.attachments, ...users.flatMap(u => u.attachments || [])],
+    quote: draft.quote || (keepQuote ? quote : null),
+    updatedAt: now()
+  };
+  if (currentId === conversation.id && view === "chat") restoreDraft();
+  if (!quiet) toast(t("这一答未写完，补言已放回案上"));
+}
 // 收尾时还没递出去的补言：从行迹里撤下，整答顺利写完的作为新的一问接着送；停了、断了的放回案上，话不能丢
 /**
  * @param {Conversation} conversation
@@ -339,20 +359,7 @@ function settleSupplements(conversation, assistant, job, profile) {
     quote = users.length === 1 ? users[0].quote || null : null,
     contents = users.map(u => (!quote && u.quote ? quotedText(u) : u.content));
   // 没另起成的那条路：补言放回案上（这一答没写完，或目录正退回、此刻写下的会被盖掉）
-  const putBack = () => {
-    const key = draftKey(conversation.id),
-      draft = draftRecord(conversation.id),
-      keepQuote = quote && !draft.quote && !draft.text && !draft.attachments.length;
-    store.drafts ||= {};
-    store.drafts[key] = {
-      text: [draft.text, ...(quote && !keepQuote ? [quotedText(users[0])] : contents)].filter(Boolean).join("\n\n"),
-      attachments: [...draft.attachments, ...users.flatMap(u => u.attachments || [])],
-      quote: draft.quote || (keepQuote ? quote : null),
-      updatedAt: now()
-    };
-    if (currentId === conversation.id && view === "chat") restoreDraft();
-    toast(t("这一答未写完，补言已放回案上"));
-  };
+  const putBack = () => putSupplementsBack(conversation, users);
   if (assistant.status === "complete") {
     // 正退回目录的，这一答另起写下的会被退回盖掉：与另外两处开一答的入口一样先看一句（见 80-checkpoint.js 的 rewindingOver）
     if (rewindingOver(conversation)) {

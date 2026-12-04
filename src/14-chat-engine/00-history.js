@@ -14,7 +14,7 @@ function attachmentExcerpt(text, name, label, place = "", textLength = undefined
     ? t`\n\n--- 附件：${name}（${label}${at}，开头）---\n${value.slice(0, HISTORY_TEXT_CHARS)}\n[全文共 ${length} 字，此处只留开头 ${HISTORY_TEXT_CHARS} 字；其余要用时以 read_document 读取]`
     : t`\n\n--- 附件：${name}（${label}${at}）---\n${value}`;
 }
-/** @param {Message} message */
+/** @param {{ content?: string, quote?: any, [key: string]: any }} message */
 function quotedText(message) {
   // 游目圈点的引文另有一份写给模型的（带网址、各处的位置与字），界面上只显示短的那句
   const quote = message.quote?.model || message.quote?.text;
