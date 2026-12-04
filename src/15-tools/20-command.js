@@ -182,28 +182,34 @@ function watchBackground(conversation, assistant, step) {
         if (fresh) step.output = trimOutput([step.output, commandOutput(data)].filter(Boolean).join("\n"));
         // 模型亲手按了结束、三秒里进程还没退出的：它此刻才退出，不必再叫醒一回（不然刚起的服务被自己再报一次）
         if (data.stopped) return settleBackground(step, "stopped", data.exitCode, assistant);
-        settleBackground(step, "done", data.exitCode, assistant);
-        if (!fresh) return;
-        mailReport(conversation, {
-          report: prompt("work.bgDone", {
-            id: data.id,
-            command: String(data.command || step.title).slice(0, 200),
-            exitCode: data.exitCode,
-            duration: spanText(data.durationMs),
-            stdout: data.stdout || t("(空)"),
-            stderr: data.stderr || t("(空)")
-          }),
-          step,
-          profile,
-          relay: {
+        // 先把回报连同稳定投递号记在这一步上，再改签、再寄：页面若在「桥接回了」与「回报落盘」之间刷掉，
+        // 开页时凭这一步把话续递出去；寄到之后凭投递号去重，不会因为刷新寄两回。
+        const delivery = `bg:${step.id}`,
+          report = fresh
+            ? prompt("work.bgDone", {
+                id: data.id,
+                command: String(data.command || step.title).slice(0, 200),
+                exitCode: data.exitCode,
+                duration: spanText(data.durationMs),
+                stdout: data.stdout || t("(空)"),
+                stderr: data.stderr || t("(空)")
+              })
+            : "",
+          relay = {
             step: step.id,
             title: data.id,
             ok: data.exitCode === 0,
             kind: "bg",
             exitCode: data.exitCode,
+            delivery,
             ...(step.gist ? { gist: step.gist } : {})
-          }
-        });
+          };
+        if (fresh) step.bg.report = { text: report, relay };
+        settleBackground(step, "done", data.exitCode, assistant);
+        if (!fresh) return;
+        // 回报先落盘（签已经在 settleBackground 里改好），再交给收件口；落盘没赶上也还有这一步可凭
+        saveStore();
+        mailReport(conversation, { report, step, profile, relay });
       },
       error => {
         if (error.name === "AbortError") return;
@@ -264,6 +270,27 @@ function bgStepOf(conversation, id) {
       .at(-1) || null
   );
 }
+// 开页或接手一段对话时：后台回报已经写在这一步上、却还没送到模型的，续递；已经送到（投递号在对话里）的，
+// 把记号清掉。与定时到点同一条路：先有可恢复的回报，再确认送达，按稳定投递号去重。
+/** @param {Conversation} conversation */
+function settleBackgroundReports(conversation) {
+  let changed = false;
+  for (const message of conversation.messages || [])
+    for (const step of allSteps(message)) {
+      const stored = step.bg?.report;
+      if (!stored) continue;
+      if (timerReportSeen(conversation, stored.relay.delivery, true)) {
+        delete step.bg.report;
+        changed = true;
+      } else {
+        mailReport(conversation, { report: stored.text, step, profile: activeProfile(conversation), relay: stored.relay });
+      }
+    }
+  if (changed) {
+    markDirty(conversation.id);
+    saveStoreSoon();
+  }
+}
 // 开页时：还记着「在等」的后台指令重新等上（桥接没重启过，它们多半还在跑，或已结束等着报）；别处正作答的那几段留给别处。
 // 帮手开的也等上：帮手已随刷新收工，信不再送（见 mailHelper），签照样改成已结束
 function rewatchBackground() {
@@ -271,6 +298,7 @@ function rewatchBackground() {
     if (remoteBusy.has(conversation.id)) continue;
     for (const message of conversation.messages)
       for (const step of allSteps(message)) if (step.bg?.state === "running") watchBackground(conversation, message, step);
+    settleBackgroundReports(conversation);
   }
 }
 // 候随它所属的那几答收口——重答改问、切版本、删对话都经这里，不各写一份：挂它的那一步没了，到时也无处可报，
