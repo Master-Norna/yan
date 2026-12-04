@@ -4,7 +4,7 @@ const work = {
   open: false,
   /** @type {string} 绑的目录，也是此刻站着的那一层（绝对路径，正斜杠） */
   root: "",
-  /** @type {string|null} 当前对话及其绑定目录的标记；同一段里走层不重置 */
+  /** @type {{id:string, root:string}|null} 当前对话与它（或待绑）的目录；同一段里走层不重置，同一目录换对话也不重置 */
   context: null,
   /** @type {"list"|"changes"|"search"} */
   mode: "list",
@@ -869,20 +869,26 @@ function workParts(path) {
 function workAt(path, parts, end) {
   return workLead(path) + parts.slice(0, end).join("/");
 }
-// 对话已有工作目录就用它；还没发出第一问的欢迎页跟目录签待绑的目录（组的默认目录也算）。切换对话或重新绑定时才回到根。
+// 对话已有工作目录就用它；还没发出第一问的欢迎页跟目录签待绑的目录（组的默认目录也算）。
+// 工作区说的是目录，不是对话：绑的目录没变，换对话（含首问从欢迎页发出）只换「改动」的所属，树、页签与终端都留着；
+// 绑的目录变了才换根、清旧的。手选的展示根恰好已在新的绑定目录上时，也不清。
 function workFollowConversation() {
   const c = currentConversation(),
     root = slashed(currentWorkdir() || archiveDir()),
-    context = JSON.stringify([c?.id || "", root]);
-  if (work.context === context) return false;
-  work.context = context;
-  workSetRoot(root);
+    id = c?.id || "",
+    previous = work.context;
+  if (previous && previous.id === id && previous.root === root) return false;
+  const rootChanged = !previous || previous.root !== root;
+  work.context = { id, root };
+  if (rootChanged && work.root !== root) workSetRoot(root);
   return true;
 }
 // render() 在切换对话、绑定或解绑目录时都会走到这里；平时重画只比一个标记，不读盘。
 function workSyncConversation() {
   if (!work.open) return;
   if (workFollowConversation()) {
+    // 同一目录换对话：diff 页签归上一段，先撤再画；换根时 workSetRoot 已清过
+    workSyncChangeReply();
     workPaint();
     if (work.root) void workRefresh();
   } else if (workSyncChangeReply()) {
