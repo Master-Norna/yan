@@ -60,27 +60,41 @@ test("包名与下载地址只照版本与平台拼，不认别的写法", () =>
   assert.throws(() => releaseName("../1.4.13", "win32", "x64"));
 });
 
-test("自动安装只认便携包里的 Node，源码或系统 Node 不替换", () => {
-  const win = path.resolve("apps/言");
+test("自动安装认便携包的布局，不认外层目录名；源码或系统 Node 不替换", () => {
+  const layout = dir => {
+    const files = new Set([path.join(dir, "言.exe"), path.join(dir, "server.js"), path.join(dir, "node", "node.exe")]);
+    return p => files.has(p);
+  };
+  // 解压后把「言」改了名，布局仍在，照样能更新
+  for (const dir of [path.resolve("apps/言"), path.resolve("apps/Yan-portable")]) {
+    const win = path.join(dir, "node", "node.exe");
+    assert.equal(programDirOf(win, "win32", layout(dir)), dir);
+  }
+  // 少了启动器或入口，就不是可自动替换的便携包
   assert.equal(
-    programDirOf(path.join(win, "node", "node.exe"), "win32", p => p === path.join(win, "言.exe")),
-    win
+    programDirOf(path.join(path.resolve("apps/言"), "node", "node.exe"), "win32", p =>
+      ["言.exe", path.join("node", "node.exe")].some(name => p.endsWith(name))
+    ),
+    ""
   );
   assert.equal(
-    programDirOf(path.join(win, "node", "node.exe"), "win32", () => false),
+    programDirOf(path.join(path.resolve("apps/言"), "node", "node.exe"), "win32", () => false),
     ""
   );
   assert.equal(
     programDirOf(path.resolve("Program Files/nodejs/node.exe"), "win32", () => true),
     ""
   );
-  const mac = path.resolve("apps/言");
-  assert.equal(
-    programDirOf(path.join(mac, "node", "bin", "node"), "darwin", p => p === path.join(mac, "start.command")),
-    mac
-  );
+
+  const mac = path.resolve("apps/言 改过名");
+  const macLayout = p => [path.join(mac, "start.command"), path.join(mac, "server.js")].includes(p);
+  assert.equal(programDirOf(path.join(mac, "node", "bin", "node"), "darwin", macLayout), mac);
   assert.equal(
     programDirOf(path.join(mac, "node", "bin", "node"), "darwin", () => false),
+    ""
+  );
+  assert.equal(
+    programDirOf(path.resolve("usr/local/bin/node"), "darwin", () => true),
     ""
   );
 });
