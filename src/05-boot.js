@@ -1,10 +1,29 @@
 // 言 · 启动、全局事件绑定、侧栏
 // 本文件是 support.js 的一段，由桥接按文件名顺序拼进同一个闭包；无需模块系统
 // 停在「生成中」却没人在写的消息（页面刷新了、写的那一处关了）：按中断收束，已写的留着。改了返回 true
+// 刷新前还挂在「待寄」的补言：它只在这一页的收件口里，刷新即丢。先把话放回案上（与后来写下的草稿、
+// 引文、附件合并），再从行迹里撤下——没递到模型的话不能当作已经结束。
+/** @param {Conversation} conversation @param {Message} message */
+function restorePendingSupplements(conversation, message) {
+  const pending = (message.steps || []).filter(
+    step => step.name === "user_note" && step.status === "running" && (step.note || step.quote?.text)
+  );
+  if (!pending.length) return false;
+  const ids = new Set(pending.map(step => step.id));
+  message.steps = message.steps.filter(step => !ids.has(step.id));
+  if (!message.steps.length) delete message.steps;
+  putSupplementsBack(
+    conversation,
+    pending.map(step => ({ content: step.note || "", quote: step.quote, attachments: step.attachments || [] })),
+    { quiet: true }
+  );
+  return true;
+}
 /** @param {Conversation} conversation */
 function recoverConversation(conversation) {
   let changed = false;
-  for (const message of conversation.messages || [])
+  for (const message of conversation.messages || []) {
+    if (restorePendingSupplements(conversation, message)) changed = true;
     if (message.status === "streaming") {
       message.status = "interrupted";
       message.error = "页面刷新或连接中断，已写的部分都在";
@@ -18,6 +37,7 @@ function recoverConversation(conversation) {
       settleSteps(message, "页面刷新");
       changed = true;
     }
+  }
   for (const thread of conversation.threads || [])
     for (const message of thread.messages || [])
       if (message.status === "streaming") {
