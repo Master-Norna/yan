@@ -79,7 +79,11 @@ for (const tab of ["general", "appearance", "models", "presets", "tools", "env",
 await evalJs(`document.querySelector('.tab-btn[data-tab="general"]').click(); true`);
 await sleep(200);
 await evalJs(`document.querySelector('[data-setting="language"][data-value="zh"]').click(); true`);
-await sleep(1800);
+// 存下即重新载入：等新页开好再读，别赌固定时长——CI 慢机上 1.8 秒常常还没换完，读到的是旧页那份环境
+await waitFor(
+  `typeof __yanState === "function" && typeof YAN_EN === "undefined" && document.documentElement.lang === "zh-CN"`,
+  20000
+).catch(() => {});
 check(
   "switching back to Chinese reloads without the table",
   await evalJs(`typeof YAN_EN === "undefined" && document.documentElement.lang === "zh-CN" && __yanState().settings.language === "zh"`)

@@ -78,7 +78,9 @@ export async function connect() {
   const waitFor = async (expression, timeout = 20000) => {
     const t = Date.now();
     while (Date.now() - t < timeout) {
-      if (await evalJs(expression)) return true;
+      // 换页、重载那一下求值可能撞上旧的执行上下文刚销毁，或页面还没把要等的东西立起来（ReferenceError）：
+      // 都当作「还没好」接着等，与 send 里等开页同一个口径；等满了照旧抛出去
+      if (await evalJs(expression).catch(() => false)) return true;
       await sleep(120);
     }
     throw Error("timeout: " + expression);

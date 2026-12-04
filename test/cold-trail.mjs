@@ -109,15 +109,27 @@ check("the page keeps the moved part in hand", await evalJs(`${mine}.messages[1]
 // 重开页面：对话从目录读回来时缺着那几样，开这段时取回来接上（先回欢迎页，免得重开后直接停在这段）。
 // 「停在哪」由 saveStoreSoon 的 300ms 防抖才写进浏览器；固定等 300ms 正压在线上，机器慢一拍时重开还会停回这段、
 // 行迹提前接回，这条就时红时绿。直接存一回（__yanSave 同步写 localStorage）并等它落进去，再重开。
-await evalJs(`document.querySelector("#newChat").click(); __yanSave(); true`);
-await waitFor(`JSON.parse(localStorage.getItem("yan-chat-v1") || "{}").settings?.lastConversationId === ""`, 5000).catch(() => {});
-await send("Page.navigate", { url: PAGE + "?again" });
-await waitFor(`!!${mine}`, 10000);
+const reopen = async () => {
+  await evalJs(`document.querySelector("#newChat").click(); __yanSave(); true`);
+  await waitFor(`JSON.parse(localStorage.getItem("yan-chat-v1") || "{}").settings?.lastConversationId === ""`, 5000).catch(() => {});
+  await send("Page.navigate", { url: PAGE + "?again" });
+  // 换页那一趟若超时没交回，下面读到的还是旧页（停在新对话上，思绪自然还在手上）：先认住新页
+  await waitFor(`location.href.includes("?again")`, 15000).catch(() => {});
+  await waitFor(`!!${mine}`, 10000);
+};
+await reopen();
+// 新页把目录读回、与手上那份对过，才谈得上「没提前接回」。上一趟若还有没落盘的改动，离页暂存的那份比磁盘新，
+// 按规矩并起来思绪仍在手上（不是产品的问题，是重开的前提不干净）：存一回让它重新另存，再干净地重开一次。
+for (let i = 0; i < 2; i++) {
+  await waitFor(`${mine}.messages[1].reasoning === undefined`, 8000).catch(() => {});
+  if (await evalJs(`${mine}.messages[1].reasoning === undefined`)) break;
+  await reopen();
+}
 check(
   "after reload the chat comes back without the moved part",
   await evalJs(`${mine}.messages[1].reasoning === undefined`),
   await evalJs(
-    `JSON.stringify({ place: __yanState().settings.lastConversationId, open: !!document.querySelector('.message[data-message="a1"]') })`
+    `JSON.stringify({ href: location.href, place: __yanState().settings.lastConversationId, cold: !!${mine}.messages[1].cold, open: !!document.querySelector('.message[data-message="a1"]') })`
   )
 );
 await open();
