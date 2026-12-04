@@ -84,13 +84,20 @@ await ask("BGRELOAD");
 await waitFor(`${conv("BGRELOAD")}?.messages[1]?.status === "complete"`, 15000);
 await sleep(600);
 await send("Page.navigate", { url: PAGE });
-await sleep(1500);
-await waitFor(`${conv("BGRELOAD")}?.messages.at(-1)?.content.includes("BGRELOAD done")`, 20000).catch(() => {});
-await sleep(1500);
+// 刷新后有两路可走：离页松手赶在新页报到之前送到，开页的全库重挂当场接上（本机约四秒）；
+// 没赶上的要等租约过期（LEASE_MS 15 秒）再由心跳把这一段接过来，慢机上这一路能到二十秒开外。
+// 所以不按固定几秒去等，直接等「叫醒的那一答真的到了」，窗给足；失败时把签到、末条与卡片一并打出来，
+// 下次红了能分辨是「根本没醒」还是「醒晚了」。
+await waitFor(
+  `${conv("BGRELOAD")}?.messages.length === 4 && ${conv("BGRELOAD")}.messages.at(-1)?.content.includes("BGRELOAD done｜woke")`,
+  45000
+).catch(() => {});
+const reloaded = await evalJs(
+  `(c => ({ shape: c.messages.map(m => m.role + (m.relay ? ":relay" : "")).join(","), last: c.messages.at(-1)?.content || "", bg: (s => s && { state: s.bg?.state, result: s.result })(c.messages[1]?.steps?.find(s => s.bg)) }))(${conv("BGRELOAD")})`
+);
 check(
   "a reload while waiting re-attaches; the end still wakes exactly one new answer",
-  (await shape("BGRELOAD")) === "user,assistant,user:relay,assistant" &&
-    (await evalJs(`${conv("BGRELOAD")}.messages.at(-1).content.includes("BGRELOAD done｜woke")`)),
-  await shape("BGRELOAD")
+  reloaded.shape === "user,assistant,user:relay,assistant" && reloaded.last.includes("BGRELOAD done｜woke"),
+  JSON.stringify(reloaded)
 );
 close();
