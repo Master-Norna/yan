@@ -138,6 +138,32 @@ function workMoveCellCaret(target) {
   sel?.removeAllRanges();
   sel?.addRange(range);
 }
+// 可编辑格里的纯文本：浏览器把换行画成 <div>、<br> 这类块，textContent 会把它们连成一串，
+// 粘贴两行再保存就成了「第一行第二行」。按块与 <br> 还原成 \n，读写与序列化才和画面上看到的一致。
+function workCellText(el) {
+  let out = "";
+  const line = () => {
+    if (out && !out.endsWith("\n")) out += "\n";
+  };
+  const walk = node => {
+    if (node.nodeType === 3) {
+      out += node.nodeValue;
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const tag = node.nodeName.toLowerCase();
+    if (tag === "br") {
+      out += "\n";
+      return;
+    }
+    const block = tag === "div" || tag === "p" || tag === "li";
+    if (block) line();
+    for (const child of node.childNodes) walk(child);
+    if (block) line();
+  };
+  walk(el);
+  return out.replace(/\n+$/, "");
+}
 function workBindTableGrid(table, { selector = "", allowNewline = false } = {}) {
   table.addEventListener("mousedown", event => {
     if (event.button !== 0) return;
@@ -179,7 +205,7 @@ function workBindTableGrid(table, { selector = "", allowNewline = false } = {}) 
       return;
     }
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-      if (cell.textContent.includes("\n")) return;
+      if (workCellText(cell).includes("\n")) return;
       const tr = cell.closest("tr"),
         rows = [...table.querySelectorAll("tr")],
         col = [...(tr?.children || [])].indexOf(/** @type {Element} */ (cell.closest("td, th"))),
@@ -308,7 +334,7 @@ function workRenderTableEditor(tab, draft, trigger = null) {
       if (!cell) return;
       const r = Number(cell.dataset.row),
         c = Number(cell.dataset.col),
-        val = cell.textContent.replace(/\r/g, "");
+        val = workCellText(cell);
       if (rows[r]) rows[r][c] = val;
       syncText(true);
     });

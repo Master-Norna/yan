@@ -707,8 +707,34 @@ check(
   await evalJs(
     `(() => { const cell = document.querySelector('.work-table-cell[data-row="3"][data-col="0"]'); cell.focus(); cell.textContent = "小米"; cell.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
   );
+  // 粘贴两行进一个格子：画面是两行，保存要按 CSV 的引号规则留下单元格内的换行
+  await evalJs(
+    `(() => {
+      const cell = document.querySelector('.work-table-cell[data-row="1"][data-col="2"]');
+      cell.focus();
+      cell.textContent = "";
+      cell.dispatchEvent(new Event("input", { bubbles: true }));
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      range.collapse(false);
+      const selection = document.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const data = new DataTransfer();
+      data.setData("text/plain", "第一行\\n第二行");
+      cell.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      return true;
+    })()`
+  );
+  await waitFor(`document.querySelector('.work-table-cell[data-row="1"][data-col="2"]').textContent.includes("第二行")`);
   await evalJs(`document.querySelector('[data-work-raw="true"]').click(); true`);
   await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`);
+  check(
+    "CSV 夹内粘贴多行按引号规则序列化",
+    await evalJs(
+      `(() => { const v = document.querySelector("#fileViewerStage .work-file-editor").value; return v.includes('"第一行\\n第二行"'); })()`
+    )
+  );
   check(
     "CSV 切到源码可看到已序列化的逗号引号与未改行的原引号",
     await evalJs(
@@ -720,7 +746,10 @@ check(
   const csvSaved = readFileSync(`${ROOT}/数据表.csv`, "utf8");
   check(
     "CSV 原生表格编辑保存正确",
-    csvSaved.includes('"品名",数量,备注') && csvSaved.includes('燕麦,5,"甲,乙"') && csvSaved.includes("小米,,"),
+    csvSaved.includes('"品名",数量,备注') &&
+      csvSaved.includes('燕麦,5,"甲,乙"') &&
+      csvSaved.includes("小米,,") &&
+      csvSaved.includes('"第一行\n第二行"'),
     csvSaved
   );
 
