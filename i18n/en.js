@@ -1211,6 +1211,7 @@ var YAN_EN = {
   删列: "Delete column",
   "表格过大，已切换源码编辑": "Table too large; switched to source editor",
   "内容较多，已切换源码编辑": "Document too large; switched to source editor",
+  "未能对齐原文，已切换源码编辑": "Could not align with the source; switched to source editor",
   "继续写作…": "Continue writing…",
   代码: "Code",
   "前往 {0}": "Go to {0}",
