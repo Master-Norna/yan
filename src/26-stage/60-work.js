@@ -1004,7 +1004,6 @@ async function workSearch(query) {
   workPaint();
   if (!work.search || !root) return;
   const controller = (work.searchController = new AbortController());
-  const base = scope !== "." ? joinFile(root, scope) : root;
   try {
     const data = await bridge(
       "/api/work/search",
@@ -1013,8 +1012,10 @@ async function workSearch(query) {
     );
     if (rev !== work.rev || work.mode !== "search") return;
     work.searchRows = (data.matches || []).map(hit => {
+      // 桥接回包里的路径一律相对工作区根（与工具那边的约定同一个），作用域只决定在哪里搜：
+      // 再往搜索子目录上接一次会拼成 子目录/子目录/文件，点开就找不到。
       const rel = slashed(hit.file);
-      const path = /^(?:[a-z]:\/|\/)/i.test(rel) ? rel : joinFile(base, rel);
+      const path = /^(?:[a-z]:\/|\/)/i.test(rel) ? rel : joinFile(root, rel);
       return { dir: false, name: rel.split("/").pop() || rel, path, where: parentDir(rel), note: String(hit.line) + ": " + hit.text };
     });
     const limited = data.truncated || data.skipped?.length || data.large || data.unread;
