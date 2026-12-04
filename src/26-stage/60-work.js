@@ -1092,11 +1092,23 @@ function workSyncChangeReply() {
   const id = latestChangeReply(currentConversation())?.id || null;
   if (work.changeReply === id) return false;
   work.changeReply = id;
-  const active = work.tabs[work.active];
-  if (active?.diff) workCloseViewer();
+  const active = work.tabs[work.active],
+    activeAt = work.active,
+    wasDiff = !!active?.diff;
+  if (wasDiff) workCloseViewer();
   work.tabs = work.tabs.filter(tab => !tab.diff);
-  work.active = active && !active.diff ? work.tabs.indexOf(active) : -1;
+  work.active = wasDiff ? Math.min(activeAt, work.tabs.length - 1) : active ? work.tabs.indexOf(active) : -1;
   if (work.mode === "changes") workResetRows();
+  // 撤掉的正是眼下这张 diff、后面还有页签：接着打开最近的一张，别把内容区留成空白。
+  // 放到这一帧的活干完再做：调用方随后还要画页签、刷新列表，先让它们把位置摆好。
+  if (wasDiff && work.active >= 0) {
+    const next = work.tabs[work.active];
+    setTimeout(() => {
+      if (!work.open || work.tabs[work.active] !== next || next.diff) return;
+      if (isShown("#fileViewer") && viewerSource?.file === next.path) return;
+      workActivate(work.active);
+    }, 0);
+  }
   return true;
 }
 /** 按序列化后的节点签就地对齐改动块：未变的那几步不动，选区、折叠与横向滚动都留着。 @param {Element} diffRoot @param {Element} nextRoot */
