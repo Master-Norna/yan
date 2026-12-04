@@ -44,6 +44,7 @@ writeFileSync(`${ROOT}/一页.txt`, "只有一页字。\n");
 writeFileSync(`${ROOT}/.gitattributes`, "* text=auto eol=lf\n");
 writeFileSync(`${ROOT}/CustomConfig`, "alpha=1\n");
 writeFileSync(`${ROOT}/文档编辑.md`, "# 标题\n\n第一段说明。\n\n| 列名 | 数值 |\n| --- | --- |\n| 甲 | 10 |\n");
+writeFileSync(`${ROOT}/重复定义.md`, "[a]: /url\n[a]: /url2\n\n# 原标题\n");
 writeFileSync(`${ROOT}/数据表.csv`, '"品名",数量,备注\n藜麦,2,"原备注"\n燕麦,5,普通\n');
 writeFileSync(
   `${ROOT}/笔记本.ipynb`,
@@ -675,6 +676,23 @@ check(
   await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
   const mdSaved = readFileSync(`${ROOT}/文档编辑.md`, "utf8");
   check("Markdown 原地编辑与表格改动写回磁盘", mdSaved.includes("改写后的段落。") && mdSaved.includes("新列"), mdSaved);
+
+  // 重复的链接定义会被 lexer 吞掉一条，被吞的那行仍占着原文：后面的块要按真实位置取，不能按 raw 长度累加
+  await evalJs(`document.querySelector('[data-work-file$="/重复定义.md"]').click(); true`);
+  await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "原标题"`);
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector('.work-md-block[data-md-type="heading"]')`);
+  await evalJs(`document.querySelector('.work-md-block[data-md-type="heading"]').click(); true`);
+  await waitFor(`!!document.querySelector(".work-md-inline")`);
+  const mdHeadingDraft = await evalJs(`document.querySelector(".work-md-inline").value`);
+  check("重复定义之后的标题按真实位置取到原文", mdHeadingDraft === "# 原标题", mdHeadingDraft);
+  await evalJs(
+    `(() => { const ta = document.querySelector(".work-md-inline"); ta.value = "# 改过的标题"; ta.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
+  const mdDefs = readFileSync(`${ROOT}/重复定义.md`, "utf8");
+  check("重复定义保持原样，只改到标题那一块", mdDefs === "[a]: /url\n[a]: /url2\n\n# 改过的标题\n", mdDefs);
 
   await evalJs(`document.querySelector('[data-work-file$="/数据表.csv"]').click(); true`);
   await waitFor(`!!document.querySelector("#fileViewerStage .file-viewer-table")`);

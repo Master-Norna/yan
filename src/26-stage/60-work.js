@@ -378,13 +378,17 @@ function workRenderMarkdownEditor(tab, draft, trigger = null) {
   if (tokens.length > 400) return workRenderTextEditor(tab, draft, trigger, t("内容较多，已切换源码编辑"));
   const hasLinks = !!Object.keys(tokens.links || {}).length,
     blocks = [];
+  // 每个块的源码区间要在原文里找出来，不能拿各块 raw 的长度一路累加：lexer 会丢掉重复的链接定义（[a]: … 只留第一条），
+  // 被丢的那行仍占着原文，累加出来的位置就整体前移，编辑后面的块会切到定义行、写回时把没动过的原文写坏。
+  // 按 raw 在原文中从上一次的位置往后找，找不到可信区间就退回「源」，不拿渲染 token 猜坐标。
   let offset = 0;
   for (const tok of tokens) {
-    const start = offset,
-      end = offset + tok.raw.length;
-    offset = end;
+    const at = draft.text.indexOf(tok.raw, offset);
+    if (at < 0) return workRenderTextEditor(tab, draft, trigger, t("未能对齐原文，已切换源码编辑"));
+    offset = at + tok.raw.length;
     if (tok.type === "space") continue;
-    const raw = tok.raw.replace(/\n+$/, "");
+    const raw = tok.raw.replace(/\n+$/, ""),
+      start = at;
     blocks.push({ start, end: start + raw.length, raw, tok });
   }
   const html = `<div class="file-viewer-text markdown work-md-editor">${blocks
