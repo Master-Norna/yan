@@ -792,6 +792,25 @@ check(
       !existsSync(`${ROOT}/.env.test`) &&
       (await evalJs('document.querySelector(".work-tab.on")?.textContent.includes(".env.local")'))
   );
+  // 编辑中的稿在文件改名后仍存得回新名字：CustomConfig 已在上面嗅探为文本
+  await evalJs(`document.querySelector('[data-work-file$="/CustomConfig"]').click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .file-viewer-code") && !!document.querySelector("[data-work-edit]")`);
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`);
+  await evalJs(
+    `(() => { const ta = document.querySelector("#fileViewerStage .work-file-editor"); ta.value = "改名后的稿\\n"; ta.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  await contextClick('#workStrips [data-work-file$="/CustomConfig"]');
+  await waitFor("document.querySelector('.chip-pop[data-kind=\"work-ctx\"]') !== null");
+  await evalJs('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="rename"]\').click(); true');
+  await waitFor('document.activeElement?.classList.contains("work-rename")');
+  await evalJs('document.activeElement.value = "CustomConfig2"; true');
+  await keyPress("Enter", "Enter", 13);
+  await waitFor("!!document.querySelector('#workStrips [data-work-file$=\"/CustomConfig2\"]')");
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
+  const renamedDraft = readFileSync(`${ROOT}/CustomConfig2`, "utf8");
+  check("改名后的编辑稿存到新名字下", renamedDraft === "改名后的稿\n" && !existsSync(`${ROOT}/CustomConfig`), renamedDraft);
 
   // 右键引用到对话
   await contextClick('#workStrips [data-work-file$="/.env.local"]');
