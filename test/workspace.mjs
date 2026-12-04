@@ -896,6 +896,9 @@ check(
   );
   await waitFor("!!document.querySelector('#workStrips [data-work-file$=\"/新建子夹/in-folder.txt\"]')");
   check("在此文件夹中搜索只命中该子目录内文件", await evalJs('document.querySelectorAll("#workStrips [data-work-file]").length === 1'));
+  await evalJs('document.querySelector("#workStrips [data-work-file]").click(); true');
+  await waitFor('document.querySelector("#fileViewerStage")?.textContent.includes("folder-needle")');
+  check("点夹内搜索的命中能打开文件", await evalJs('document.querySelector(".work-tab.on")?.textContent.includes("in-folder.txt")'));
   await evalJs("document.querySelector('[data-work-mode=\"list\"]').click(); true");
   await waitFor("!!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
 
