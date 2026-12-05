@@ -7,6 +7,7 @@ import os
 import pathlib
 import re
 import textwrap
+import time
 import urllib.parse
 import urllib.request
 
@@ -42,6 +43,26 @@ def api(path, **params):
         return json.load(response)
 
 
+INCOMPLETE_ATTEMPTS = 3
+
+
+def search_page(kind, query, page):
+    """One result page, retried while GitHub reports it incomplete.
+
+    `incomplete_results` means the search index timed out, not that the query
+    is wrong: the same page usually comes back whole on the next ask. Retry a
+    couple of times before failing the run -- the scheduled refresh turns red
+    every time a single page hiccups otherwise.
+    """
+    for attempt in range(INCOMPLETE_ATTEMPTS):
+        result = api("search/" + kind, q=query, per_page=100, page=page)
+        if not result.get("incomplete_results"):
+            return result
+        if attempt + 1 < INCOMPLETE_ATTEMPTS:
+            time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"GitHub returned incomplete search results: {query}")
+
+
 def search(kind, query, date_field):
     """Exhaust indexed results, splitting dates above the API's 1,000 cap."""
     intervals = [(datetime.date(2008, 1, 1),
@@ -49,9 +70,7 @@ def search(kind, query, date_field):
     while intervals:
         lo, hi = intervals.pop()
         q = f"{query} {date_field}:{lo}..{hi}"
-        first = api("search/" + kind, q=q, per_page=100, page=1)
-        if first.get("incomplete_results"):
-            raise RuntimeError("GitHub returned incomplete search results")
+        first = search_page(kind, q, 1)
         total = first["total_count"]
         if total > 1000:
             if lo == hi:
@@ -60,10 +79,7 @@ def search(kind, query, date_field):
             intervals.extend([(lo, mid), (mid + datetime.timedelta(days=1), hi)])
             continue
         for page in range(1, (total + 99) // 100 + 1):
-            result = first if page == 1 else api(
-                "search/" + kind, q=q, per_page=100, page=page)
-            if result.get("incomplete_results"):
-                raise RuntimeError("GitHub returned incomplete search results")
+            result = first if page == 1 else search_page(kind, q, page)
             yield from result["items"]
 
 

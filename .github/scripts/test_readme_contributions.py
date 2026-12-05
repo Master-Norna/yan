@@ -180,10 +180,32 @@ class ContributionTests(unittest.TestCase):
         self.assertEqual({p["id"] for p in rows}, {1, 2, 3})
         self.assertEqual(calls[2]["page"], 2)
 
+    def test_search_retries_incomplete_page(self):
+        calls = []
+
+        def api(path, **kwargs):
+            calls.append(kwargs["page"])
+            if len(calls) == 1:
+                return {"incomplete_results": True, "total_count": 3, "items": []}
+            return {"total_count": 3, "items": [{"id": 1}, {"id": 2}, {"id": 3}]}
+
+        with patch.object(feed, "api", side_effect=api), patch.object(feed.time, "sleep") as sleep:
+            rows = list(feed.search("commits", "author:Agent-Yan", "committer-date"))
+        self.assertEqual([p["id"] for p in rows], [1, 2, 3])
+        self.assertEqual(calls, [1, 1])
+        sleep.assert_called_once()
+
     def test_search_incomplete(self):
-        with patch.object(feed, "api", return_value={"incomplete_results": True}):
+        calls = []
+
+        def api(path, **kwargs):
+            calls.append(kwargs["page"])
+            return {"incomplete_results": True}
+
+        with patch.object(feed, "api", side_effect=api), patch.object(feed.time, "sleep"):
             with self.assertRaises(RuntimeError):
                 list(feed.search("commits", "author:Agent-Yan", "committer-date"))
+        self.assertEqual(len(calls), feed.INCOMPLETE_ATTEMPTS)
 
 
 if __name__ == "__main__":
