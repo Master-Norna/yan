@@ -869,10 +869,10 @@ function workParts(path) {
 function workAt(path, parts, end) {
   return workLead(path) + parts.slice(0, end).join("/");
 }
-// 对话已有工作目录就用它，不另绑、不改对话；切换对话或重新绑定时才回到根。
+// 对话已有工作目录就用它；还没发出第一问的欢迎页跟目录签待绑的目录（组的默认目录也算）。切换对话或重新绑定时才回到根。
 function workFollowConversation() {
   const c = currentConversation(),
-    root = slashed(c?.workdir || archiveDir()),
+    root = slashed(currentWorkdir() || archiveDir()),
     context = JSON.stringify([c?.id || "", root]);
   if (work.context === context) return false;
   work.context = context;
