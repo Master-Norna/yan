@@ -17,6 +17,7 @@ function runtime() {
     "intentGate",
     "intentSettleKeeps",
     "keepIntent",
+    "intents",
     "glance: c => intentGlances.get(glanceKey(c))",
     `setup: (request, prompts) => {
       bridge = request; Object.assign(PROMPTS, prompts);
@@ -114,6 +115,26 @@ test("守的测试仍过、图也没变：只查一次，照常收尾", async ()
   assert.equal(await f.intentGate(c, { steps: [{ name: "write_file", status: "done" }] }, watch), null);
   assert.equal(watch.kept, false);
   assert.deepEqual(f.commands, ["node check.js"]);
+});
+
+test("收尾复查期间图被同版本重读：测试转绿仍更新题下与书眉", async () => {
+  const f = runtime(),
+    c = f.conversation,
+    stale = { "file:a.txt": "original", [TEST_KEY]: "不过" };
+  f.keepIntent(c, f.intent, stale, "1");
+  const watch = f.intentWatch(c),
+    assistant = { content: "已完成", steps: [{ id: "w1", name: "write_file", status: "done", change: { path: "a.txt" } }] };
+  assert.equal(f.intentState(f.glance(c).intent, "测过", f.glance(c).now), "stale");
+  f.change("original", 0);
+  const resolve = f.defer(),
+    gating = f.intentGate(c, assistant, watch);
+  for (let i = 0; i < 50 && !f.commands.length; i++) await new Promise(done => setTimeout(done, 0));
+  // 同版本、内容相同的图被重读：intents 里换了一份新对象，书眉仍挂着开工时那份
+  const held = f.intents.get(c.id);
+  f.intents.set(c.id, { intent: f.asIntent(f.intent), now: held.now, closed: held.closed, version: held.version });
+  resolve({ exitCode: 0 });
+  assert.equal(await gating, null);
+  assert.equal(f.intentState(f.glance(c).intent, "测过", f.glance(c).now), "done", "同版本重读不该挡住这一回的刷新");
 });
 
 for (const change of ["同一对话换新图", "同目录另一对话换新图", "对话改绑目录"])

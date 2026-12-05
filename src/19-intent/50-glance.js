@@ -5,8 +5,10 @@
 // 刚打开、本页还没见过的目录现读一回（文件与目录现取指纹，探针不为看一眼去跑）
 const INTENT_GLANCE_ORDER = ["holds", "assumed", "premised", "stale", "waiting", "doing", "open"],
   INTENT_GLANCE_MARKS = 24;
-/** @type {Map<string, { intent: Intent, now: IntentPrints }>} 目录 → 最近见到的图 */
+/** @type {Map<string, { intent: Intent, now: IntentPrints, version?: string }>} 目录 → 最近见到的图 */
 const intentGlances = new Map();
+/** 快照是不是同一版图：有版本比版本，旧记录没有就退回对象 @param {{intent: Intent, version?: string}} shown @param {Intent} intent @param {string} version */
+const sameIntentGlance = (shown, intent, version) => (version ? shown.version === version : shown.intent === intent);
 /** @type {Set<string>} 正在现读的目录 */
 const intentGlancing = new Set();
 /** @param {Conversation|null|undefined} conversation */
@@ -16,11 +18,11 @@ const glanceKey = conversation =>
         .replace(/[\\/]+$/, "")
         .toLowerCase()
     : "";
-/** 记下一份并重画眼前这段的题下与书眉 @param {Conversation} conversation @param {Intent} intent @param {IntentPrints} now */
-function noteIntentGlance(conversation, intent, now) {
+/** 记下一份并重画眼前这段的题下与书眉 @param {Conversation} conversation @param {Intent} intent @param {IntentPrints} now @param {string} [version] */
+function noteIntentGlance(conversation, intent, now, version = "") {
   const key = glanceKey(conversation);
   if (!key) return;
-  intentGlances.set(key, { intent, now });
+  intentGlances.set(key, { intent, now, ...(version ? { version } : {}) });
   const current = currentConversation();
   if (current && glanceKey(current) === key) renderChatMeta(current);
 }
