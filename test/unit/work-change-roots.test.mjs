@@ -82,7 +82,7 @@ test("同一目录换对话只换改动归属，不重置页签与展开；换�
   assert.equal(f.workFollowConversation(), false);
 });
 
-test("开始新答立即清掉旧答改动及 diff 页签，普通文件页签保留", async () => {
+test("开始新答立即清掉旧答改动及 diff 页签，普通文件页签保留并接着选中", async () => {
   const f = load([
     "work",
     "workRefresh",
@@ -114,7 +114,9 @@ test("开始新答立即清掉旧答改动及 diff 页签，普通文件页签�
   assert.deepEqual(f.workChangeRows(), []);
   const tabPaths = f.work.tabs.map(tab => tab.path);
   assert.deepEqual(tabPaths, ["/keep.txt"]);
-  assert.equal(f.work.active, -1);
+  // 撤掉的正是当前那张 diff：接着选中最近的普通页签，别把内容区留空（只在同一棵树里换答时如此，换根仍清空）
+  assert.equal(f.work.active, 0);
+  assert.equal(f.work.tabs[f.work.active].path, "/keep.txt");
   chat.messages[1].steps.push({ status: "done", change: { path: "/new.txt", added: 1, removed: 0 } });
   await f.workRefresh();
   assert.deepEqual(paths(), ["/new.txt"]);
