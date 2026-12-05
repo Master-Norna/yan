@@ -225,9 +225,10 @@ function fileMime(name) {
   return FILE_MIME[extension] || "application/octet-stream";
 }
 // 送出一件文件：带 Range（音视频拖进度条只取那一段），?download 时让浏览器另存
-async function sendFile(req, res, file, { name, download = false }) {
+async function sendFile(req, res, file, { name, download = false, maxBytes = Infinity }) {
   const stat = await fs.promises.stat(file).catch(() => null);
   if (!stat?.isFile()) throw Error("文件不存在");
+  if (stat.size > maxBytes) throw Error("文件超出大小限制");
   const size = stat.size,
     range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ""));
   let start = 0,
@@ -343,6 +344,7 @@ module.exports = {
   replaceFile,
   receiveUpload,
   sendFile,
+  fileMime,
   openWithSystem,
   parseJsonText,
   readJsonFile,

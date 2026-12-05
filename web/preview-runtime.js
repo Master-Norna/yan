@@ -3,7 +3,7 @@
   // 言 · 页内交互预览的运行时：跑在 sandbox iframe（origin 为 null、CSP 不许联网）里。
   // 正文里的 ```html 就地渲染成可交互的一块：与正文同一张纸——色板与字体取自言，底色透明，高度随内容；
   // 数据图表用 yan:echarts、流程与结构图用 <pre class="mermaid">，库随项目本地分发，按需才载
-  let scriptUrls = [];
+  let renderUrls = [];
   // 沙箱的 origin 为 null，网页一碰 localStorage / sessionStorage 就抛错：记明暗、记折叠的寻常网页因此报「运行错误」，
   // 那段脚本后面的也不跑了。换成只活在这一页里的一份：本页里存得进、读得回，不落盘，也碰不到言自己的存储
   for (const name of ["localStorage", "sessionStorage"]) {
@@ -32,9 +32,9 @@
     document.documentElement.dataset.previewState = state;
     parent.postMessage({ type: "yan-preview-state", id: previewId, state, detail: String(detail).slice(0, 240) }, "*");
   };
-  function clearScriptUrls() {
-    for (const url of scriptUrls) URL.revokeObjectURL(url);
-    scriptUrls = [];
+  function clearRenderUrls() {
+    for (const url of renderUrls) URL.revokeObjectURL(url);
+    renderUrls = [];
   }
 
   // ---- 主题：父页送来言的色板、字体与明暗，写进 :root 的变量；换主题时再送一次，图表与流程图跟着换色
@@ -391,8 +391,8 @@ pre.mermaid{margin:0;background:none;text-align:center;font:inherit;white-space:
   }
   window.addEventListener("error", event => showError(event.error || event.message));
   window.addEventListener("unhandledrejection", event => showError(event.reason || "Promise rejected"));
-  async function run(source) {
-    clearScriptUrls();
+  async function run(source, images) {
+    clearRenderUrls();
     const parsed = new DOMParser().parseFromString(String(source || ""), "text/html");
     // yan:echarts / yan:mermaid 是随项目分发的库，照写的顺序先载；别的外部脚本一律不认（沙箱本就不许联网）
     const scripts = [...parsed.querySelectorAll("script")]
@@ -423,6 +423,20 @@ pre.mermaid{margin:0;background:none;text-align:center;font:inherit;white-space:
     document.documentElement.lang = parsed.documentElement.lang || "zh-CN";
     for (const { name } of [...document.body.attributes]) document.body.removeAttribute(name);
     for (const { name, value } of [...parsed.body.attributes]) if (!/^on/i.test(name)) document.body.setAttribute(name, value);
+    if (images?.size) {
+      const urls = new Map();
+      for (const img of parsed.body.querySelectorAll("img[src]")) {
+        const src = img.getAttribute("src"),
+          blob = images.get(src);
+        if (!blob) continue;
+        if (!urls.has(src)) {
+          const url = URL.createObjectURL(blob);
+          renderUrls.push(url);
+          urls.set(src, url);
+        }
+        img.setAttribute("src", urls.get(src) + (src.includes("#") ? src.slice(src.indexOf("#")).trimEnd() : ""));
+      }
+    }
     document.body.innerHTML = parsed.body.innerHTML || source;
     for (const item of scripts) {
       if (item.lib) {
@@ -431,7 +445,7 @@ pre.mermaid{margin:0;background:none;text-align:center;font:inherit;white-space:
       }
       if (!item.code.trim()) continue;
       const url = URL.createObjectURL(new Blob([item.code], { type: "text/javascript" }));
-      scriptUrls.push(url);
+      renderUrls.push(url);
       await new Promise((resolve, reject) => {
         const script = document.createElement("script");
         if (item.type === "module") script.type = "module";
@@ -521,7 +535,7 @@ self.postMessage({ type: "loaded" });
     if (event.data.type === "yan-preview-render") {
       if (event.data.scroll) setScrollable(true);
       applyTheme(event.data.theme);
-      run(event.data.html).catch(showError);
+      run(event.data.html, event.data.images).catch(showError);
     } else if (event.data.type === "yan-preview-theme") applyTheme(event.data.theme);
     else if (event.data.type === "yan-preview-scroll") setScrollable(event.data.scroll);
     else if (event.data.type === "yan-compute") compute(event.data);
