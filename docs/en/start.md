@@ -2,7 +2,7 @@
 
 [← Docs](README.md) · [中文](../start.md)
 
-Running from source requires only Node.js 22 or later; portable packages bundle Node. No npm packages to install; every front-end library ships with the project and nothing loads from the web.
+Running from source requires only Node.js 22.2 or later; portable packages bundle Node. No npm packages to install; every front-end library ships with the project and nothing loads from the web.
 
 ## Quick start
 
@@ -20,7 +20,7 @@ Switch the interface language in **Settings → General → Language** (中文 /
 
 The CMD window opened by `start.cmd` is the local bridge process and must stay open. If you close it, pages already loaded stay for a while, but reloading, model forwarding, web access and the agent all stop. If the browser is open but the page says the local bridge has stopped, look at that window first: when the bridge exits it stays open and prints the reason (port in use, node missing and so on) instead of flashing away.
 
-On macOS, double-click `start.command` and keep its Terminal window open while you use Yan. When running from source, the script must first find Node 22 or later on the PATH it inherits. **Settings → Environment** checks Homebrew and other locations only after the bridge starts, so it cannot help the source launcher find Node. On macOS, **Environment** detects installed tools; it does not install tool packs. Under **Ask first**, macOS `sandbox-exec` restricts writes to the working folder, temp folders, and caches. `brew install` and `brew reinstall` need to write outside those folders, so the approval prompt explains why. Clicking **Run** lets only that command run outside the sandbox. **Auto-review** and **Full auto** still rely on rule screening only.
+On macOS, double-click `start.command` and keep its Terminal window open while you use Yan. When running from source, the script must first find Node 22.2 or later on the PATH it inherits. **Settings → Environment** checks Homebrew and other locations only after the bridge starts, so it cannot help the source launcher find Node. On macOS, **Environment** detects installed tools; it does not install tool packs. Under **Ask first**, macOS `sandbox-exec` restricts writes to the working folder, temp folders, and caches. `brew install` and `brew reinstall` need to write outside those folders, so the approval prompt explains why. Clicking **Run** lets only that command run outside the sandbox. **Auto-review** and **Full auto** still rely on rule screening only.
 
 ## Windows portable package
 

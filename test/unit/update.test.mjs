@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,7 +9,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 
 const { selectRelease, releaseName, programDirOf, sweepInstallers, downloadTo } = createRequire(import.meta.url)("../../server/update.js");
-const { extractZip, swap, restore } = createRequire(import.meta.url)("../../server/update-runner.js");
+const { extractZip, swap, restore, stopLaunched } = createRequire(import.meta.url)("../../server/update-runner.js");
 const name = "yan-1.10.0-win-x64.zip";
 const url = "https://github.com/Master-Norna/yan/releases/download/v1.10.0/" + name;
 const release = {
@@ -219,10 +219,7 @@ test("换上新版之后失败能整目录回滚，旧目录里的文件原样�
     assert.equal(fs.readFileSync(path.join(program, "package.json"), "utf8"), '{"version":"2.0.0"}');
     assert.equal(fs.readFileSync(path.join(backup, "package.json"), "utf8"), '{"version":"1.0.0"}');
     const log = [];
-    assert.equal(
-      restore(program, backup, message => log.push(message)),
-      true
-    );
+    assert.equal(await restore(program, backup, message => log.push(message)), true);
     assert.equal(fs.readFileSync(path.join(program, "package.json"), "utf8"), '{"version":"1.0.0"}');
     assert.equal(fs.readFileSync(path.join(program, "旧版.txt"), "utf8"), "旧");
     assert.equal(fs.existsSync(path.join(program, "新版.txt")), false);
@@ -271,6 +268,61 @@ test("旧目录已让开、新目录换不上时，先把旧目录换回来", as
 });
 
 // 执行器那一份临时 Node（Windows 上近 90 MB）跑完留一枚记号，由下一次启动回收；还在跑的、别的临时目录都不动
+// 新版没通过探活、进程却还在：删它、挪它都是 EBUSY。等它腾出来再恢复，不把旧版丢在备份路径里
+test("回滚时新版目录暂时删不掉：等它腾出来再恢复", async () => {
+  const parent = fs.realpathSync(os.tmpdir()),
+    dir = fs.mkdtempSync(path.join(parent, "yan-swap-retry-")),
+    program = path.join(dir, "言"),
+    staging = path.join(dir, "新包", "言");
+  try {
+    fs.mkdirSync(program, { recursive: true });
+    fs.mkdirSync(staging, { recursive: true });
+    fs.writeFileSync(path.join(program, "package.json"), '{"version":"1.0.0"}');
+    fs.writeFileSync(path.join(program, "旧版.txt"), "旧");
+    fs.writeFileSync(path.join(staging, "package.json"), '{"version":"2.0.0"}');
+    fs.writeFileSync(path.join(staging, "新版.txt"), "新");
+    const { backup } = await swap(program, staging, () => {}, { attempts: 1 });
+    const original = fs.rmSync;
+    let busy = 2;
+    fs.rmSync = (target, options) => {
+      if (target === program && busy-- > 0) {
+        const error = Error("目录被占用");
+        error.code = "EBUSY";
+        throw error;
+      }
+      return original(target, options);
+    };
+    const log = [];
+    try {
+      assert.equal(await restore(program, backup, message => log.push(message)), true);
+    } finally {
+      fs.rmSync = original;
+    }
+    assert.equal(fs.readFileSync(path.join(program, "package.json"), "utf8"), '{"version":"1.0.0"}');
+    assert.equal(fs.existsSync(path.join(program, "新版.txt")), false);
+    assert.equal(fs.existsSync(backup), false);
+    assert.match(log.join("\n"), /恢复成功/);
+  } finally {
+    if (path.dirname(fs.realpathSync(dir)) !== parent || !path.basename(dir).startsWith("yan-swap-retry-")) throw Error("测试清理越界");
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("探活失败只收回这一轮起的进程树，等它真退", async () => {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+  const log = [];
+  try {
+    await stopLaunched(child, message => log.push(message));
+    assert.throws(() => process.kill(child.pid, 0), /ESRCH/);
+    assert.ok(
+      log.some(line => line.includes("收回")),
+      log.join("\n")
+    );
+  } finally {
+    child.kill();
+  }
+});
+
 // 两页同时点「下载更新」：同一目标串行，后一路复用已验好的那份，不各自写同一个 .part
 test("两页同时下载同一份更新包：串行后复用已验的那份，不撞 .part", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-download-")),

@@ -822,10 +822,15 @@ function bindLibraryEvents() {
     const link = event.target.closest(":is(.markdown, .trail-note, .sub-report) a[data-file]");
     if (!link) return;
     event.preventDefault();
-    const name = link.dataset.file,
+    // 点击那一刻的落点与记号：解析要等文件探查（见 15-refs 的 locateRef），等的工夫里人可能换了一份、
+    // 关了预览、切了面。任何一次新的预览（开、关、换页签）都会推进 viewerRevision，回来先验还是不是
+    // 发起时这一份；换过了就不抢屏，也不报旧提示
+    const host = link.closest("#fileViewer") && viewerHost === "stage" && isShown("#fileViewer") ? "stage" : "page",
+      revision = viewerRevision,
+      name = link.dataset.file,
       target = await locateRef(link.dataset.path, name, refAnchor(link));
+    if (!link.isConnected || revision !== viewerRevision) return;
     if (!target) return toast(t`找不到「${name}」`);
-    const host = link.closest("#fileViewer") && viewerHost === "stage" && isShown("#fileViewer") ? "stage" : "page";
     void openFileViewer(target, name, link, host);
   });
   $("#messages").addEventListener("click", event => {

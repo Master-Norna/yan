@@ -4,7 +4,7 @@ const work = {
   open: false,
   /** @type {string} 绑的目录，也是此刻站着的那一层（绝对路径，正斜杠） */
   root: "",
-  /** @type {{id:string, root:string}|null} 当前对话与它（或待绑）的目录；同一段里走层不重置，同一目录换对话也不重置 */
+  /** @type {{id:string, root:string}|null} 当前对话与它（或待绑）目录的「同一处」判据（见 workDirKey）；同一段里走层不重置，同一目录换对话也不重置 */
   context: null,
   /** @type {"list"|"changes"|"search"} */
   mode: "list",
@@ -869,18 +869,42 @@ function workParts(path) {
 function workAt(path, parts, end) {
   return workLead(path) + parts.slice(0, end).join("/");
 }
+/** 目录的规范写法：折叠 . 与 ..、去掉重复与末尾的斜杠；大小写照原样，显示与请求都用它 */
+function workCleanDir(path) {
+  const value = slashed(path);
+  if (!value) return "";
+  const lead = workLead(value),
+    parts = [];
+  for (const part of value.slice(lead.length).split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  return (value.startsWith("/") ? lead : "") + parts.join("/");
+}
+/** 是不是同一处目录：规范写法之上，盘符与 UNC 按 Windows 语义不分大小写，POSIX 不（/tmp 与 /TMP 是两处） */
+function workDirKey(path) {
+  const clean = workCleanDir(path);
+  return /^(?:[a-z]:|\/\/)/i.test(clean) ? clean.toLowerCase() : clean;
+}
 // 对话已有工作目录就用它；还没发出第一问的欢迎页跟目录签待绑的目录（组的默认目录也算）。
 // 工作区说的是目录，不是对话：绑的目录没变，换对话（含首问从欢迎页发出）只换「改动」的所属，树、页签与终端都留着；
 // 绑的目录变了才换根、清旧的。手选的展示根恰好已在新的绑定目录上时，也不清。
 function workFollowConversation() {
   const c = currentConversation(),
-    root = slashed(currentWorkdir() || archiveDir()),
+    dir = slashed(currentWorkdir() || archiveDir()),
+    // 同一个目录换一种写法（带 ./、末尾多一道斜杠）不算换根：首问准备后写给对话的是规范路径，
+    // 这里要比「是不是同一处」，不能比字符串
+    key = workDirKey(dir),
     id = c?.id || "",
     previous = work.context;
-  if (previous && previous.id === id && previous.root === root) return false;
-  const rootChanged = !previous || previous.root !== root;
-  work.context = { id, root };
-  if (rootChanged && work.root !== root) workSetRoot(root);
+  if (previous && previous.id === id && previous.root === key) return false;
+  const rootChanged = !previous || previous.root !== key;
+  work.context = { id, root: key };
+  if (rootChanged && workDirKey(work.root) !== key) workSetRoot(dir);
   return true;
 }
 // render() 在切换对话、绑定或解绑目录时都会走到这里；平时重画只比一个标记，不读盘。
@@ -946,7 +970,7 @@ async function workPick() {
 /** 点路径里的一级或子目录，都走这一条 */
 function workEnterDir(path) {
   const root = slashed(String(path || ""));
-  if (!root || root === work.root) return;
+  if (!root || workDirKey(root) === workDirKey(work.root)) return;
   workSetRoot(root);
   workPaint();
   void workRefresh();
@@ -955,7 +979,7 @@ function workEnterDir(path) {
 function workSetRoot(root) {
   workCloseViewer();
   workResetWorkspace();
-  work.root = slashed(root);
+  work.root = workCleanDir(root);
   workResetRows();
   work.mode = "list";
 }
@@ -1093,6 +1117,12 @@ function workResetRows() {
   work.truncated = false;
   work.error = "";
 }
+// 撤 diff 页签时，从当前那张出发找「最近要留下的」：先往后找，再往前找——不拿撤除前的数字下标套过滤后的新数组
+function nearestKeptTab(tabs, at) {
+  for (let i = at + 1; i < tabs.length; i++) if (!tabs[i].diff) return tabs[i];
+  for (let i = at - 1; i >= 0; i--) if (!tabs[i].diff) return tabs[i];
+  return null;
+}
 // 新答开始就撤去旧答的 diff 页签和列表，不动普通文件页签。
 function workSyncChangeReply() {
   const id = latestChangeReply(currentConversation())?.id || null;
@@ -1100,10 +1130,11 @@ function workSyncChangeReply() {
   work.changeReply = id;
   const active = work.tabs[work.active],
     activeAt = work.active,
-    wasDiff = !!active?.diff;
+    wasDiff = !!active?.diff,
+    nearest = wasDiff ? nearestKeptTab(work.tabs, activeAt) : null;
   if (wasDiff) workCloseViewer();
   work.tabs = work.tabs.filter(tab => !tab.diff);
-  work.active = wasDiff ? Math.min(activeAt, work.tabs.length - 1) : active ? work.tabs.indexOf(active) : -1;
+  work.active = wasDiff ? (nearest ? work.tabs.indexOf(nearest) : -1) : active ? work.tabs.indexOf(active) : -1;
   if (work.mode === "changes") workResetRows();
   // 撤掉的正是眼下这张 diff、后面还有页签：接着打开最近的一张，别把内容区留成空白。
   // 放到这一帧的活干完再做：调用方随后还要画页签、刷新列表，先让它们把位置摆好。
@@ -1491,6 +1522,14 @@ function workTabHtml(tab, index) {
     tab.path + (tab.pinned ? "" : " · " + t("双击或 Shift+Enter 固定页签")) + (!tab.diff && workDirty(tab.path) ? " · " + t("未保存") : "");
   return `<div class="work-tab${tab.pinned ? "" : " work-tab-preview"}${index === work.active ? " on" : ""}"><button type="button" role="tab" data-work-tab="${index}" aria-selected="${index === work.active}" title="${escapeHtml(title)}">${tab.diff ? brushIcon("workdiff") : fileFigure(tab.path.split("/").pop())}<span>${escapeHtml(tab.path.split("/").pop())}</span>${!tab.diff && workDirty(tab.path) ? '<i class="work-dirty-dot" aria-hidden="true"></i>' : ""}</button><button type="button" data-work-tab-close="${index}" aria-label="${t("关闭")}">×</button></div>`;
 }
+// 借看：预览里点开的是另一份（不在页签里），工具条不该拿原页签的控件冒充它。
+// 借看不加页签、× / Esc 可退回原页签；要编辑就由截出来的那枚按钮显式把这份开成页签再进编辑
+function workBorrowedFile(tab) {
+  const file = viewerSource?.file;
+  if (!file || !work.open || tab?.diff) return "";
+  if (viewerHost !== "stage" || !isShown("#fileViewer")) return "";
+  return slashed(file) !== slashed(tab?.path || "") ? slashed(file) : "";
+}
 function workPaintTabs() {
   const tabs = $("#workTabs"),
     mode = $("#workDocMode");
@@ -1528,19 +1567,24 @@ function workPaintTabs() {
     })
   );
   const active = work.tabs[work.active],
+    borrowed = workBorrowedFile(active),
     kind = active && fileKind(active.path).view,
     ext = active && fileExtension(active.path),
     editing = active && !active.diff && workDrafts.has(active.path),
     dirty = active && !active.diff && workDirty(active.path);
   let views = "";
-  if (active && !active.diff && (kind === "markdown" || kind === "html" || kind === "table" || (editing && ext === "ipynb"))) {
+  // 借看的是另一份：不给原页签的「览 / 源」（那会切到别处的源码），只留它自己能做的
+  if (!borrowed && active && !active.diff && (kind === "markdown" || kind === "html" || kind === "table" || (editing && ext === "ipynb"))) {
     const viewLabel = kind === "table" ? t("表格") : t("预览");
     views = `<button type="button" data-work-raw="false" aria-pressed="${!active.raw}" title="${viewLabel}" aria-label="${viewLabel}">${brushIcon("preview")}</button><button type="button" data-work-raw="true" aria-pressed="${active.raw}" title="${t("源码")}" aria-label="${t("源码")}">${brushIcon("code")}</button>`;
   }
-  if (active?.diff && work.changeEntries.get(active.path)?.kind === "file")
+  if (!borrowed && active?.diff && work.changeEntries.get(active.path)?.kind === "file")
     views = `<button type="button" data-work-current title="${t("查看当前文件")}" aria-label="${t("查看当前文件")}">${brushIcon("preview")}</button>`;
   let edit = "";
-  if (workCanEdit(active)) {
+  if (borrowed) {
+    if (workCanEdit({ path: borrowed, diff: false }))
+      edit = `<button type="button" data-work-edit-borrowed title="${t("编辑")}" aria-label="${t("编辑")}">${brushIcon("edit")}</button>`;
+  } else if (workCanEdit(active)) {
     const save =
       editing && dirty
         ? `<button type="button" class="work-save-btn" data-work-save title="${t("保存")} · Ctrl/⌘+S">${t("保存")}</button>`
@@ -1661,7 +1705,7 @@ function workOpenPath(path, trigger = null, pin = false, diff = work.mode === "c
     work.tabs[index].pinned = true;
     if (index === work.active) return workPaint();
   }
-  workActivate(index, trigger);
+  return workActivate(index, trigger);
 }
 function workPinTab(index) {
   const tab = work.tabs[index];
@@ -1778,6 +1822,13 @@ function workCancelInline(restoreFocusPath = "") {
 function workPathMatchesPrefix(path, target, isDir) {
   return path === target || (isDir && path.startsWith(target + "/"));
 }
+// 改名/挪动的回包给的是相对发请求时那个根的路径（与卷宗、检索同一个口径），不能当绝对路径直接当新名字用；
+// 已经绝对的照用，空或解不出才按原名拼
+function workMovedPath(root, path, fallback, name) {
+  const rel = slashed(String(path || ""));
+  if (!rel) return joinFile(fallback, name);
+  return /^(?:[a-z]:|\/)/i.test(rel) ? rel : joinFile(root, rel);
+}
 function workRebasePath(oldPath, newPath, isDir) {
   const swap = p => (p === oldPath ? newPath : isDir && p.startsWith(oldPath + "/") ? newPath + p.slice(oldPath.length) : p);
   for (const tab of work.tabs) tab.path = swap(tab.path);
@@ -1810,6 +1861,9 @@ function workRebasePath(oldPath, newPath, isDir) {
   for (const [key, branch] of work.branches) nextBranches.set(swap(key), branch);
   work.branches = nextBranches;
   if (work.terminalDir) work.terminalDir = swap(work.terminalDir);
+  // 正看着的那一份就是它：预览器的来源跟着改名，否则工具条会把它当成「借看的另一份」
+  if (viewerSource?.file && workPathMatchesPrefix(viewerSource.file, oldPath, isDir))
+    viewerSource = { ...viewerSource, file: swap(viewerSource.file) };
 }
 async function workCommitInline() {
   if (work.renameSaving || (!work.creating && !work.renaming)) return;
@@ -1828,14 +1882,17 @@ async function workCommitInline() {
     if (rawName === oldName) return workCancelInline(renaming);
     const isDir = !!document.querySelector(`#workStrips .work-row.renaming[data-work-dir]`);
     work.renameSaving = true;
+    const scope = work.root;
     try {
       const res = await bridge(
           "/api/archive/move",
-          { root: work.root, path: renaming, name: rawName, workspace: true },
+          { root: scope, path: renaming, name: rawName, workspace: true },
           AbortSignal.timeout(8000)
         ),
-        nextPath = slashed(res.path || joinFile(parentDir(renaming) || work.root, rawName));
+        nextPath = workMovedPath(scope, res.path, parentDir(renaming) || scope, rawName);
       work.renaming = "";
+      // 等回话的工夫里换了根：这份回执属于旧根，别拿它去重键新根的页签与稿
+      if (work.root !== scope) return;
       workRebasePath(renaming, nextPath, isDir);
       await workRefresh();
       const active = work.tabs[work.active];
@@ -2243,6 +2300,13 @@ function bindWork() {
     }
     if (target.closest("[data-work-save]")) return void workSaveEditor(work.tabs[work.active]);
     if (target.closest("[data-work-edit]")) return void workToggleEditor();
+    const borrow = /** @type {HTMLElement|null} */ (target.closest("[data-work-edit-borrowed]"));
+    if (borrow) {
+      // 借看的一份：显式开成页签（固定）再进编辑；不开页签就直接编辑，稿会挂在一张不存在的页签下
+      const file = workBorrowedFile(work.tabs[work.active]);
+      if (file) void Promise.resolve(workOpenPath(file, borrow, true, false)).then(() => workToggleEditor());
+      return;
+    }
     const raw = /** @type {HTMLElement|null} */ (target.closest("[data-work-raw]"));
     if (raw && work.tabs[work.active]) {
       work.tabs[work.active].raw = raw.dataset.workRaw === "true";

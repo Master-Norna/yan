@@ -198,6 +198,13 @@ check(
   )
 );
 check("点引用看别件不换页签", await evalJs(`document.querySelectorAll("#workTabs [data-work-tab]").length === 1`));
+check(
+  "借看别件时工具条不拿原页签的控件冒充它",
+  await evalJs(
+    `!document.querySelector("#stageWork [data-work-edit]") && !!document.querySelector("#stageWork [data-work-edit-borrowed]") && !document.querySelector("#stageWork [data-work-raw]")`
+  ),
+  await evalJs(`document.querySelector("#stageWork").innerHTML.slice(0, 240)`)
+);
 check("点引用后焦点落在预览台，Esc 收得住", await evalJs(`document.activeElement.id === "fileViewerStage"`));
 for (const type of ["keyDown", "keyUp"])
   await send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
@@ -214,6 +221,19 @@ await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.inclu
 await evalJs(`document.querySelector("#fileViewerClose").click(); true`);
 await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "引用"`);
 check("× 退出引用也回到原文档", await evalJs(`document.querySelectorAll("#workTabs [data-work-tab]").length === 1`));
+// 借看时点编辑：显式把这一份开成页签再进编辑（此后多一张页签，后面的断言不再数页签）
+await evalJs(`document.querySelector('#fileViewerStage a[data-file="一页.txt"]').click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("只有一页字")`);
+await evalJs(`document.querySelector("#stageWork [data-work-edit-borrowed]").click(); true`);
+await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`, 8000);
+check(
+  "借看时点编辑：把这一份显式开成页签，编辑器里是它",
+  await evalJs(
+    `[...document.querySelectorAll("#workTabs [data-work-tab]")].some(tab => tab.title.split(" · ")[0].endsWith("/一页.txt")) && document.querySelector("#fileViewerStage .work-file-editor")?.value.includes("只有一页字")`
+  )
+);
+await evalJs(`document.querySelector("#stageWork [data-work-edit]").click(); true`);
+await waitFor(`!document.querySelector("#fileViewerStage .work-file-editor")`, 8000);
 await evalJs(`document.querySelector('[data-work-file$="/笔记.md"]').click(); true`);
 await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "笔记"`);
 // 真实鼠标双击，确保单击不会重建目录行而吞掉 dblclick。
@@ -889,6 +909,31 @@ check(
   await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
   const renamedDraft = readFileSync(`${ROOT}/CustomConfig2`, "utf8");
   check("改名后的编辑稿存到新名字下", renamedDraft === "改名后的稿\n" && !existsSync(`${ROOT}/CustomConfig`), renamedDraft);
+  // 改名回包给的是相对那个根的路径：页签与稿仍须记在绝对路径上，从树上再点同一份才命得中原稿，而不是又开一张
+  const tabPaths = `[...document.querySelectorAll("#workTabs .work-tab button[role=tab]")].map(button => button.title.split(" · ")[0])`;
+  check(
+    "改名后页签记在绝对路径上，不是相对路径",
+    await evalJs(`${tabPaths}.some(path => path.endsWith("/CustomConfig2")) && !${tabPaths}.includes("CustomConfig2")`),
+    await evalJs(`JSON.stringify(${tabPaths})`)
+  );
+  const tabState = `(() => {
+    const tabs = [...document.querySelectorAll("#workTabs .work-tab")];
+    const title = el => (el.querySelector("button[role=tab]")?.title || "").split(" · ")[0];
+    return {
+      total: tabs.length,
+      mine: tabs.filter(el => title(el).endsWith("/CustomConfig2")).length,
+      active: tabs.filter(el => el.classList.contains("on")).map(title),
+      editor: !!document.querySelector("#fileViewerStage .work-file-editor")
+    };
+  })()`;
+  const beforeOpen = JSON.parse(await evalJs(`JSON.stringify(${tabState})`));
+  await evalJs(`document.querySelector('[data-work-file$="/CustomConfig2"]').click(); true`);
+  const afterOpen = JSON.parse(await evalJs(`JSON.stringify(${tabState})`));
+  check(
+    "改名后从树上再点同一份，仍命中原来那张稿与页签",
+    afterOpen.total === beforeOpen.total && afterOpen.mine === 1 && afterOpen.editor,
+    JSON.stringify({ beforeOpen, afterOpen })
+  );
 
   // 右键引用到对话
   await contextClick('#workStrips [data-work-file$="/.env.local"]');
