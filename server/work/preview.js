@@ -11,6 +11,9 @@ const PREFIX = "/work-preview/",
   ID = /^[a-f0-9]{32}$/,
   MAX_PREVIEWS = 64,
   IDLE_MS = 60 * 60 * 1000,
+  // 单个文件的上限，与对话文件同一条线。预览页是稿子自己带来的脚本，不该借这一份地址把超大媒体、数据整份整份地拉；
+  // 再大的件用本机程序打开。流式发送本身不占内存，限的是磁盘与连接上的反复读取。
+  FILE_BYTES = 256 * 1024 * 1024,
   DRAFT_BYTES = 1024 * 1024;
 const TYPES = new Map([
   [".html", "text/html"],
@@ -195,6 +198,7 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot }) {
       handle = null; // sendFile 接手并关闭句柄
       await sendFile(req, res, real, {
         name: parts.at(-1),
+        maxBytes: FILE_BYTES,
         handle: stream,
         headers: { "Content-Type": contentType, "Cache-Control": "no-store", "Content-Security-Policy": policy }
       });

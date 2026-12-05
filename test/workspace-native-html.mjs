@@ -1,6 +1,6 @@
 // 从工作区打开磁盘原件和未保存草稿；资源须由真实 iframe 加载，不模拟预览接口。
 import { once } from "node:events";
-import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import { PAGE, WORK, check, connect } from "./lib.mjs";
@@ -37,6 +37,11 @@ for (const [file, content] of [
 }
 
 symlinkSync(path.resolve(outside), `${pages}/外部链接`, process.platform === "win32" ? "junction" : "dir");
+
+// 单件上限用的样本：截断出一个体积过线的视频，不写真字节，建与删都只在元数据上。
+const bigVideo = `${pages}/大视频.mp4`;
+writeFileSync(bigVideo, "");
+truncateSync(bigVideo, 257 * 1024 * 1024);
 
 // 回环服务是唯一的站外地址。允许普通跨域 GET，并记实际到达的请求，避免把读不到响应误判成没发请求。
 const networkHits = [];
@@ -191,6 +196,11 @@ ${padding}<p id="tail">${tail}</p></body></html>`;
   await click('[data-work-raw="false"]');
   const detached = await proof("原件移走后的草稿");
   check("原件移走也能预览未保存稿和相对图片", detached.data.tail === "尚未保存的便签" && detached.data.widths[0] === 42);
+  // 单件上限：体积过线的文件由预览答 404；HEAD 只看状态，不下载那 257 MB。
+  const bigUrl = new URL(detached.data.url);
+  bigUrl.pathname = bigUrl.pathname.replace(/[^/]+$/, encodeURIComponent("大视频.mp4"));
+  const bigHead = await fetch(bigUrl, { method: "HEAD" });
+  check("超过单件上限的文件不由预览提供", bigHead.status === 404, bigHead.status);
 } finally {
   browser?.close();
   unrelated.closeAllConnections();
