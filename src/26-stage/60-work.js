@@ -4,7 +4,7 @@ const work = {
   open: false,
   /** @type {string} 绑的目录，也是此刻站着的那一层（绝对路径，正斜杠） */
   root: "",
-  /** @type {{id:string, root:string}|null} 当前对话与它（或待绑）的目录；同一段里走层不重置，同一目录换对话也不重置 */
+  /** @type {{id:string, root:string}|null} 当前对话与它（或待绑）目录的「同一处」判据（见 workDirKey）；同一段里走层不重置，同一目录换对话也不重置 */
   context: null,
   /** @type {"list"|"changes"|"search"} */
   mode: "list",
@@ -869,18 +869,42 @@ function workParts(path) {
 function workAt(path, parts, end) {
   return workLead(path) + parts.slice(0, end).join("/");
 }
+/** 目录的规范写法：折叠 . 与 ..、去掉重复与末尾的斜杠；大小写照原样，显示与请求都用它 */
+function workCleanDir(path) {
+  const value = slashed(path);
+  if (!value) return "";
+  const lead = workLead(value),
+    parts = [];
+  for (const part of value.slice(lead.length).split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  return (value.startsWith("/") ? lead : "") + parts.join("/");
+}
+/** 是不是同一处目录：规范写法之上，盘符与 UNC 按 Windows 语义不分大小写，POSIX 不（/tmp 与 /TMP 是两处） */
+function workDirKey(path) {
+  const clean = workCleanDir(path);
+  return /^(?:[a-z]:|\/\/)/i.test(clean) ? clean.toLowerCase() : clean;
+}
 // 对话已有工作目录就用它；还没发出第一问的欢迎页跟目录签待绑的目录（组的默认目录也算）。
 // 工作区说的是目录，不是对话：绑的目录没变，换对话（含首问从欢迎页发出）只换「改动」的所属，树、页签与终端都留着；
 // 绑的目录变了才换根、清旧的。手选的展示根恰好已在新的绑定目录上时，也不清。
 function workFollowConversation() {
   const c = currentConversation(),
-    root = slashed(currentWorkdir() || archiveDir()),
+    dir = slashed(currentWorkdir() || archiveDir()),
+    // 同一个目录换一种写法（带 ./、末尾多一道斜杠）不算换根：首问准备后写给对话的是规范路径，
+    // 这里要比「是不是同一处」，不能比字符串
+    key = workDirKey(dir),
     id = c?.id || "",
     previous = work.context;
-  if (previous && previous.id === id && previous.root === root) return false;
-  const rootChanged = !previous || previous.root !== root;
-  work.context = { id, root };
-  if (rootChanged && work.root !== root) workSetRoot(root);
+  if (previous && previous.id === id && previous.root === key) return false;
+  const rootChanged = !previous || previous.root !== key;
+  work.context = { id, root: key };
+  if (rootChanged && workDirKey(work.root) !== key) workSetRoot(dir);
   return true;
 }
 // render() 在切换对话、绑定或解绑目录时都会走到这里；平时重画只比一个标记，不读盘。
@@ -946,7 +970,7 @@ async function workPick() {
 /** 点路径里的一级或子目录，都走这一条 */
 function workEnterDir(path) {
   const root = slashed(String(path || ""));
-  if (!root || root === work.root) return;
+  if (!root || workDirKey(root) === workDirKey(work.root)) return;
   workSetRoot(root);
   workPaint();
   void workRefresh();
@@ -955,7 +979,7 @@ function workEnterDir(path) {
 function workSetRoot(root) {
   workCloseViewer();
   workResetWorkspace();
-  work.root = slashed(root);
+  work.root = workCleanDir(root);
   workResetRows();
   work.mode = "list";
 }
