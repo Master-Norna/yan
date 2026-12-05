@@ -115,6 +115,35 @@ await waitFor(`!document.querySelector("#welcome").classList.contains("hidden")`
 check("翻页后工作区回到卷宗", await follow(ARCHIVE), await evalJs(`JSON.stringify({ crumb: ${crumb}, chip: ${chip} })`));
 check("翻页后目录签也回到卷宗", (await evalJs(chip)) === "卷宗");
 
+// 七、同一目录的另一种写法不算换根：首问准备后写给对话的是规范路径，./ 与末尾斜杠只是写法
+await evalJs(`document.querySelector("#workdirChip").click(); true`);
+await waitFor(`!!document.querySelector("#workdirInput")`);
+await evalJs(
+  `(() => { const input = document.querySelector("#workdirInput"); input.value = ${JSON.stringify(`${A}/./`)}; input.dispatchEvent(new Event("input", { bubbles: true })); input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); return true; })()`
+);
+check("带 ./ 的写法照常落到同一个目录", await follow(A), await evalJs(crumb));
+await waitFor(`!!document.querySelector('[data-work-dir$="/子"]')`, 8000);
+await evalJs(`document.querySelector('[data-work-dir$="/子"]').click(); true`);
+await waitFor(`!!document.querySelector('[data-work-dir$="/子"][aria-expanded="true"]')`, 8000);
+await waitFor(`!!document.querySelector('[data-work-file$="/甲.md"]')`, 8000);
+await evalJs(
+  `document.querySelector('[data-work-file$="/甲.md"]').dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })); true`
+);
+await waitFor(`!!document.querySelector("#workTabs .work-tab")`);
+const keptTabs = `document.querySelectorAll("#workTabs .work-tab").length`;
+const beforeTabs = await evalJs(keptTabs);
+// 切到同一目录的那段对话（workdir 是规范路径）：同一个目录，页签与展开都不该清
+await evalJs(`document.querySelector('[data-conversation="甲一"] .history-open').click(); true`);
+await follow(A);
+check(
+  "同一目录的另一种写法落到对话时不换根，页签与展开都留着",
+  (await evalJs(keptTabs)) === beforeTabs &&
+    (await evalJs(`!!document.querySelector('[data-work-dir$="/子"][aria-expanded="true"]')`)),
+  await evalJs(
+    `JSON.stringify({ tabs: ${keptTabs}, expanded: !!document.querySelector('[data-work-dir$="/子"][aria-expanded="true"]') })`
+  )
+);
+
 check(
   "切来切去后工作区内容区仍在",
   await evalJs(
