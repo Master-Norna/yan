@@ -91,6 +91,22 @@ for (const reason of ["文件凭据变化", "改过图"])
     assert.equal(await f.intentGate(c, assistant, watch), null, "只拦一次");
   });
 
+test("收尾复查时守的测试由不过转为过：不拦，题下与书眉也当即刷新", async () => {
+  const f = runtime(),
+    c = f.conversation,
+    // 开工时凭据里这一项是「不过」：题下与书眉此刻挂着待复核
+    stale = { "file:a.txt": "original", [TEST_KEY]: "不过" };
+  f.keepIntent(c, f.intent, stale);
+  const watch = f.intentWatch(c),
+    assistant = { content: "已完成", steps: [{ id: "w1", name: "write_file", status: "done", change: { path: "a.txt" } }] };
+  assert.equal(f.intentState(f.glance(c).intent, "测过", f.glance(c).now), "stale");
+  // 这一答把测试修好了：收尾复查拿到「过」，没有新转待复核的，不拦这一答
+  f.change("original", 0);
+  assert.equal(await f.intentGate(c, assistant, watch), null);
+  assert.deepEqual(f.commands, ["node check.js"], "测试只跑这一回，不为刷新显示再跑一次");
+  assert.equal(f.intentState(f.glance(c).intent, "测过", f.glance(c).now), "done");
+});
+
 test("守的测试仍过、图也没变：只查一次，照常收尾", async () => {
   const f = runtime(),
     c = f.conversation,
