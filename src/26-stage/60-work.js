@@ -1778,6 +1778,13 @@ function workCancelInline(restoreFocusPath = "") {
 function workPathMatchesPrefix(path, target, isDir) {
   return path === target || (isDir && path.startsWith(target + "/"));
 }
+// 改名/挪动的回包给的是相对发请求时那个根的路径（与卷宗、检索同一个口径），不能当绝对路径直接当新名字用；
+// 已经绝对的照用，空或解不出才按原名拼
+function workMovedPath(root, path, fallback, name) {
+  const rel = slashed(String(path || ""));
+  if (!rel) return joinFile(fallback, name);
+  return /^(?:[a-z]:|\/)/i.test(rel) ? rel : joinFile(root, rel);
+}
 function workRebasePath(oldPath, newPath, isDir) {
   const swap = p => (p === oldPath ? newPath : isDir && p.startsWith(oldPath + "/") ? newPath + p.slice(oldPath.length) : p);
   for (const tab of work.tabs) tab.path = swap(tab.path);
@@ -1828,14 +1835,17 @@ async function workCommitInline() {
     if (rawName === oldName) return workCancelInline(renaming);
     const isDir = !!document.querySelector(`#workStrips .work-row.renaming[data-work-dir]`);
     work.renameSaving = true;
+    const scope = work.root;
     try {
       const res = await bridge(
           "/api/archive/move",
-          { root: work.root, path: renaming, name: rawName, workspace: true },
+          { root: scope, path: renaming, name: rawName, workspace: true },
           AbortSignal.timeout(8000)
         ),
-        nextPath = slashed(res.path || joinFile(parentDir(renaming) || work.root, rawName));
+        nextPath = workMovedPath(scope, res.path, parentDir(renaming) || scope, rawName);
       work.renaming = "";
+      // 等回话的工夫里换了根：这份回执属于旧根，别拿它去重键新根的页签与稿
+      if (work.root !== scope) return;
       workRebasePath(renaming, nextPath, isDir);
       await workRefresh();
       const active = work.tabs[work.active];
