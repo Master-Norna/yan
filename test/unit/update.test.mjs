@@ -2,12 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 
-const { selectRelease, releaseName, programDirOf, sweepInstallers } = createRequire(import.meta.url)("../../server/update.js");
+const { selectRelease, releaseName, programDirOf, sweepInstallers, downloadTo } = createRequire(import.meta.url)("../../server/update.js");
 const { extractZip, swap, restore } = createRequire(import.meta.url)("../../server/update-runner.js");
 const name = "yan-1.10.0-win-x64.zip";
 const url = "https://github.com/Master-Norna/yan/releases/download/v1.10.0/" + name;
@@ -270,6 +271,59 @@ test("旧目录已让开、新目录换不上时，先把旧目录换回来", as
 });
 
 // 执行器那一份临时 Node（Windows 上近 90 MB）跑完留一枚记号，由下一次启动回收；还在跑的、别的临时目录都不动
+// 两页同时点「下载更新」：同一目标串行，后一路复用已验好的那份，不各自写同一个 .part
+test("两页同时下载同一份更新包：串行后复用已验的那份，不撞 .part", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-download-")),
+    file = path.join(dir, "yan-9.9.9-win-x64.zip"),
+    zip = makeZip({ "package.json": '{"version":"9.9.9"}' }),
+    digest = createHash("sha256").update(zip).digest("hex");
+  try {
+    let fetches = 0;
+    const fetchImpl = async () => {
+      fetches += 1;
+      await new Promise(resolve => setTimeout(resolve, 30));
+      return { response: new Response(zip, { status: 200, headers: { "content-length": String(zip.length) } }) };
+    };
+    const [a, b] = await Promise.all([
+      downloadTo("http://example.com/x.zip", file, AbortSignal.timeout(5000), digest, fetchImpl),
+      downloadTo("http://example.com/x.zip", file, AbortSignal.timeout(5000), digest, fetchImpl)
+    ]);
+    assert.equal(fs.readFileSync(file).equals(zip), true, "落盘的是完整的一份");
+    assert.deepEqual(fs.readdirSync(dir), ["yan-9.9.9-win-x64.zip"], "没有残留的 .part");
+    assert.ok(a.bytes > 0 && b.bytes > 0);
+    assert.equal(fetches, 1, "后一路复用已验好的那份，不再下一次");
+    assert.equal(b.cached, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("一路取消只删自己的临时文件，不清到另一路", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-download-cancel-")),
+    file = path.join(dir, "yan-9.9.9-win-x64.zip"),
+    zip = makeZip({ "package.json": '{"version":"9.9.9"}' }),
+    digest = createHash("sha256").update(zip).digest("hex");
+  try {
+    const fetchImpl = async () => {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return { response: new Response(zip, { status: 200, headers: { "content-length": String(zip.length) } }) };
+    };
+    const [a, b] = await Promise.allSettled([
+      downloadTo("http://example.com/x.zip", file, AbortSignal.timeout(5000), digest, async () => {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        throw Error("已取消");
+      }),
+      downloadTo("http://example.com/x.zip", file, AbortSignal.timeout(5000), digest, fetchImpl)
+    ]);
+    assert.equal(a.status, "rejected");
+    assert.equal(b.status, "fulfilled");
+    assert.equal(fs.readFileSync(file).equals(zip), true);
+    assert.deepEqual(fs.readdirSync(dir), ["yan-9.9.9-win-x64.zip"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("执行器目录只回收跑完的，运行中与别的临时文件不动", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-sweep-"));
   try {
