@@ -330,6 +330,20 @@ function retireHeldRuns(conversation, step) {
 function heldHelpers(conversation) {
   return helperRuns(conversation).filter(step => step.status === "interrupted");
 }
+// 续上原趟时，把此前没寄出的后台回报交给它的收件口。回报正文与投递号记在派它的那一步上（见 20-command.js 的
+// watchBackground）；当时帮手已随刷新不在内存里，mailHelper 找不到收件口，这封信就搁在副本里（见 70-mail.js）。
+// 只认还没送达的（按投递号，已递过的、在 heldReports 里排着的都不再寄），也不替用户把帮手叫起来——
+// 续派是用户自己点的，开页看到副本不会自动续。
+/** @param {Conversation} conversation @param {{queue: any[], sub: SubAgent, host: Message}} box @param {Step} step */
+function resumeBackgroundReport(conversation, box, step) {
+  const stored = step.bg?.report;
+  if (!stored?.relay) return;
+  const delivery = stored.relay.delivery;
+  if (delivery && (box.queue.some(item => item.relay?.delivery === delivery) || timerReportSeen(conversation, delivery, true))) return;
+  const item = { report: stored.text, step, relay: stored.relay };
+  box.queue.push({ ...item, note: postRelayNote(box.sub, item) });
+  refreshSteps(box.host);
+}
 // 续上断着的帮手（不传 steps 即这段对话里断着的全部）：照主答续写的办法接着做，用的还是原来那张签。
 // 主模型歇着也续得上——帮手本就挂在这段对话名下独自跑，做完的回报照常叫醒主模型
 /** @param {Conversation} conversation @param {Step[]} [steps] */
@@ -491,6 +505,8 @@ async function runDelegate(step, args, ctx, profile, past, progress, resume = fa
   ctx.signal?.addEventListener("abort", stopStarting, { once: true });
   if (ctx.signal?.aborted) stopStarting();
   crews.set(conversation.id, [...(crews.get(conversation.id) || []), box]);
+  // 续上的原趟：此前没寄出的后台回报补寄到它的收件口（刷新前那趟开的指令结束得比收件口早，见 resumeBackgroundReport）
+  if (resume) resumeBackgroundReport(conversation, box, step);
   const tally = newTally(),
     started = performance.now();
   // 回报从这回新说的算起：续上的一趟还没开轮就停了，断前的旧话不当作它最后说的
