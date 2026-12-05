@@ -6,7 +6,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 
 const isWindows = process.platform === "win32";
 // 解开后的总量上限：真包解开约 200 MB（包内那份 Node 最大），再翻几倍也够；中央目录里的 size 可以撒谎，按实际字节算
@@ -161,17 +161,36 @@ async function swap(programDir, staging, log, { attempts = 120, delay = 500 } = 
     throw error;
   }
 }
-// 已经换上新版之后的失败：删掉新版、把旧目录换回来。成了才算恢复；没成要把旧目录留在哪里说清楚
-function restore(programDir, backup, log) {
-  try {
-    fs.rmSync(programDir, { recursive: true, force: true });
-    fs.renameSync(backup, programDir);
-    log("已回滚到旧目录（恢复成功）");
-    return true;
-  } catch (error) {
-    log(`回滚没成：${error.message}；旧目录留在 ${backup}，请手动换回`);
-    return false;
+// 已经换上新版之后的失败：删掉新版、把旧目录换回来。成了才算恢复；没成要把旧目录留在哪里说清楚。
+// 新版的进程（或它起的子进程）可能还占着目录：Windows 上删不掉、挪不动时报 EBUSY，等一会儿再试，
+// 别把旧版丢在备份路径里就当回滚过了
+async function restore(programDir, backup, log) {
+  for (let i = 0; ; i++) {
+    try {
+      fs.rmSync(programDir, { recursive: true, force: true });
+      fs.renameSync(backup, programDir);
+      log("已回滚到旧目录（恢复成功）");
+      return true;
+    } catch (error) {
+      if (i >= 40) {
+        log(`回滚没成：${error.message}；旧目录留在 ${backup}，请手动换回`);
+        return false;
+      }
+      await sleep(500);
+    }
   }
+}
+// 探活失败：只收回这一轮启动的那棵树（言.exe 等着自带的 node，整棵都在它底下），等它真退再让 restore 动手。
+// 不碰用户自己开的别的进程
+async function stopLaunched(child, log) {
+  const pid = child?.pid;
+  if (!pid || (await gone(pid, 0))) return;
+  log(`新版没有通过探活，先收回这一轮起的进程树（pid ${pid}）`);
+  try {
+    if (isWindows) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+    else process.kill(pid, "SIGTERM");
+  } catch {}
+  if (!(await gone(pid, 15000))) log("这一轮起的进程没有退出，仍尝试回滚");
 }
 function launch(programDir) {
   const [command, args] = isWindows ? [path.join(programDir, "言.exe"), []] : ["/usr/bin/open", [path.join(programDir, "start.command")]];
@@ -180,7 +199,10 @@ function launch(programDir) {
     // 起不来也别把执行器带崩：失败路径上还等着记日志、退出
     child.on("error", () => {});
     child.unref();
-  } catch {}
+    return child;
+  } catch {
+    return null;
+  }
 }
 async function gone(pid, timeout) {
   if (!pid) return true;
@@ -257,8 +279,12 @@ async function main() {
       log("测试模式：不启动新版本");
       return;
     }
-    launch(params.programDir);
-    if (!(await started(params.port, params.version, 40000))) throw Error("新版本没有起来");
+    const launched = launch(params.programDir);
+    if (!(await started(params.port, params.version, 40000))) {
+      // 先收回这一轮起的进程树、等它真退，再回滚：目录还被占着时删除与换回都会失败
+      await stopLaunched(launched, log);
+      throw Error("新版本没有起来");
+    }
     log("新版本已起来");
     if (backup) {
       try {
@@ -272,7 +298,7 @@ async function main() {
     const movedBackup = /** @type {any} */ (error).backup || backup;
     if (phase === "swapped" || movedBackup) {
       // 已经换过（或旧目录已经被挪开）：删新版、把旧目录换回来；恢复成了才拉起旧版，没成别在混装目录上再起一个
-      if (restore(params.programDir, movedBackup, log) && !params.noStart) launch(params.programDir);
+      if ((await restore(params.programDir, movedBackup, log)) && !params.noStart) launch(params.programDir);
     } else if (!params.noStart) {
       // 旧目录未动（解包、核版本、目录让不开这类失败）：旧版就在原地，把它拉起来，别把用户按在
       // 「更新没成，应用自己关掉了」这一步。旧桥接在回执之后才退，解包失败可能比它早，
@@ -291,7 +317,7 @@ async function main() {
   }
 }
 
-module.exports = { extractZip, zipEntries, checkPackage, swap, restore };
+module.exports = { extractZip, zipEntries, checkPackage, swap, restore, stopLaunched };
 // 执行器自己的目录（一份临时 Node + 执行器与参数）由桥接下一次启动回收：Windows 上正在跑的 node.exe
 // 删不掉自己，所以只在这里留一枚「已跑完」的记号；被强杀时没有记号，宁可留着也不误删（见 update.js 的 sweepInstallers）。
 // 只作为主脚本时挂：测试 require 本文件取 extractZip 等函数，不能把记号写到仓库里。
