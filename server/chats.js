@@ -279,7 +279,9 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       for (const stale of filesFor(home, id)) if (stale !== name) removeStale(home, stale);
       return { file: name, savedAt };
     },
-    error => `对话未能落盘：${describe(error)}`
+    error => `对话未能落盘：${describe(error)}`,
+    // 长活攒下来的对话可以到十几 MB，总线上限 32 MB、超过 4 Mi 字符的走直连，这里放宽到 64 MB 留出余量。
+    64 * 1024 * 1024
   );
   const handleDelete = route(
     async body => {
