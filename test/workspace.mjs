@@ -234,6 +234,26 @@ check(
 );
 await evalJs(`document.querySelector("#stageWork [data-work-edit]").click(); true`);
 await waitFor(`!document.querySelector("#fileViewerStage .work-file-editor")`, 8000);
+// 借看编辑的回包迟到、期间切到另一份：不能对当时的活动页签进编辑
+await evalJs(`document.querySelector('#workTabs [data-work-tab="0"]').click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "引用"`);
+await evalJs(`document.querySelector('#fileViewerStage a[data-file="一页.txt"]').click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("只有一页字")`);
+await waitFor(`!!document.querySelector("#stageWork [data-work-edit-borrowed]")`);
+await evalJs(`(() => {
+  document.querySelector("#stageWork [data-work-edit-borrowed]").click();
+  document.querySelector('#workTabs [data-work-tab="0"]').click();
+  return true;
+})()`);
+// 两个预览回包前后脚到，等它们都落定再看有没有误进编辑
+await sleep(2500);
+check(
+  "借看编辑的回包迟到、期间切走：不进入另一份的编辑器",
+  await evalJs(
+    `!document.querySelector("#fileViewerStage .work-file-editor, #fileViewerStage .work-md-editor, #fileViewerStage .work-table-editor") && document.querySelector("#workTabs .work-tab.on")?.textContent.includes("引用.md")`
+  ),
+  await evalJs(`document.querySelector("#fileViewerStage").innerHTML.slice(0, 300)`)
+);
 await evalJs(`document.querySelector('[data-work-file$="/笔记.md"]').click(); true`);
 await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "笔记"`);
 // 真实鼠标双击，确保单击不会重建目录行而吞掉 dblclick。
