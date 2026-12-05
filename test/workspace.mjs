@@ -889,6 +889,31 @@ check(
   await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
   const renamedDraft = readFileSync(`${ROOT}/CustomConfig2`, "utf8");
   check("改名后的编辑稿存到新名字下", renamedDraft === "改名后的稿\n" && !existsSync(`${ROOT}/CustomConfig`), renamedDraft);
+  // 改名回包给的是相对那个根的路径：页签与稿仍须记在绝对路径上，从树上再点同一份才命得中原稿，而不是又开一张
+  const tabPaths = `[...document.querySelectorAll("#workTabs .work-tab button[role=tab]")].map(button => button.title.split(" · ")[0])`;
+  check(
+    "改名后页签记在绝对路径上，不是相对路径",
+    await evalJs(`${tabPaths}.some(path => path.endsWith("/CustomConfig2")) && !${tabPaths}.includes("CustomConfig2")`),
+    await evalJs(`JSON.stringify(${tabPaths})`)
+  );
+  const tabState = `(() => {
+    const tabs = [...document.querySelectorAll("#workTabs .work-tab")];
+    const title = el => (el.querySelector("button[role=tab]")?.title || "").split(" · ")[0];
+    return {
+      total: tabs.length,
+      mine: tabs.filter(el => title(el).endsWith("/CustomConfig2")).length,
+      active: tabs.filter(el => el.classList.contains("on")).map(title),
+      editor: !!document.querySelector("#fileViewerStage .work-file-editor")
+    };
+  })()`;
+  const beforeOpen = JSON.parse(await evalJs(`JSON.stringify(${tabState})`));
+  await evalJs(`document.querySelector('[data-work-file$="/CustomConfig2"]').click(); true`);
+  const afterOpen = JSON.parse(await evalJs(`JSON.stringify(${tabState})`));
+  check(
+    "改名后从树上再点同一份，仍命中原来那张稿与页签",
+    afterOpen.total === beforeOpen.total && afterOpen.mine === 1 && afterOpen.editor,
+    JSON.stringify({ beforeOpen, afterOpen })
+  );
 
   // 右键引用到对话
   await contextClick('#workStrips [data-work-file$="/.env.local"]');
