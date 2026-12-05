@@ -339,8 +339,7 @@ function resumeBackgroundReport(conversation, box, step) {
   const stored = step.bg?.report;
   if (!stored?.relay) return;
   const delivery = stored.relay.delivery;
-  if (delivery && (box.queue.some(item => item.relay?.delivery === delivery) || timerReportSeen(conversation, delivery, true)))
-    return;
+  if (delivery && (box.queue.some(item => item.relay?.delivery === delivery) || timerReportSeen(conversation, delivery, true))) return;
   const item = { report: stored.text, step, relay: stored.relay };
   box.queue.push({ ...item, note: postRelayNote(box.sub, item) });
   refreshSteps(box.host);
