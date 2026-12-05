@@ -137,11 +137,8 @@ await evalJs(`document.querySelector('[data-conversation="甲一"] .history-open
 await follow(A);
 check(
   "同一目录的另一种写法落到对话时不换根，页签与展开都留着",
-  (await evalJs(keptTabs)) === beforeTabs &&
-    (await evalJs(`!!document.querySelector('[data-work-dir$="/子"][aria-expanded="true"]')`)),
-  await evalJs(
-    `JSON.stringify({ tabs: ${keptTabs}, expanded: !!document.querySelector('[data-work-dir$="/子"][aria-expanded="true"]') })`
-  )
+  (await evalJs(keptTabs)) === beforeTabs && (await evalJs(`!!document.querySelector('[data-work-dir$="/子"][aria-expanded="true"]')`)),
+  await evalJs(`JSON.stringify({ tabs: ${keptTabs}, expanded: !!document.querySelector('[data-work-dir$="/子"][aria-expanded="true"]') })`)
 );
 
 check(
