@@ -59,6 +59,65 @@ test("桥接回了：回报先落盘再寄，带上稳定投递号", async () =>
   assert.equal(f.sent()[0].report, step.bg.report.text);
 });
 
+function deliveryFixture() {
+  const f = load([
+    "resumeBackgroundReport",
+    `setup: () => {
+      refreshSteps = () => {
+        window.__painted = (window.__painted || 0) + 1;
+      };
+      window.__painted = 0;
+    }`
+  ]);
+  const sub = { id: "sub-1", content: "", reasoning: "", steps: [], status: "streaming" },
+    step = {
+      id: "s1",
+      name: "run_command",
+      status: "done",
+      title: "echo hi",
+      bg: {
+        id: "bg1",
+        key: "k",
+        state: "done",
+        report: { text: "后台 bg1 结束：done", relay: { step: "s1", title: "bg1", ok: true, kind: "bg", delivery: "bg:s1" } }
+      }
+    },
+    host = { id: "a", role: "assistant", content: "", steps: [step] },
+    conversation = { id: "c", messages: [host] },
+    box = { queue: [], sub, host };
+  f.setup();
+  return { f, conversation, box, step, host };
+}
+
+test("刷新后手动续原趟：没寄出的后台回报补进这名帮手的收件口", () => {
+  const { f, conversation, box, step } = deliveryFixture();
+  f.resumeBackgroundReport(conversation, box, step);
+  assert.equal(box.queue.length, 1, "只补这一份");
+  assert.equal(box.queue[0].report, "后台 bg1 结束：done");
+  assert.equal(box.queue[0].relay.delivery, "bg:s1");
+  assert.equal(box.queue[0].note.name, "relay_note");
+  assert.equal(box.queue[0].note.status, "running", "递上之前仍挂着待寄");
+  assert.ok((box.sub.steps || []).includes(box.queue[0].note), "行迹里落在帮手自己的时间线上");
+});
+
+test("续上原趟：已经送到的、收件口里排着的都不重寄，没有副本的不凭空造", () => {
+  const first = deliveryFixture();
+  // 已送达：对话里有一条同投递号的回报
+  first.conversation.messages.push({ id: "u", role: "user", content: "x", relay: [first.step.bg.report.relay] });
+  first.f.resumeBackgroundReport(first.conversation, first.box, first.step);
+  assert.equal(first.box.queue.length, 0, "按投递号认过的不再寄第二回");
+
+  const second = deliveryFixture();
+  second.box.queue.push({ report: "x", relay: { delivery: "bg:s1" } });
+  second.f.resumeBackgroundReport(second.conversation, second.box, second.step);
+  assert.equal(second.box.queue.length, 1, "同一份已在收件口里排着");
+
+  const third = deliveryFixture();
+  delete third.step.bg.report;
+  third.f.resumeBackgroundReport(third.conversation, third.box, third.step);
+  assert.equal(third.box.queue.length, 0, "没有副本就没有可补的");
+});
+
 test("开页时：还没送到的回报续递一次，已经送到的清掉记号不再寄", () => {
   const { f, step, conversation } = fixture();
   step.bg.state = "done";
