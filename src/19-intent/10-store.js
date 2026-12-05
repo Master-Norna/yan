@@ -158,8 +158,16 @@ async function intentRecheck(conversation, assistant, watch, signal) {
       step => step.status === "done" && TOOLS.get(step.name)?.group === "work" && (step.effect ?? TOOLS.get(step.name)?.sideEffect === true)
     );
   if (!keys.length || !acted) return null;
+  // 取指纹可能跑上几分钟（守挂的测试）：回来时这一答的图或指纹若已被更新的结果换过（每轮的回归、别处写过的），
+  // 这一趟拿的是旧盘面，不能盖回去
+  const before = held.now;
   const prints = await intentPrints(conversation, keys, signal);
+  if (intents.get(conversation.id) !== held || held.now !== before) return null;
   held.now = { ...held.now, ...prints };
+  // 重取到的这一份当场发布到题下与书眉：测试转绿了、凭据又对上了，不必等下一问开工才纠正，
+  // 也不为它多开一轮。同目录已有另一份改过图的记录（不是这一答开工读的这份）时，不拿旧的盖它
+  const shown = intentGlances.get(glanceKey(conversation));
+  if (!shown || shown.intent === held.intent) noteIntentGlance(conversation, held.intent, held.now);
   const fresh = keeps.filter(id => intentState(held.intent, id, held.now) === "stale" && !watch.stale.has(id));
   for (const id of fresh) watch.bounces.set(id, (watch.bounces.get(id) || 0) + 1);
   return fresh.length ? { prints, fresh } : null;
