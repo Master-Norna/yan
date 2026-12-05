@@ -2,7 +2,7 @@
 // （见 15-tools/21-files.js 的 ledgerNote）：附在问上而不进系统提示，图改了也不冲掉前面的缓存；这一答里再改，改完的那份由工具结果交回。
 // 写只经桥接（/api/work/intent），带上读到的版本：别处刚写过就照新的那份重算再写
 const INTENT_FILE = ".yan/图.json";
-/** @type {Map<string, { intent: Intent, now: IntentPrints, closed?: Set<string> }>} 按对话：这一答开工时读到的图与指纹、那时已了结的 */
+/** @type {Map<string, { intent: Intent, now: IntentPrints, closed?: Set<string>, version?: string }>} 按对话：这一答开工时读到的图与指纹、那时已了结的、图文件的版本 */
 const intents = new Map();
 /** 这一答眼里了结的：开工时已了结、此刻也还了结的。这一答才立住的留到它收尾：标完成立还要拿原问对照、进度也不至于一下归零 @param {Conversation} conversation @param {Intent} intent */
 const answerClosed = (conversation, intent) => intentClosed(intent, intents.get(conversation.id)?.closed);
@@ -25,11 +25,11 @@ async function intentPrints(conversation, keys, signal, cadence = "answer") {
 async function loadIntent(conversation, signal) {
   if (!isWork(conversation)) return void intents.delete(conversation.id);
   try {
-    const { intent } = await readIntent(conversation, signal),
+    const { intent, version } = await readIntent(conversation, signal),
       closed = intentClosed(intent),
       now = await intentPrints(conversation, intentSealedAnchors(intent, closed), signal);
-    intents.set(conversation.id, { intent, now, closed });
-    noteIntentGlance(conversation, intent, now);
+    intents.set(conversation.id, { intent, now, closed, version });
+    noteIntentGlance(conversation, intent, now, version);
   } catch (error) {
     if (error.name === "AbortError") throw error;
     intents.delete(conversation.id);
@@ -87,9 +87,13 @@ async function intentGate(conversation, assistant, watch, signal) {
   if (!touched && !rechecked) return null;
   watch.gated = true;
   // 别的对话这一答期间也可能改过：重读一回，以文件为准
-  let intent = intents.get(conversation.id).intent;
+  const held = intents.get(conversation.id);
+  let intent = held.intent,
+    version = held.version || "";
   try {
-    intent = (await readIntent(conversation, signal)).intent;
+    const reread = await readIntent(conversation, signal);
+    intent = reread.intent;
+    version = reread.version;
   } catch (error) {
     if (error.name === "AbortError") throw error;
   }
@@ -104,7 +108,7 @@ async function intentGate(conversation, assistant, watch, signal) {
       )),
       ...rechecked?.prints
     };
-  keepIntent(conversation, intent, now);
+  keepIntent(conversation, intent, now, version);
   // 已动过图时走上面的整体验证，也要据最终指纹记下守的失败；先重查过的那几条不重复算一回。
   const broken = intentKeeps(intent, closed).filter(id => intentState(intent, id, now) === "stale");
   for (const id of broken)
@@ -150,8 +154,8 @@ async function intentGate(conversation, assistant, watch, signal) {
  * @returns {Promise<{ prints: IntentPrints, fresh: string[] }|null>}
  */
 async function intentRecheck(conversation, assistant, watch, signal) {
-  const held = intents.get(conversation.id),
-    closed = answerClosed(conversation, held.intent),
+  let held = intents.get(conversation.id);
+  const closed = answerClosed(conversation, held.intent),
     keeps = intentKeeps(held.intent, closed),
     keys = keepAnchors(held.intent, closed),
     acted = allSteps(assistant).some(
@@ -159,15 +163,21 @@ async function intentRecheck(conversation, assistant, watch, signal) {
     );
   if (!keys.length || !acted) return null;
   // 取指纹可能跑上几分钟（守挂的测试）：回来时这一答的图或指纹若已被更新的结果换过（每轮的回归、别处写过的），
-  // 这一趟拿的是旧盘面，不能盖回去
-  const before = held.now;
+  // 这一趟拿的是旧盘面，不能盖回去。图的版本没变、只是重读换了一份对象（同版本、内容相同）不算更新——
+  // 照旧用现在这一份接着发布；只看对象引用的话，这一回测试转绿就白跑了
+  const before = held.now,
+    version = held.version || "";
   const prints = await intentPrints(conversation, keys, signal);
-  if (intents.get(conversation.id) !== held || held.now !== before) return null;
+  const live = intents.get(conversation.id);
+  if (!live) return null;
+  if (live !== held && (live.version || version) && live.version !== version) return null;
+  if (live === held && held.now !== before) return null;
+  held = live;
   held.now = { ...held.now, ...prints };
   // 重取到的这一份当场发布到题下与书眉：测试转绿了、凭据又对上了，不必等下一问开工才纠正，
-  // 也不为它多开一轮。同目录已有另一份改过图的记录（不是这一答开工读的这份）时，不拿旧的盖它
+  // 也不为它多开一轮。同目录已有另一份改过图的记录（不是这一版）时，不拿旧的盖它
   const shown = intentGlances.get(glanceKey(conversation));
-  if (!shown || shown.intent === held.intent) noteIntentGlance(conversation, held.intent, held.now);
+  if (!shown || sameIntentGlance(shown, held.intent, version)) noteIntentGlance(conversation, held.intent, held.now, version);
   const fresh = keeps.filter(id => intentState(held.intent, id, held.now) === "stale" && !watch.stale.has(id));
   for (const id of fresh) watch.bounces.set(id, (watch.bounces.get(id) || 0) + 1);
   return fresh.length ? { prints, fresh } : null;
@@ -276,13 +286,13 @@ async function intentSettleKeeps(conversation) {
     key = glanceKey(conversation),
     shown = intentGlances.get(key),
     keys = held ? keepAnchors(held.intent) : [];
-  if (!keys.length || (shown && shown.intent !== held.intent)) return;
+  if (!keys.length || (shown && !sameIntentGlance(shown, held.intent, held.version || ""))) return;
   try {
     const prints = await intentPrints(conversation, keys);
     // 测试可能跑很久：下一答、同目录的另一段对话或改绑目录后，旧结果不能盖回新的记录。
     if (intents.get(conversation.id) !== held || glanceKey(conversation) !== key || intentGlances.get(key) !== shown) return;
     held.now = { ...held.now, ...prints };
-    noteIntentGlance(conversation, held.intent, held.now);
+    noteIntentGlance(conversation, held.intent, held.now, held.version);
   } catch {
     // 桥接不在、指令跑不成：照旧挂着，下一问开工再取
   }
@@ -292,10 +302,12 @@ function keepWhy(intent, now, ids) {
   const failed = ids.some(id => intent.nodes[id]?.anchors.some(key => anchorParts(key)[0] === "test" && now[key] === "不过"));
   return failed ? "测试不过" : "凭据已变";
 }
-/** 这一答里改过图：记下改完的那份，往后几轮据它比（作答途中压了前文要重装时，附的也是它）；题下与书眉跟着换 @param {Conversation} conversation @param {Intent} intent @param {IntentPrints} now */
-function keepIntent(conversation, intent, now) {
-  intents.set(conversation.id, { intent, now, closed: intents.get(conversation.id)?.closed });
-  noteIntentGlance(conversation, intent, now);
+/** 这一答里改过图：记下改完的那份（连同写的版本），往后几轮据它比（作答途中压了前文要重装时，附的也是它）；题下与书眉跟着换 @param {Conversation} conversation @param {Intent} intent @param {IntentPrints} now @param {string} [version] */
+function keepIntent(conversation, intent, now, version = "") {
+  const prior = intents.get(conversation.id),
+    kept = version || prior?.version || "";
+  intents.set(conversation.id, { intent, now, closed: prior?.closed, version: kept });
+  noteIntentGlance(conversation, intent, now, kept);
 }
 /** 附在这一问之后的一段；图里一项都没有就不附 @param {Conversation} conversation */
 function intentNote(conversation) {
@@ -309,7 +321,7 @@ function intentNote(conversation) {
  * @param {Conversation} conversation
  * @param {AbortSignal} signal
  * @param {(intent: Intent) => Promise<{ next?: Intent } & T>} change 给出 next 即写；不给即不写，原样交回
- * @returns {Promise<{ next?: Intent } & T>}
+ * @returns {Promise<T & { next?: Intent, version?: string }>}
  */
 async function changeIntent(conversation, signal, change) {
   for (let tries = 0; tries < 5; tries++) {
@@ -320,7 +332,7 @@ async function changeIntent(conversation, signal, change) {
     if (!data.conflict) {
       // 没带版本又没报冲突：多半是回执坏了，写入往往已经落地——别与真冲突同一句，模型分不出该重读还是该放弃
       if (typeof data.version !== "string" || !data.version) throw Error(t("图的回执读不出，可能已经写入，刷新后再看"));
-      return result;
+      return { ...result, version: data.version };
     }
   }
   throw Error(t("图被别处接连改动，没写成，稍后再试"));

@@ -66,7 +66,7 @@ defineTool({
         ? t`\n\n这几条凭据此刻取不到指纹，未记下，日后也不据它判：${outcome.unread.map(anchorLabel).join("、")}（问而后行里探针只自动跑明确只读的指令）`
         : "",
       tidied = outcome.tidied.length ? t`\n\n名字照规矩改写了：${outcome.tidied.map(([said, id]) => `「${said}」→ ${id}`).join("、")}` : "";
-    keepIntent(conversation, next, now);
+    keepIntent(conversation, next, now, outcome.version);
     // 存中文原文，画出来时照语言换（见 intentStepHtml）
     step.title = `已立 ${standing} / ${live} · ${outcome.ops.map(intentOpId).join("、")}`.slice(0, 80);
     return {
