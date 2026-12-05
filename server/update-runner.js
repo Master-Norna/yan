@@ -1,11 +1,13 @@
 // 言 · 更新执行器：由桥接复制到临时目录、用一份临时 Node 起，等旧桥接退出后把新包换上去。
 // 它不 require 项目里的任何文件：换到一半时，那些文件已经可能不在原处了。
 // 参数是一份 JSON（argv[2] 指过去）：{ pid, port, programDir, zip, version, target, log, noStart }。
-// 日志写在存储根的 更新/更新日志.txt；整目录换不上就保留旧版，换上去之后失败的才回滚。
+// 探活时顺带记下真正应答的桥接 pid：macOS 上 /usr/bin/open 立刻退出，桥接是 Terminal 另起的，
+// 回滚要收的是那一个、要等的是原端口真空出来。日志写在存储根的 更新/更新日志.txt；整目录换不上就保留旧版，换上去之后失败的才回滚。
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
+const net = require("node:net");
 const { spawn, spawnSync } = require("node:child_process");
 
 const isWindows = process.platform === "win32";
@@ -180,17 +182,58 @@ async function restore(programDir, backup, log) {
     }
   }
 }
-// 探活失败：只收回这一轮启动的那棵树（言.exe 等着自带的 node，整棵都在它底下），等它真退再让 restore 动手。
-// 不碰用户自己开的别的进程
-async function stopLaunched(child, log) {
-  const pid = child?.pid;
-  if (!pid || (await gone(pid, 0))) return;
-  log(`新版没有通过探活，先收回这一轮起的进程树（pid ${pid}）`);
+// 探活失败：收回这一轮起的进程，等它们真退再让 restore 动手。
+// 启动器（言.exe / open）可能早已退出：已退的不按旧 pid 去停——那一位可能已被系统复用给无关进程。
+// 真正要收的是探活时见到的桥接 pid：macOS 上它是 Terminal 另起的，不是启动器本身
+async function stopLaunched(child, log, extra = []) {
+  const pids = new Set();
+  // 启动器退没退看 ChildProcess 记下的退出码，不拿 pid 探活猜
+  if (child && child.exitCode === null && child.signalCode === null && child.pid) pids.add(child.pid);
+  for (const pid of extra) if (Number.isInteger(Number(pid)) && Number(pid) > 0) pids.add(Number(pid));
+  pids.delete(process.pid);
+  if (!pids.size) return;
+  log(`新版没有通过探活，先收回这一轮起的进程（pid ${[...pids].join("、")}）`);
+  const live = [];
+  for (const pid of pids) if (!(await gone(pid, 0))) live.push(pid);
+  for (const pid of live) signalPid(pid, false);
+  let left = live;
+  const end = Date.now() + 15000;
+  while (left.length && Date.now() < end) {
+    await sleep(300);
+    left = [];
+    for (const pid of live) if (!(await gone(pid, 0))) left.push(pid);
+  }
+  if (!left.length) return;
+  log(`这些进程没有退出，强收：${left.join("、")}`);
+  for (const pid of left) signalPid(pid, true);
+  for (const pid of left) if (!(await gone(pid, 5000))) log(`pid ${pid} 仍未退出，仍尝试回滚`);
+}
+// 回滚之后把旧版拉起来、等它接管原端口：目录换回来了不等于应用回来了。
+// 新版若还占着端口，旧版会在 server.js 的 EADDRINUSE 分支里直接退出
+async function relaunchOld(params, log) {
+  if (params.noStart) return false;
+  if (!(await waitPortFree(params.port, 20000))) {
+    log("原端口一直没有空出来，旧版本未能重新拉起，请手动打开");
+    return false;
+  }
+  let version = "";
   try {
-    if (isWindows) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-    else process.kill(pid, "SIGTERM");
+    version = String(JSON.parse(fs.readFileSync(path.join(params.programDir, "package.json"), "utf8")).version || "");
   } catch {}
-  if (!(await gone(pid, 15000))) log("这一轮起的进程没有退出，仍尝试回滚");
+  const child = launch(params.programDir);
+  if (!child) {
+    log("旧版本没能重新拉起，请手动打开");
+    return false;
+  }
+  const seen = new Set(),
+    up = await waitStarted(params.port, version, 40000, seen);
+  if (up) {
+    log("旧版本已接管原端口");
+    return true;
+  }
+  await stopLaunched(child, log, [...seen]);
+  log("旧版本没有接管原端口，请手动打开");
+  return false;
 }
 function launch(programDir) {
   const [command, args] = isWindows ? [path.join(programDir, "言.exe"), []] : ["/usr/bin/open", [path.join(programDir, "start.command")]];
@@ -204,32 +247,69 @@ function launch(programDir) {
     return null;
   }
 }
+// 等一个 pid 真退。timeout 为 0 也要先查一次：已退的不该再被当成还在（原先的 while 一次也不跑）
 async function gone(pid, timeout) {
   if (!pid) return true;
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
+  const end = Date.now() + Math.max(0, Number(timeout) || 0);
+  for (;;) {
     try {
       process.kill(pid, 0);
     } catch {
       return true;
     }
+    if (Date.now() >= end) return false;
     await sleep(300);
   }
-  return false;
 }
-async function started(port, version, timeout) {
+// 探一次桥接：能应答就交回它报的版本与 pid（旧版不认识 pid 字段，就没有）
+/** @returns {Promise<Record<string, any>|null>} */
+async function probeBridge(port, timeout = 1500) {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/api/bootstrap`, { signal: AbortSignal.timeout(timeout) });
+    if (!response.ok) return null;
+    const info = await response.json();
+    return info && typeof info === "object" ? info : null;
+  } catch {
+    return null;
+  }
+}
+// 等版本对上的桥接站起来；见到的桥接 pid 都记进 seen。不能只看启动器的 pid：macOS 的 /usr/bin/open 立刻退出，
+// 桥接是 Terminal 经 start.command 另起的，回滚时要收的是这一个
+async function waitStarted(port, version, timeout, seen = new Set()) {
   const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/api/bootstrap`, { signal: AbortSignal.timeout(1500) });
-      if (response.ok) {
-        const info = /** @type {{ version?: string }} */ (await response.json());
-        if (!version || info.version === version) return true;
-      }
-    } catch {}
+  for (;;) {
+    const info = await probeBridge(port);
+    if (info) {
+      const pid = Number(info.pid);
+      if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) seen.add(pid);
+      if (!version || info.version === version) return info;
+    }
+    if (Date.now() >= end) return null;
     await sleep(500);
   }
-  return false;
+}
+// 端口真空出来没有：旧版要接管原端口，新版还占着的那一阵起不来（server.js 会因 EADDRINUSE 直接退出）
+function portFree(port) {
+  return new Promise(resolve => {
+    const server = net.createServer();
+    server.once("error", () => resolve(false));
+    server.once("listening", () => server.close(() => resolve(true)));
+    server.listen(port, "127.0.0.1");
+  });
+}
+async function waitPortFree(port, timeout) {
+  const end = Date.now() + timeout;
+  for (;;) {
+    if (await portFree(port)) return true;
+    if (Date.now() >= end) return false;
+    await sleep(300);
+  }
+}
+function signalPid(pid, force) {
+  if (isWindows) return void spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+  try {
+    process.kill(pid, force ? "SIGKILL" : "SIGTERM");
+  } catch {}
 }
 function checkPackage(dir, version) {
   const manifest = path.join(dir, "package.json");
@@ -279,10 +359,13 @@ async function main() {
       log("测试模式：不启动新版本");
       return;
     }
-    const launched = launch(params.programDir);
-    if (!(await started(params.port, params.version, 40000))) {
-      // 先收回这一轮起的进程树、等它真退，再回滚：目录还被占着时删除与换回都会失败
-      await stopLaunched(launched, log);
+    const launched = launch(params.programDir),
+      seen = new Set();
+    if (!(await waitStarted(params.port, params.version, 40000, seen))) {
+      // 先收回这一轮起的进程、等端口真空出来，再回滚：目录还被占着时删除与换回都会失败，
+      // 旧版也会因原端口还被新版占着而起不来
+      await stopLaunched(launched, log, [...seen]);
+      await waitPortFree(params.port, 15000);
       throw Error("新版本没有起来");
     }
     log("新版本已起来");
@@ -298,7 +381,7 @@ async function main() {
     const movedBackup = /** @type {any} */ (error).backup || backup;
     if (phase === "swapped" || movedBackup) {
       // 已经换过（或旧目录已经被挪开）：删新版、把旧目录换回来；恢复成了才拉起旧版，没成别在混装目录上再起一个
-      if ((await restore(params.programDir, movedBackup, log)) && !params.noStart) launch(params.programDir);
+      if (await restore(params.programDir, movedBackup, log)) await relaunchOld(params, log);
     } else if (!params.noStart) {
       // 旧目录未动（解包、核版本、目录让不开这类失败）：旧版就在原地，把它拉起来，别把用户按在
       // 「更新没成，应用自己关掉了」这一步。旧桥接在回执之后才退，解包失败可能比它早，
@@ -307,8 +390,8 @@ async function main() {
       const entry = path.join(params.programDir, isWindows ? "言.exe" : "start.command");
       if (!down) log("旧桥接还开着，旧版本未动");
       else if (fs.existsSync(entry)) {
-        launch(params.programDir);
-        log("旧目录未动，已重新拉起旧版本");
+        log("旧目录未动，重新拉起旧版本");
+        await relaunchOld(params, log);
       } else log(`旧目录里没有 ${path.basename(entry)}，请手动打开`);
     } else log("旧目录未动，测试模式不启动");
     process.exitCode = 1;
@@ -317,7 +400,19 @@ async function main() {
   }
 }
 
-module.exports = { extractZip, zipEntries, checkPackage, swap, restore, stopLaunched };
+module.exports = {
+  extractZip,
+  zipEntries,
+  checkPackage,
+  swap,
+  restore,
+  stopLaunched,
+  gone,
+  probeBridge,
+  waitStarted,
+  portFree,
+  waitPortFree
+};
 // 执行器自己的目录（一份临时 Node + 执行器与参数）由桥接下一次启动回收：Windows 上正在跑的 node.exe
 // 删不掉自己，所以只在这里留一枚「已跑完」的记号；被强杀时没有记号，宁可留着也不误删（见 update.js 的 sweepInstallers）。
 // 只作为主脚本时挂：测试 require 本文件取 extractZip 等函数，不能把记号写到仓库里。

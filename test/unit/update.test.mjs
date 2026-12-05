@@ -4,12 +4,15 @@ import { createRequire } from "node:module";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 
 const { selectRelease, releaseName, programDirOf, sweepInstallers, downloadTo } = createRequire(import.meta.url)("../../server/update.js");
-const { extractZip, swap, restore, stopLaunched } = createRequire(import.meta.url)("../../server/update-runner.js");
+const { extractZip, swap, restore, stopLaunched, gone, waitStarted, portFree, waitPortFree } = createRequire(import.meta.url)(
+  "../../server/update-runner.js"
+);
 const name = "yan-1.10.0-win-x64.zip";
 const url = "https://github.com/Master-Norna/yan/releases/download/v1.10.0/" + name;
 const release = {
@@ -320,6 +323,101 @@ test("探活失败只收回这一轮起的进程树，等它真退", async () =>
     );
   } finally {
     child.kill();
+  }
+});
+
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+// 模拟便携包的启动链：启动器起了真正干活的那一个就退出（macOS 的 /usr/bin/open 与 start.command 正是这样），
+// 探活与回滚都不能只盯启动器；旧版要接管原端口，还得等端口真空出来
+const BRIDGE = `
+const http = require("node:http");
+const port = Number(process.argv[1]), version = process.argv[2];
+const server = http.createServer((req, res) => {
+  res.setHeader("content-type", "application/json");
+  res.end(JSON.stringify({ version, pid: process.pid, work: {} }));
+});
+server.listen(port, "127.0.0.1");
+setInterval(() => {}, 1000);
+`;
+const LAUNCHER = `
+const { spawn } = require("node:child_process");
+const child = spawn(process.execPath, ["-e", ${JSON.stringify(BRIDGE)}, process.argv[1], process.argv[2]], { detached: true, stdio: "ignore" });
+child.unref();
+process.exit(0);
+`;
+
+test("gone 超时为 0 也查一次：已退的进程不当成还在", async () => {
+  const child = spawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
+  await new Promise(resolve => child.once("exit", resolve));
+  assert.equal(await gone(child.pid, 0), true);
+  const alive = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+  try {
+    assert.equal(await gone(alive.pid, 0), false);
+  } finally {
+    alive.kill();
+  }
+});
+
+test("启动器已退出：不按旧 pid 去停，pid 被复用也不误伤", async () => {
+  const alive = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+  const log = [];
+  try {
+    // 伪造一个已退出的启动器：exitCode 有值，pid 此刻正好属于另一个活进程
+    await stopLaunched({ pid: alive.pid, exitCode: 0, signalCode: null }, message => log.push(message));
+    assert.doesNotThrow(() => process.kill(alive.pid, 0), "与启动器旧 pid 相同的活进程没被停");
+    assert.equal(
+      log.some(line => line.includes("收回")),
+      false,
+      "没有可收的就不写这一句"
+    );
+  } finally {
+    alive.kill();
+  }
+});
+
+test("启动器先退出、桥接另起：探活认得真正那一个，失败时收掉它并等端口空出", async () => {
+  const port = await freePort();
+  let bridgePid = 0;
+  const launcher = spawn(process.execPath, ["-e", LAUNCHER, String(port), "1.0.0"], { stdio: "ignore" });
+  await new Promise(resolve => launcher.once("exit", resolve));
+  const seen = new Set();
+  try {
+    assert.equal(await waitStarted(port, "9.9.9", 1500, seen), null, "桥接报的版本对不上，不算起来");
+    assert.equal(seen.size, 1, "另起的那一个记下了");
+    [bridgePid] = seen;
+    assert.equal(await portFree(port), false, "桥接仍占着端口");
+    const log = [];
+    await stopLaunched(launcher, message => log.push(message), [...seen]);
+    assert.throws(() => process.kill(bridgePid, 0), /ESRCH/, "这一轮真正起的桥接已退出");
+    assert.equal(await waitPortFree(port, 5000), true, "端口空出来了");
+    assert.ok(
+      log.some(line => line.includes("收回")),
+      log.join("\n")
+    );
+    // 旧版在同一端口接管：版本对得上才算
+    const old = spawn(process.execPath, ["-e", BRIDGE, String(port), "9.9.9"], { stdio: "ignore", detached: true });
+    old.unref();
+    try {
+      assert.ok(await waitStarted(port, "9.9.9", 5000), "旧版接管原端口");
+    } finally {
+      await stopLaunched(null, () => {}, [old.pid]);
+    }
+  } finally {
+    if (bridgePid && !(await gone(bridgePid, 0))) {
+      try {
+        process.kill(bridgePid, "SIGKILL");
+      } catch {}
+    }
   }
 });
 
