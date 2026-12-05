@@ -75,6 +75,7 @@ const openConversation = async id => {
 };
 
 check("开头跟着绑定目录", await follow(A));
+await waitFor(`!!document.querySelector('[data-work-file$="/甲.md"]')`, 8000);
 await evalJs(`document.querySelector('[data-work-file$="/甲.md"]').click(); true`);
 await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "甲"`, 8000);
 await evalJs(`document.querySelector('[data-work-dir$="/子"]').click(); true`);
