@@ -37,6 +37,8 @@ function moveToGroup(c, groupId) {
 }
 // 在此组另起一段：新对话归进这一组；组带了预设的就用组的预设（预设带模型的连模型一起，见 activeProfile）
 function newChatInGroup(id) {
+  // 从组里新起：组自带的默认目录说了算，别让上一处留下的待绑目录盖住它（与「翻页」两样都清同一口径）
+  delete store.settings.pendingWorkdir;
   store.settings.pendingGroupId = id;
   saveStore();
   newChat();
