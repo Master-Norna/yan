@@ -28,6 +28,45 @@ test("followConversations：租约变更接手的对话补挂后台 watch", asyn
   assert.equal(f.bgWatches.has("s1"), true, "接手过来的对话里在跑的后台指令要重新等上");
 });
 
+test("catchUpFromDisk：定向补读接纳了的对话补挂后台 watch，没接纳的不顺带扫", async () => {
+  const f = load([
+    "catchUpFromDisk",
+    "bgWatches",
+    `setup: conversations => {
+      chatsOnline = () => true;
+      bootstrap = { store: { root: "S" }, work: {} };
+      chatsDir = () => "D:/chats";
+      store = { conversations };
+      chatDiskStamps.clear();
+      chatDiskStamps.set("c1", 10);
+      chatDeletePending = () => false;
+      runningElsewhere = () => false;
+      // 本页手上的这一段就是磁盘上那份（c2 换成新的就接纳了，c1 的磁盘版本没变、不接纳）
+      catchUpConversation = () => ({ next: {}, matchesDisk: true });
+      drainChatWrites = () => {};
+      holdAwake = () => {};
+      renderHistory = renderClepsydra = renderConversation = () => {};
+      activeProfile = () => ({ id: "p" });
+      bridge = async url => {
+        if (String(url).includes("/api/chats/load"))
+          return { items: [{ id: "c1", savedAt: 10 }, { id: "c2", savedAt: 20 }] };
+        if (String(url).includes("/api/work/watch")) return new Promise(() => {});
+        return {};
+      };
+    }`
+  ]);
+  const running = id => ({ id, name: "run_command", arguments: "{}", status: "done", bg: { id: `bg-${id}`, key: "k", state: "running" } });
+  const keptStep = running("s1"),
+    freshStep = running("s2");
+  f.setup([
+    { id: "c1", messages: [{ id: "a1", role: "assistant", content: "", steps: [keptStep] }] },
+    { id: "c2", messages: [{ id: "a2", role: "assistant", content: "", steps: [freshStep] }] }
+  ]);
+  await f.catchUpFromDisk(["c1", "c2"]);
+  assert.equal(f.bgWatches.has("s2"), true, "这一趟真正接手的那段，后台指令要重新等上");
+  assert.equal(f.bgWatches.has("s1"), false, "磁盘版本没变的段不跟着补挂");
+});
+
 test("followConversations：心跳里没有接手任何一段时，不翻全库的后台", async () => {
   const f = load([
     "followConversations",
