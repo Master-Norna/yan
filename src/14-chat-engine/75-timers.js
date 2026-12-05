@@ -8,10 +8,12 @@ function timerReportSeen(conversation, id, held = false) {
   if (!conversation) return false;
   return (
     (held && (conversation.heldReports || []).some(item => item.relay?.delivery === id)) ||
+    // 帮手的内层步骤也要看：后台回报的签可能落在 sub.steps 里（见 90-delegate.js 的 resumeBackgroundReport），
+    // 只看消息顶层会让同一份回报在开页续递时重复入队
     everyMessage(conversation).some(
       message =>
         message.relay?.some(relay => relay.delivery === id) ||
-        (message.steps || []).some(step => step.name === "relay_note" && step.status === "done" && step.relay?.delivery === id)
+        allSteps(message).some(step => step.name === "relay_note" && step.status === "done" && step.relay?.delivery === id)
     )
   );
 }

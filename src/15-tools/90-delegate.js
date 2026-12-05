@@ -330,19 +330,27 @@ function retireHeldRuns(conversation, step) {
 function heldHelpers(conversation) {
   return helperRuns(conversation).filter(step => step.status === "interrupted");
 }
-// 续上原趟时，把此前没寄出的后台回报交给它的收件口。回报正文与投递号记在派它的那一步上（见 20-command.js 的
-// watchBackground）；当时帮手已随刷新不在内存里，mailHelper 找不到收件口，这封信就搁在副本里（见 70-mail.js）。
-// 只认还没送达的（按投递号，已递过的、在 heldReports 里排着的都不再寄），也不替用户把帮手叫起来——
+// 续上原趟时，把此前没寄出的后台回报交给它的收件口。回报正文与投递号记在**内层那一步**上（见 20-command.js 的
+// watchBackground：run_command 的 step 在帮手的 sub.steps 里，不在外层 delegate 的 step 上）；当时帮手已随刷新不在内存里，
+// mailHelper 找不到收件口，这封信就搁在副本里（见 70-mail.js）。同一名帮手的几趟里都可能有（续派过又断），一并找。
+// 只认还没送达的（按投递号，已递过的、在收件口里排着的都不再寄），也不替用户把帮手叫起来——
 // 续派是用户自己点的，开页看到副本不会自动续。
 /** @param {Conversation} conversation @param {{queue: any[], sub: SubAgent, host: Message}} box @param {Step} step */
 function resumeBackgroundReport(conversation, box, step) {
-  const stored = step.bg?.report;
-  if (!stored?.relay) return;
-  const delivery = stored.relay.delivery;
-  if (delivery && (box.queue.some(item => item.relay?.delivery === delivery) || timerReportSeen(conversation, delivery, true))) return;
-  const item = { report: stored.text, step, relay: stored.relay };
-  box.queue.push({ ...item, note: postRelayNote(box.sub, item) });
-  refreshSteps(box.host);
+  const key = helperKey(step),
+    runs = key ? helperRuns(conversation).filter(run => helperKey(run) === key) : [step],
+    seen = new Set();
+  for (const run of runs)
+    for (const inner of run.sub?.steps || []) {
+      const stored = inner.bg?.report,
+        delivery = stored?.relay?.delivery;
+      if (!stored?.relay || !delivery || seen.has(delivery)) continue;
+      seen.add(delivery);
+      if (box.queue.some(item => item.relay?.delivery === delivery) || timerReportSeen(conversation, delivery, true)) continue;
+      const item = { report: stored.text, step: inner, relay: stored.relay };
+      box.queue.push({ ...item, note: postRelayNote(box.sub, item) });
+      refreshSteps(box.host);
+    }
 }
 // 续上断着的帮手（不传 steps 即这段对话里断着的全部）：照主答续写的办法接着做，用的还是原来那张签。
 // 主模型歇着也续得上——帮手本就挂在这段对话名下独自跑，做完的回报照常叫醒主模型
@@ -544,6 +552,8 @@ async function runDelegate(step, args, ctx, profile, past, progress, resume = fa
       sub.content = paragraphBreak(sub.content);
     }
     overrides.head = history.length;
+    // 续上时补寄的回报在开工前就递进这一趟的首轮：模型一开口就带着它，不必先空说一轮再在回合边界收到
+    if (resume && box.queue.length) await deliverSupplements(box, history, undefined, assistant, { target: sub });
     ctx.signal?.removeEventListener("abort", stopStarting);
     for (;;) {
       // 与主答同一个轮次循环；步骤记在帮手身上、画在派它的那一答的差遣卡里
