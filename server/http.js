@@ -229,12 +229,13 @@ async function sendFile(
   req,
   res,
   file,
-  { name, download = false, headers = {}, handle = /** @type {import("node:fs/promises").FileHandle|null} */ (null) }
+  { name, download = false, maxBytes = Infinity, headers = {}, handle = /** @type {import("node:fs/promises").FileHandle|null} */ (null) }
 ) {
   let source;
   try {
     const stat = await (handle ? handle.stat() : fs.promises.stat(file)).catch(() => null);
     if (!stat?.isFile()) throw Error("文件不存在");
+    if (stat.size > maxBytes) throw Error("文件超出大小限制");
     const size = stat.size,
       range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ""));
     let start = 0,
