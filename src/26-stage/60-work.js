@@ -1117,6 +1117,12 @@ function workResetRows() {
   work.truncated = false;
   work.error = "";
 }
+// 撤 diff 页签时，从当前那张出发找「最近要留下的」：先往后找，再往前找——不拿撤除前的数字下标套过滤后的新数组
+function nearestKeptTab(tabs, at) {
+  for (let i = at + 1; i < tabs.length; i++) if (!tabs[i].diff) return tabs[i];
+  for (let i = at - 1; i >= 0; i--) if (!tabs[i].diff) return tabs[i];
+  return null;
+}
 // 新答开始就撤去旧答的 diff 页签和列表，不动普通文件页签。
 function workSyncChangeReply() {
   const id = latestChangeReply(currentConversation())?.id || null;
@@ -1124,10 +1130,11 @@ function workSyncChangeReply() {
   work.changeReply = id;
   const active = work.tabs[work.active],
     activeAt = work.active,
-    wasDiff = !!active?.diff;
+    wasDiff = !!active?.diff,
+    nearest = wasDiff ? nearestKeptTab(work.tabs, activeAt) : null;
   if (wasDiff) workCloseViewer();
   work.tabs = work.tabs.filter(tab => !tab.diff);
-  work.active = wasDiff ? Math.min(activeAt, work.tabs.length - 1) : active ? work.tabs.indexOf(active) : -1;
+  work.active = wasDiff ? (nearest ? work.tabs.indexOf(nearest) : -1) : active ? work.tabs.indexOf(active) : -1;
   if (work.mode === "changes") workResetRows();
   // 撤掉的正是眼下这张 diff、后面还有页签：接着打开最近的一张，别把内容区留成空白。
   // 放到这一帧的活干完再做：调用方随后还要画页签、刷新列表，先让它们把位置摆好。
