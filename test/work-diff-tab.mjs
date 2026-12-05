@@ -73,6 +73,7 @@ await waitFor(`!document.querySelector("#stageWork").classList.contains("hidden"
 await waitFor(`document.querySelector("#workCrumbs .here")?.title === ${JSON.stringify(ROOT)}`, 8000);
 
 // 先开一张普通文件页签并固定（临时页签会被下一张 diff 顶掉，固定的才留得住），再开这一答的 diff 当当前页签
+await waitFor(`!!document.querySelector('[data-work-file$="/b.md"]')`, 8000);
 await evalJs(`document.querySelector('[data-work-file$="/b.md"]').click(); true`);
 await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "B"`, 8000);
 await evalJs(`document.querySelector("#workTabs [data-work-tab='0']").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); true`);
