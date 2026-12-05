@@ -153,7 +153,11 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot }) {
     ].join("; ");
     res.setHeader("Content-Security-Policy", policy);
     res.setHeader("X-DNS-Prefetch-Control", "off");
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    // 只有这一页所在的隔离框要跨源取同一份只读目录（模块脚本、fetch、字体都算 CORS 请求）：它的来源是不透明的，
+    // 浏览器报作 Origin: null。别处（另一个网站、本机别的端口）拿到这个地址也读不走文件——许可只对这一种来源发。
+    // 不再是 *：* 等于谁说有这个地址谁来读，地址一落到日志或剪贴板就都归别人了。
+    if (req.headers.origin === "null") res.setHeader("Access-Control-Allow-Origin", "null");
+    res.setHeader("Vary", "Origin");
     const parts = encoded.map(part => {
       try {
         return decodeURIComponent(part);

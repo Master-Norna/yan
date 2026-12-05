@@ -171,6 +171,13 @@ ${padding}<p id="tail">${tail}</p></body></html>`;
 
   const original = await open(draftFile);
   check("短页先显示磁盘原文", original.data.tail === "磁盘上的便签", original.data.tail);
+  // 跨源许可只发给隔离框（不透明来源，浏览器报作 Origin: null）：别的来源拿到地址也读不走文件。
+  const allow = origin =>
+    fetch(original.data.url, { headers: { Origin: origin } }).then(res => res.headers.get("access-control-allow-origin"));
+  const foreign = await allow("https://example.org"),
+    opaque = await allow("null");
+  check("别的来源不获跨源许可", foreign === null, foreign);
+  check("隔离框以不透明来源读取时获许可", opaque === "null", opaque);
   await click("[data-work-edit]");
   await waitFor(`!!${editor} && !${query(frameSelector)}`);
   await evalJs(`(() => {
