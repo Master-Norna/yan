@@ -55,6 +55,25 @@ test("刷新后未递出的补言放回案上，与已有的草稿、引文、�
   assert.equal(draft.quote, null);
 });
 
+test("只有附件、没有正文也没有引文的补言也放回", () => {
+  const f = load(["recoverConversation", "drafts: () => store.drafts", `setup: c => { ${setup()} }`]);
+  const assistant = {
+    id: "a",
+    role: "assistant",
+    status: "streaming",
+    content: "",
+    steps: [{ id: "n1", name: "user_note", status: "running", note: "", attachments: [{ id: "only", name: "只带了件.csv" }] }]
+  };
+  const conversation = { id: "c", messages: [assistant] };
+  f.setup(conversation);
+  assert.equal(f.recoverConversation(conversation), true);
+  assert.deepEqual(
+    f.drafts().c.attachments.map(file => file.id),
+    ["later", "only"]
+  );
+  assert.equal(f.drafts().c.text, "后来写的");
+});
+
 test("已经递到模型的补言不再放回案上", () => {
   const f = load(["recoverConversation", "drafts: () => store.drafts", `setup: c => { ${setup()} }`]);
   const assistant = {
