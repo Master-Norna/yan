@@ -604,10 +604,14 @@ async function catchUpFromDisk(ids) {
   try {
     const data = await bridge("/api/chats/load", chatLoadQuery(root, ids), AbortSignal.timeout(8000));
     if (bootstrap.store !== scope || chatsDir() !== root) return;
+    let taken = null;
     for (const item of data.items || [])
       if (item.savedAt > (chatDiskStamps.get(item.id) || 0) && !runningElsewhere(item.id) && !chatDeletePending(item.id))
-        catchUpConversation(item);
+        if (catchUpConversation(item)) (taken ||= new Set()).add(item.id);
     drainChatWrites();
+    // 这一趟真正接过手的几段：还记着「在等」的后台指令要重新挂上，结束时才有人叫醒、有人寄回报。
+    // 只补这几段——另一页整段持有期间开的后台指令，正落在这样一次定向补读里；不给全库扫（见 rewatchBackground）
+    if (taken) rewatchBackground([...taken]);
   } catch {}
 }
 // 全量巡检：每段都算一遍指纹，变了的写下去。页面转入后台时跑，哪处改了没标脏也兜得住
