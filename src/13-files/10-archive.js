@@ -779,11 +779,7 @@ function bindLibraryEvents() {
       clearFileDrag();
       if (attachment) {
         const root =
-          target.id === "openLibrary"
-            ? archiveDir()
-            : target.id === "workdirChip"
-              ? (store.settings.pendingWorkdir || "").trim() || pendingGroup()?.workdir
-              : target.dataset.repoToggle;
+          target.id === "openLibrary" ? archiveDir() : target.id === "workdirChip" ? welcomeWorkdir() : target.dataset.repoToggle;
         if (root) void saveDraggedAttachment(attachment, root);
         return;
       }

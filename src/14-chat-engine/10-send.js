@@ -68,7 +68,7 @@ async function sendOrStop() {
     let c = currentConversation(),
       fresh = !c;
     if (!c) {
-      const pending = (store.settings.pendingWorkdir || "").trim() || pendingGroup()?.workdir || "";
+      const pending = welcomeWorkdir();
       // 行：先把工作目录立起来，立不起来就不发
       if (pending && profile.tools === false) {
         toast(t("当前模型已关闭本机工具，请在模型高级配置中开启"));

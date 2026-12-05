@@ -41,6 +41,47 @@ test("工作区改动以原步骤落脚处归并，不拿现目录猜旧路径",
   assert.deepEqual(paths, statPaths);
 });
 
+test("同一目录换对话只换改动归属，不重置页签与展开；换到别的目录才换根", () => {
+  const f = load([
+    "work",
+    "workFollowConversation",
+    `setup: () => {
+      let chat = { id: "甲一", workdir: "/x" };
+      currentConversation = () => chat;
+      work.root = "/x";
+      work.context = { id: "甲一", root: "/x" };
+      work.tabs = [{ path: "/x/keep.md", diff: false, raw: false, pinned: true }];
+      work.active = 0;
+      work.expanded = new Set(["/x/子"]);
+      return next => { chat = next; };
+    }`,
+    `rootSets: () => {
+      const sets = [];
+      workSetRoot = root => sets.push(root);
+      return sets;
+    }`
+  ]);
+  const setChat = f.setup();
+  const rootSets = f.rootSets();
+  // 同一目录换到另一段：调用方要换「改动」所属，但树、页签与展开都留着
+  setChat({ id: "甲二", workdir: "/x" });
+  assert.equal(f.workFollowConversation(), true);
+  assert.deepEqual(rootSets, []);
+  assert.deepEqual(
+    f.work.tabs.map(tab => tab.path),
+    ["/x/keep.md"]
+  );
+  assert.equal(f.work.active, 0);
+  assert.deepEqual([...f.work.expanded], ["/x/子"]);
+  assert.deepEqual(f.work.context, { id: "甲二", root: "/x" });
+  // 换到别的目录：才换根
+  setChat({ id: "乙一", workdir: "/y" });
+  assert.equal(f.workFollowConversation(), true);
+  assert.deepEqual(rootSets, ["/y"]);
+  // 同一段重画：不做事
+  assert.equal(f.workFollowConversation(), false);
+});
+
 test("开始新答立即清掉旧答改动及 diff 页签，普通文件页签保留并接着选中", async () => {
   const f = load([
     "work",
