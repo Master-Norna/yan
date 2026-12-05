@@ -94,10 +94,19 @@ async function stampOf(url) {
   const head = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(8000) }).catch(() => null);
   return stampFromHead(head);
 }
-async function viewerReader(source) {
+function htmlPreviewFile(file, root = "") {
+  file = slashed(file);
+  return { file, root: root && relInside(root, file) ? root : fileHome(file) };
+}
+async function viewerReader(source, root = "", draftText = null) {
   if (source.file) {
-    const url = localFileUrl(source.file);
-    return urlReader(url, { stamp: await stampOf(url) });
+    const url = localFileUrl(source.file),
+      reader = urlReader(url, { stamp: draftText == null ? await stampOf(url) : "" });
+    return {
+      ...reader,
+      ...(draftText == null ? {} : { text: async () => draftText }),
+      htmlFile: htmlPreviewFile(source.file, root)
+    };
   }
   if (source.skillDir) {
     const url = skillFileUrl(source);
@@ -141,8 +150,9 @@ function placeViewer(host) {
   viewer.setAttribute?.("aria-modal", String(host !== "stage"));
 }
 /** @param {{file?:string, attachmentId?:string, skillDir?:string, skillPath?:string}} source 本机的一件 { file }，或 { attachmentId }，或技能里的一件
- * @param {"page"|"stage"} [host] 落在整页还是游目那一栏里 */
-async function openFileViewer(source, name = "", trigger = null, host = "page", raw = false) {
+ * @param {"page"|"stage"} [host] 落在整页还是游目那一栏里
+ * @param {boolean} [raw] @param {string|null} [draftText] HTML 草稿只换正文，图片仍相对原件 */
+async function openFileViewer(source, name = "", trigger = null, host = "page", raw = false, draftText = null) {
   const revision = ++viewerRevision;
   const viewer = $("#fileViewer");
   if (!viewer) return;
@@ -170,7 +180,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
   if (host !== "stage") $("#fileViewerClose").focus();
   else if (fromViewer) stage.focus({ preventScroll: true });
   try {
-    const reader = await viewerReader(source);
+    const reader = await viewerReader(source, host === "stage" ? work.root : "", draftText);
     if (revision !== viewerRevision) return;
     const html = await fileViewerBody(reader, title, raw && (kind === "markdown" || kind === "html") ? "code" : kind, revision);
     if (revision !== viewerRevision) return;
@@ -758,6 +768,41 @@ function slideViewerHtml(pages, ratio, note, format, canvases = [], titles = [],
     )}</div>${step(t`下一页`, 1, "›")}<span class="viewer-slide-count" data-viewer-slide-count aria-live="polite">1 / ${pages.length}</span></nav></div>`;
 }
 
+// 用 inert template 只认静态标签；父页不执行网页，也不让它在这里自动发子资源请求。
+function previewSourceTree(source) {
+  const template = document.createElement("template");
+  template.innerHTML = source;
+  return template.content;
+}
+async function htmlPreviewImages(tree, { file, root }, revision) {
+  const sources = new Set(),
+    images = new Map(),
+    signal = AbortSignal.timeout(8000);
+  let remaining = 24 * 1024 * 1024;
+  for (const img of tree.querySelectorAll("img[src]")) {
+    const src = img.getAttribute("src");
+    if (!src?.trim() || /^[\s]*(?:[\\/]|[#?]|[\w+.-]+:)/.test(src) || sources.has(src)) continue;
+    if (sources.size >= 64 || revision !== viewerRevision || !remaining || signal.aborted) break;
+    sources.add(src);
+    try {
+      const query = new URLSearchParams({ file, root, src }),
+        response = await fetch(`/api/archive/preview-image?${query}`, { signal });
+      if (
+        !response.ok ||
+        !response.headers.get("content-type")?.startsWith("image/") ||
+        Number(response.headers.get("content-length")) > remaining
+      ) {
+        await response.body?.cancel();
+        continue;
+      }
+      const blob = await response.blob();
+      if (blob.size > remaining) continue;
+      remaining -= blob.size;
+      images.set(src, blob);
+    } catch {}
+  }
+  return images;
+}
 async function fileViewerBody(reader, name, kind, revision = viewerRevision, prepared = null) {
   if (kind === "image") return `<img class="file-viewer-image" src="${escapeHtml(reader.url())}" alt="${escapeHtml(name)}">`;
   // PDF 交给浏览器自带的阅读器；卷宗的响应带 CSP: sandbox，脚本不会以本站身份运行
@@ -782,19 +827,21 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
       return `<div class="file-viewer-text"><p class="file-viewer-note">${t("网页过大，仅显示前 20 万字源码")}</p><pre class="file-viewer-code">${escapeHtml(source.slice(0, VIEWER_TEXT_CHARS))}</pre></div>`;
     let theme = vizTheme();
     // 自带运行时的导出作品：在言里重新打开时取出原始源码，仍用当前的隔离预览，不嵌套导出外壳。
-    const outer = new DOMParser().parseFromString(source, "text/html"),
-      frameSource = outer.querySelector('iframe[sandbox="allow-scripts"][srcdoc]')?.getAttribute("srcdoc");
+    let tree = previewSourceTree(source);
+    const frameSource = tree.querySelector('iframe[sandbox="allow-scripts"][srcdoc]')?.getAttribute("srcdoc");
     if (frameSource) {
-      const packed = new DOMParser().parseFromString(frameSource, "text/html").getElementById("yan-preview-export");
+      const packed = previewSourceTree(frameSource).getElementById("yan-preview-export");
       if (packed) {
         const data = JSON.parse(packed.textContent);
         if (typeof data.html === "string") {
           source = data.html;
+          tree = previewSourceTree(source);
           theme = data.theme || theme;
         }
       }
     }
-    const id = `app${uid().replace(/[^a-z0-9]/gi, "")}`;
+    const images = reader.htmlFile ? await htmlPreviewImages(tree, reader.htmlFile, revision) : undefined,
+      id = `app${uid().replace(/[^a-z0-9]/gi, "")}`;
     setTimeout(() => {
       if (revision !== viewerRevision) return;
       const frame = $(`#fileViewerStage iframe[data-viewer-app="${id}"][sandbox="allow-scripts"]`);
@@ -803,7 +850,7 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
         "load",
         () => {
           if (revision === viewerRevision && frame.isConnected && frame.getAttribute("sandbox") === "allow-scripts")
-            frame.contentWindow?.postMessage({ type: "yan-preview-render", id, html: source, theme, scroll: true }, "*");
+            frame.contentWindow?.postMessage({ type: "yan-preview-render", id, html: source, theme, scroll: true, images }, "*");
         },
         { once: true }
       );
