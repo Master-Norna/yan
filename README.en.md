@@ -12,7 +12,7 @@
 <a href="https://github.com/Master-Norna/yan/releases/latest"><img src="assets/readme/platform.svg" alt="Windows · macOS"></a>
 <a href="docs/en/models.md"><img src="assets/readme/local-en.svg" alt="Choose your models"></a>
 <a href="https://github.com/topics/javascript"><img src="assets/readme/tag-language.svg" alt="language: JavaScript"></a>
-<a href="https://github.com/topics/nodejs"><img src="assets/readme/tag-runtime.svg" alt="runtime: Node.js 22+"></a><br>
+<a href="https://github.com/topics/nodejs"><img src="assets/readme/tag-runtime.svg" alt="runtime: Node.js 22.2+"></a><br>
 <a href="https://github.com/topics/ai-agent"><img src="assets/readme/tag-agent.svg" alt="agent: AI Agent · Agentic"></a>
 <a href="https://github.com/topics/local-first"><img src="assets/readme/tag-architecture.svg" alt="architecture: Local-first"></a>
 <a href="https://github.com/topics/browser-automation"><img src="assets/readme/tag-browser.svg" alt="browser: Automation"></a>
@@ -100,7 +100,7 @@ Yan partners with [SiliconFlow](https://siliconflow.cn). In **Settings → Model
 
 **macOS (Apple silicon)**: download `yan-<version>-mac-arm64.zip` from [Releases](https://github.com/Master-Norna/yan/releases/latest), unzip it and double-click `start.command` inside the `言` folder. Node is bundled. If macOS blocks the first launch, see [Getting started](docs/en/start.md#macos-portable-package).
 
-**From source**: install Node.js 22 or later, then double-click `start.cmd` (`start.command` on macOS), or run:
+**From source**: install Node.js 22.2 or later, then double-click `start.cmd` (`start.command` on macOS), or run:
 
 ```powershell
 npm start
