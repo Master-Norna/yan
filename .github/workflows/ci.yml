@@ -1,5 +1,6 @@
-# 推到 main、PR 或手动触发。Windows 的「单测 · 类型 · 格式」与「端到端」挡合并（分支保护按作业名认，改 name 要一起改）；Windows Node 22 与 macOS 作参考。
-# 两项 Windows 必过作业用便携包里 Node 的同一大版本（pack/pack.mjs 的 NODE）；macOS 和 Windows 补测用 22，守住 package.json engines 的下限。
+# 推到 main、PR 或手动触发。Windows 的「单测 · 类型 · 格式」与「端到端」挡合并（分支保护按作业名认，改 name 要一起改）；Windows Node 22.2 与 macOS 作参考。
+# 两项 Windows 必过作业用便携包里 Node 的同一大版本（pack/pack.mjs 的 NODE）；macOS 和 Windows 补测钉在 package.json engines 的下限 22.2.0
+# （server/work/office.js 与打包脚本用 zlib.crc32，那是 Node 22.2.0 才有的）。
 name: CI
 
 on:
@@ -29,10 +30,10 @@ jobs:
       - run: npm run check
       - run: npx --yes prettier@3.3.3 --check .
 
-  # 最低版本另在 Windows 上跑一遍：engines 写的是 >=22，macOS 那份跑的也是 22，但 macOS 走不到沙箱、任务栏、
+  # 最低版本另在 Windows 上跑一遍：engines 写的是 >=22.2，macOS 那份跑的也是这一版，但 macOS 走不到沙箱、任务栏、
   # .cmd 启动器这些只有 Windows 才有的路。只跑单测，不重跑端到端；名字不进分支保护，先作参考。
   check-node22:
-    name: 单测 · Node 22（不挡合并）
+    name: 单测 · Node 22.2（不挡合并）
     runs-on: windows-latest
     timeout-minutes: 15
     continue-on-error: true
@@ -40,7 +41,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 22.2.0
       - run: npm run unit
 
   e2e-shard:
@@ -94,7 +95,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 22.2.0
       - if: ${{ matrix.shard == 1 }}
         run: npm run check
       - if: ${{ matrix.shard == 1 }}

@@ -15,6 +15,6 @@
     "pack:smoke": "node pack/pack.mjs && node pack/smoke.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.2"
   }
 }
