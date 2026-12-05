@@ -1491,6 +1491,14 @@ function workTabHtml(tab, index) {
     tab.path + (tab.pinned ? "" : " · " + t("双击或 Shift+Enter 固定页签")) + (!tab.diff && workDirty(tab.path) ? " · " + t("未保存") : "");
   return `<div class="work-tab${tab.pinned ? "" : " work-tab-preview"}${index === work.active ? " on" : ""}"><button type="button" role="tab" data-work-tab="${index}" aria-selected="${index === work.active}" title="${escapeHtml(title)}">${tab.diff ? brushIcon("workdiff") : fileFigure(tab.path.split("/").pop())}<span>${escapeHtml(tab.path.split("/").pop())}</span>${!tab.diff && workDirty(tab.path) ? '<i class="work-dirty-dot" aria-hidden="true"></i>' : ""}</button><button type="button" data-work-tab-close="${index}" aria-label="${t("关闭")}">×</button></div>`;
 }
+// 借看：预览里点开的是另一份（不在页签里），工具条不该拿原页签的控件冒充它。
+// 借看不加页签、× / Esc 可退回原页签；要编辑就由截出来的那枚按钮显式把这份开成页签再进编辑
+function workBorrowedFile(tab) {
+  const file = viewerSource?.file;
+  if (!file || !work.open || tab?.diff) return "";
+  if (viewerHost !== "stage" || !isShown("#fileViewer")) return "";
+  return slashed(file) !== slashed(tab?.path || "") ? slashed(file) : "";
+}
 function workPaintTabs() {
   const tabs = $("#workTabs"),
     mode = $("#workDocMode");
@@ -1528,19 +1536,24 @@ function workPaintTabs() {
     })
   );
   const active = work.tabs[work.active],
+    borrowed = workBorrowedFile(active),
     kind = active && fileKind(active.path).view,
     ext = active && fileExtension(active.path),
     editing = active && !active.diff && workDrafts.has(active.path),
     dirty = active && !active.diff && workDirty(active.path);
   let views = "";
-  if (active && !active.diff && (kind === "markdown" || kind === "html" || kind === "table" || (editing && ext === "ipynb"))) {
+  // 借看的是另一份：不给原页签的「览 / 源」（那会切到别处的源码），只留它自己能做的
+  if (!borrowed && active && !active.diff && (kind === "markdown" || kind === "html" || kind === "table" || (editing && ext === "ipynb"))) {
     const viewLabel = kind === "table" ? t("表格") : t("预览");
     views = `<button type="button" data-work-raw="false" aria-pressed="${!active.raw}" title="${viewLabel}" aria-label="${viewLabel}">${brushIcon("preview")}</button><button type="button" data-work-raw="true" aria-pressed="${active.raw}" title="${t("源码")}" aria-label="${t("源码")}">${brushIcon("code")}</button>`;
   }
-  if (active?.diff && work.changeEntries.get(active.path)?.kind === "file")
+  if (!borrowed && active?.diff && work.changeEntries.get(active.path)?.kind === "file")
     views = `<button type="button" data-work-current title="${t("查看当前文件")}" aria-label="${t("查看当前文件")}">${brushIcon("preview")}</button>`;
   let edit = "";
-  if (workCanEdit(active)) {
+  if (borrowed) {
+    if (workCanEdit({ path: borrowed, diff: false }))
+      edit = `<button type="button" data-work-edit-borrowed title="${t("编辑")}" aria-label="${t("编辑")}">${brushIcon("edit")}</button>`;
+  } else if (workCanEdit(active)) {
     const save =
       editing && dirty
         ? `<button type="button" class="work-save-btn" data-work-save title="${t("保存")} · Ctrl/⌘+S">${t("保存")}</button>`
@@ -1661,7 +1674,7 @@ function workOpenPath(path, trigger = null, pin = false, diff = work.mode === "c
     work.tabs[index].pinned = true;
     if (index === work.active) return workPaint();
   }
-  workActivate(index, trigger);
+  return workActivate(index, trigger);
 }
 function workPinTab(index) {
   const tab = work.tabs[index];
@@ -1810,6 +1823,9 @@ function workRebasePath(oldPath, newPath, isDir) {
   for (const [key, branch] of work.branches) nextBranches.set(swap(key), branch);
   work.branches = nextBranches;
   if (work.terminalDir) work.terminalDir = swap(work.terminalDir);
+  // 正看着的那一份就是它：预览器的来源跟着改名，否则工具条会把它当成「借看的另一份」
+  if (viewerSource?.file && workPathMatchesPrefix(viewerSource.file, oldPath, isDir))
+    viewerSource = { ...viewerSource, file: swap(viewerSource.file) };
 }
 async function workCommitInline() {
   if (work.renameSaving || (!work.creating && !work.renaming)) return;
@@ -2243,6 +2259,13 @@ function bindWork() {
     }
     if (target.closest("[data-work-save]")) return void workSaveEditor(work.tabs[work.active]);
     if (target.closest("[data-work-edit]")) return void workToggleEditor();
+    const borrow = /** @type {HTMLElement|null} */ (target.closest("[data-work-edit-borrowed]"));
+    if (borrow) {
+      // 借看的一份：显式开成页签（固定）再进编辑；不开页签就直接编辑，稿会挂在一张不存在的页签下
+      const file = workBorrowedFile(work.tabs[work.active]);
+      if (file) void Promise.resolve(workOpenPath(file, borrow, true, false)).then(() => workToggleEditor());
+      return;
+    }
     const raw = /** @type {HTMLElement|null} */ (target.closest("[data-work-raw]"));
     if (raw && work.tabs[work.active]) {
       work.tabs[work.active].raw = raw.dataset.workRaw === "true";

@@ -198,6 +198,13 @@ check(
   )
 );
 check("点引用看别件不换页签", await evalJs(`document.querySelectorAll("#workTabs [data-work-tab]").length === 1`));
+check(
+  "借看别件时工具条不拿原页签的控件冒充它",
+  await evalJs(
+    `!document.querySelector("#stageWork [data-work-edit]") && !!document.querySelector("#stageWork [data-work-edit-borrowed]") && !document.querySelector("#stageWork [data-work-raw]")`
+  ),
+  await evalJs(`document.querySelector("#stageWork").innerHTML.slice(0, 240)`)
+);
 check("点引用后焦点落在预览台，Esc 收得住", await evalJs(`document.activeElement.id === "fileViewerStage"`));
 for (const type of ["keyDown", "keyUp"])
   await send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
@@ -214,6 +221,19 @@ await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.inclu
 await evalJs(`document.querySelector("#fileViewerClose").click(); true`);
 await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "引用"`);
 check("× 退出引用也回到原文档", await evalJs(`document.querySelectorAll("#workTabs [data-work-tab]").length === 1`));
+// 借看时点编辑：显式把这一份开成页签再进编辑（此后多一张页签，后面的断言不再数页签）
+await evalJs(`document.querySelector('#fileViewerStage a[data-file="一页.txt"]').click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("只有一页字")`);
+await evalJs(`document.querySelector("#stageWork [data-work-edit-borrowed]").click(); true`);
+await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`, 8000);
+check(
+  "借看时点编辑：把这一份显式开成页签，编辑器里是它",
+  await evalJs(
+    `[...document.querySelectorAll("#workTabs [data-work-tab]")].some(tab => tab.title.split(" · ")[0].endsWith("/一页.txt")) && document.querySelector("#fileViewerStage .work-file-editor")?.value.includes("只有一页字")`
+  )
+);
+await evalJs(`document.querySelector("#stageWork [data-work-edit]").click(); true`);
+await waitFor(`!document.querySelector("#fileViewerStage .work-file-editor")`, 8000);
 await evalJs(`document.querySelector('[data-work-file$="/笔记.md"]').click(); true`);
 await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "笔记"`);
 // 真实鼠标双击，确保单击不会重建目录行而吞掉 dblclick。
