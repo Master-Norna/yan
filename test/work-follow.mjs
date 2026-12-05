@@ -99,8 +99,12 @@ await evalJs(
   `(() => { const input = document.querySelector("#workdirInput"); input.value = ${JSON.stringify(A)}; input.dispatchEvent(new Event("input", { bubbles: true })); document.querySelector("#workdirPick").focus(); return document.activeElement.id; })()`
 );
 await evalJs(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); true`);
-check("焦点在「选择…」上按 Esc 也算落定，工作区跟着换根", await follow(A), await evalJs(crumb));
-check("Esc 之后目录签的弹层已收", await evalJs(`!document.querySelector(".chip-pop")`));
+await sleep(300);
+check(
+  "焦点在「选择…」上按 Esc 也算落定，工作区跟着换根",
+  (await evalJs(crumb)) === A && !(await evalJs(`!!document.querySelector(".chip-pop")`)),
+  await evalJs(`JSON.stringify({ crumb: ${crumb}, pop: !!document.querySelector(".chip-pop") })`)
+);
 
 // 三、点开一段绑了目录的对话：照常跟过去
 await evalJs(`document.querySelector('[data-conversation="甲一"] .history-open').click(); true`);
