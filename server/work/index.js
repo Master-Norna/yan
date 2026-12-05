@@ -15,6 +15,7 @@ const createArchive = require("./archive.js");
 const createFiles = require("./files.js");
 const createFind = require("./find.js");
 const createIntent = require("./intent.js");
+const createPreview = require("./preview.js");
 
 module.exports = function createWork({ archiveHome, workHome, storeRoot = () => "", toolEnv, playable, scratchBusy = () => false }) {
   // ---- 执事模式：给模型一个工作目录，能跑指令、读写文件 ----
@@ -256,8 +257,10 @@ module.exports = function createWork({ archiveHome, workHome, storeRoot = () => 
   // 文件、列与搜、图各一段，共用上面的落点、沙箱筛查与报错写法
   const work = { failed, resolveWorkdir, targetOf, missingHint, shownPath, strictBox, lockFile, storeRoot };
 
+  const preview = createPreview(work);
   return {
     workHome,
+    preview,
     SCRATCH_DIR,
     WORK_SHELL,
     shellRunning,
@@ -272,6 +275,7 @@ module.exports = function createWork({ archiveHome, workHome, storeRoot = () => 
       "POST /api/work/release": handleWorkRelease,
       "POST /api/work/check": handleWorkCheck,
       "POST /api/work/watch": handleWorkWatch,
+      ...preview.routes,
       ...createFiles(work),
       ...createFind(work),
       ...createIntent(work),

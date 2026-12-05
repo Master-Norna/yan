@@ -7,7 +7,8 @@
 let viewerRevision = 0,
   viewerSource = null,
   viewerReturnFocus = null,
-  viewerObjectUrls = [];
+  viewerObjectUrls = [],
+  viewerHtmlPreview = "";
 // 关了浮层，焦点交还给点开它的那一件；键盘移到那儿打开的才照旧露焦点框。鼠标点开的、哪怕按 Esc 关，也不露——
 // 浏览器见了按键就当键盘在那儿，正文里那一叠会以为有人移到上头，一直斜开着
 /** @param {Element|null} el */
@@ -21,9 +22,19 @@ function viewerBlobUrl(blob) {
   viewerObjectUrls.push(url);
   return url;
 }
+function closeWorkspaceHtmlPreview(id) {
+  void fetch("/api/work/html-preview/close", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id }),
+    keepalive: true
+  }).catch(() => {});
+}
 function revokeViewerUrls() {
   for (const url of viewerObjectUrls) URL.revokeObjectURL(url);
   viewerObjectUrls = [];
+  if (viewerHtmlPreview) closeWorkspaceHtmlPreview(viewerHtmlPreview);
+  viewerHtmlPreview = "";
 }
 /** 取一件东西的三种读法：直链（图、PDF、音视频交给浏览器）、正文、字节。
  * 卷宗与落了盘的附件都走桥接的同源地址——页面的 CSP 只许同源的框架与媒体，blob: 的 PDF 会被挡；
@@ -151,7 +162,7 @@ function placeViewer(host) {
 }
 /** @param {{file?:string, attachmentId?:string, skillDir?:string, skillPath?:string}} source 本机的一件 { file }，或 { attachmentId }，或技能里的一件
  * @param {"page"|"stage"} [host] 落在整页还是游目那一栏里
- * @param {boolean} [raw] @param {string|null} [draftText] HTML 草稿只换正文，图片仍相对原件 */
+ * @param {boolean} [raw] @param {string|null} [draftText] HTML 草稿的未保存正文：只换正文，图片与脚本仍相对原件 */
 async function openFileViewer(source, name = "", trigger = null, host = "page", raw = false, draftText = null) {
   const revision = ++viewerRevision;
   const viewer = $("#fileViewer");
@@ -180,9 +191,23 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
   if (host !== "stage") $("#fileViewerClose").focus();
   else if (fromViewer) stage.focus({ preventScroll: true });
   try {
-    const reader = await viewerReader(source, host === "stage" ? work.root : "", draftText);
-    if (revision !== viewerRevision) return;
-    const html = await fileViewerBody(reader, title, raw && (kind === "markdown" || kind === "html") ? "code" : kind, revision);
+    let html;
+    if (host === "stage" && !raw && kind === "html" && source.file && relInside(work.root, source.file)) {
+      // 浏览器以原目录为基址读网页；工作区不再先取出、解析或截断 HTML，也不给网页桥接权限。
+      const { id, url } = await bridge(
+        "/api/work/html-preview",
+        { workdir: work.root, path: source.file, draft: draftText },
+        AbortSignal.timeout(8000)
+      );
+      if (revision !== viewerRevision) return closeWorkspaceHtmlPreview(id);
+      viewerHtmlPreview = id;
+      html = `<iframe class="file-viewer-frame" data-work-html-preview sandbox="allow-scripts" src="${escapeHtml(url)}" title="${escapeHtml(title)}"></iframe>`;
+    } else {
+      // 其余 HTML 走共用的隔离预览：正文交给框架，图片由父页按原件目录取成 Blob 再递进去
+      const reader = await viewerReader(source, host === "stage" ? work.root : "", draftText);
+      if (revision !== viewerRevision) return;
+      html = await fileViewerBody(reader, title, raw && (kind === "markdown" || kind === "html") ? "code" : kind, revision);
+    }
     if (revision !== viewerRevision) return;
     delete stage._workDiffHtml;
     stage.innerHTML = html;
