@@ -784,9 +784,11 @@ function workRestorePosition(position) {
   stage.scrollTop = position.top;
   stage.scrollLeft = position.left;
 }
-async function workToggleEditor() {
+async function workToggleEditor(path = "") {
   const tab = work.tabs[work.active];
   if (!workCanEdit(tab)) return;
+  // 借看的回包可能迟到：只对点它时的那一份进编辑，期间切到了别处就作罢
+  if (path && slashed(tab.path) !== slashed(path)) return;
   const draft = workDrafts.get(tab.path);
   if (draft) {
     if (draft.saving) return;
@@ -2322,9 +2324,15 @@ function bindWork() {
     if (target.closest("[data-work-edit]")) return void workToggleEditor();
     const borrow = /** @type {HTMLElement|null} */ (target.closest("[data-work-edit-borrowed]"));
     if (borrow) {
-      // 借看的一份：显式开成页签（固定）再进编辑；不开页签就直接编辑，稿会挂在一张不存在的页签下
+      // 借看的一份：显式开成页签（固定）再进编辑；不开页签就直接编辑，稿会挂在一张不存在的页签下。
+      // 回包时核对原文件仍是当前页签：等待期间切到另一份，不能再对当时的活动页签进编辑
       const file = workBorrowedFile(work.tabs[work.active]);
-      if (file) void Promise.resolve(workOpenPath(file, borrow, true, false)).then(() => workToggleEditor());
+      if (file)
+        void Promise.resolve(workOpenPath(file, borrow, true, false)).then(() => {
+          const active = work.tabs[work.active];
+          if (!work.open || !active || active.diff || slashed(active.path) !== slashed(file)) return;
+          return workToggleEditor(file);
+        });
       return;
     }
     const raw = /** @type {HTMLElement|null} */ (target.closest("[data-work-raw]"));
