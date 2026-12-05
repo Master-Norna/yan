@@ -1,0 +1,209 @@
+// 工作区网页走浏览器原生加载：受信页面登记一份预览，沙箱只拿到该目录的临时只读地址。
+"use strict";
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { randomBytes } = require("node:crypto");
+const { fileMime, sendFile, jsonRoute, onResponseSettled } = require("../http.js");
+const { screenPath, screenStorePath } = require("../sandbox.js");
+const { resolveFile, pathIsInside, relPath } = require("./paths.js");
+
+const PREFIX = "/work-preview/",
+  ID = /^[a-f0-9]{32}$/,
+  MAX_PREVIEWS = 64,
+  IDLE_MS = 60 * 60 * 1000,
+  DRAFT_BYTES = 1024 * 1024;
+const TYPES = new Map([
+  [".html", "text/html"],
+  [".htm", "text/html"],
+  [".js", "text/javascript"],
+  [".mjs", "text/javascript"],
+  [".css", "text/css"],
+  [".woff", "font/woff"],
+  [".woff2", "font/woff2"],
+  [".ttf", "font/ttf"],
+  [".otf", "font/otf"],
+  [".wasm", "application/wasm"]
+]);
+function previewMime(file) {
+  const known = fileMime(file);
+  return (
+    TYPES.get(path.extname(file).toLowerCase()) ||
+    (/^(?:image|audio|video)\//.test(known) || /^(?:application\/json|text\/csv);/.test(known) ? known : null)
+  );
+}
+// 浏览器仍识别原件的 BOM 与页内 charset；没有声明的网页通常是 UTF-8，而不是浏览器的旧默认编码。
+async function htmlMime(handle) {
+  const bytes = Buffer.alloc(1024);
+  const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+  const head = bytes
+    .subarray(0, bytesRead)
+    .toString("latin1")
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  return /<meta[\t\n\f\r ][^>]*\bcharset\s*=/i.test(head) ? "text/html" : "text/html; charset=utf-8";
+}
+const isHtml = file => /\.html?$/i.test(file);
+const isShare = file => /^[\\/]{2}/.test(file);
+// 不暴露点目录、数据流、Windows 别名或设备。解码只做一次，解出的分隔符不能当作文件名。
+const visiblePart = name =>
+  name &&
+  !name.startsWith(".") &&
+  !/[/:\\\u0000-\u001f\u007f]/.test(name) &&
+  (process.platform !== "win32" || (!/[<>"|?*]|[ .]$/.test(name) && !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)));
+
+module.exports = function createWorkPreview({ resolveWorkdir, storeRoot }) {
+  const sessions = new Map();
+  function forget(id) {
+    clearTimeout(sessions.get(id)?.expiry);
+    sessions.delete(id);
+  }
+  async function fileIn(root, parts, isDraft) {
+    if (!parts.length || !parts.every(visiblePart) || screenPath(parts.join("/"))) return null;
+    const name = parts.at(-1),
+      type = previewMime(name);
+    if (!type) return null;
+    // 不跟子路径里的链接 / junction，尤其不能为了判断「是否在根内」而先碰链接指向的共享盘。
+    let target = root,
+      stat;
+    for (const [index, part] of parts.entries()) {
+      target = path.join(target, part);
+      const leaf = index === parts.length - 1;
+      stat = await fs.lstat(target).catch(error => {
+        if (leaf && isDraft && error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (leaf ? stat && !stat.isFile() : !stat.isDirectory()) return null;
+    }
+    const real = stat ? await fs.realpath(target) : path.join(await fs.realpath(path.dirname(target)), name),
+      relative = relPath(root, real),
+      storage = storeRoot(),
+      realStorage = storage && (await fs.realpath(storage).catch(() => storage));
+    if (
+      !pathIsInside(root, real) ||
+      !relative.split("/").every(visiblePart) ||
+      screenPath(relative) ||
+      screenStorePath(target, storage) ||
+      screenStorePath(real, realStorage)
+    )
+      return null;
+    return { real, stat, type };
+  }
+  const start = jsonRoute(
+    async (body, _req, res) => {
+      const root = resolveWorkdir(body.workdir),
+        file = resolveFile(body.path);
+      if (isShare(root) || !pathIsInside(root, file) || !isHtml(file)) throw Error("须是工作目录内的本机网页");
+      // 工作区根是人选的，允许它自身是链接；登记后以实际目录为根，不能随原来的链接改指向。
+      const realRoot = await fs.realpath(root);
+      if (isShare(realRoot) || realRoot === path.parse(realRoot).root) throw Error("不可预览此目录中的网页");
+      const parts = relPath(root, file).split("/");
+      const draft = body.draft;
+      if (draft != null && (typeof draft !== "string" || Buffer.byteLength(draft) > DRAFT_BYTES)) throw Error("网页草稿内容过大或无效");
+      if (!(await fileIn(realRoot, parts, typeof draft === "string"))) throw Error("网页不在可预览范围内");
+      const id = randomBytes(16).toString("hex"),
+        entry = parts.map(encodeURIComponent).join("/");
+      if (sessions.size >= MAX_PREVIEWS) forget(sessions.keys().next().value);
+      const expiry = setTimeout(() => forget(id), IDLE_MS).unref();
+      sessions.set(id, { root: realRoot, entry: parts.join("/"), draft, expiry });
+      onResponseSettled(res, finished => {
+        if (!finished) forget(id);
+      });
+      return { id, url: `${PREFIX}${id}/${entry}` };
+    },
+    undefined,
+    2 * DRAFT_BYTES
+  );
+
+  const close = jsonRoute(
+    body => {
+      if (ID.test(String(body.id || ""))) forget(body.id);
+      return { ok: true };
+    },
+    undefined,
+    1024
+  );
+
+  async function serve(req, res, urlPath) {
+    const notFound = () => {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      res.end("未找到预览文件");
+    };
+    if (req.method !== "GET" && req.method !== "HEAD") return notFound();
+    // URL 不作为普通页面直接打开；框内跳转与子资源仍按同一份只读目录取。
+    if (req.headers["sec-fetch-mode"] === "navigate" && req.headers["sec-fetch-dest"] !== "iframe") return notFound();
+    const [id, ...encoded] = urlPath.slice(PREFIX.length).split("/"),
+      session = ID.test(id) && sessions.get(id);
+    if (!session) return notFound();
+    const asset = `http://${req.headers.host}${PREFIX}${id}/`;
+    // 和 iframe 属性各设一道沙箱。能力 URL 不是浏览器同源授权；模块脚本与静态 fetch 仅在这个前缀内可跨源读取。
+    const policy = [
+      "sandbox allow-scripts",
+      "default-src 'none'",
+      `script-src ${asset} 'unsafe-inline' data: blob:`,
+      `style-src ${asset} 'unsafe-inline'`,
+      `img-src ${asset} data: blob:`,
+      `media-src ${asset} data: blob:`,
+      `font-src ${asset} data:`,
+      `connect-src ${asset}`,
+      "worker-src 'none'",
+      "frame-src about:",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-ancestors 'self'"
+    ].join("; ");
+    res.setHeader("Content-Security-Policy", policy);
+    res.setHeader("X-DNS-Prefetch-Control", "off");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    const parts = encoded.map(part => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        return "";
+      }
+    });
+    const isDraft = typeof session.draft === "string" && parts.join("/") === session.entry,
+      file = await fileIn(session.root, parts, isDraft).catch(() => null);
+    if (!file || sessions.get(id) !== session) return notFound();
+    session.expiry.refresh();
+    sessions.delete(id);
+    sessions.set(id, session);
+    if (isDraft) {
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Content-Length": Buffer.byteLength(session.draft)
+      });
+      return res.end(req.method === "HEAD" ? undefined : session.draft);
+    }
+    // 校验的是普通文件，再核打开的句柄确为那一件；发送不再重新按路径打开。
+    let handle;
+    try {
+      const { real, stat, type } = file;
+      handle = await fs.open(real, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+      const opened = await handle.stat();
+      if (
+        !opened.isFile() ||
+        opened.dev !== stat.dev ||
+        opened.ino !== stat.ino ||
+        (await fs.realpath(real)) !== real ||
+        sessions.get(id) !== session
+      )
+        return notFound();
+      // 原件按字节流出，不先按文本抽取；只看文件头给无编码声明的 HTML 一个 UTF-8 默认值。
+      const contentType = type === "text/html" ? await htmlMime(handle) : type;
+      const stream = handle;
+      handle = null; // sendFile 接手并关闭句柄
+      await sendFile(req, res, real, {
+        name: parts.at(-1),
+        handle: stream,
+        headers: { "Content-Type": contentType, "Cache-Control": "no-store", "Content-Security-Policy": policy }
+      });
+    } catch {
+      if (!res.headersSent) notFound();
+      else res.destroy();
+    } finally {
+      await handle?.close();
+    }
+  }
+  return { prefix: PREFIX, serve, routes: { "POST /api/work/html-preview": start, "POST /api/work/html-preview/close": close } };
+};

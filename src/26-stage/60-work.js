@@ -661,22 +661,6 @@ function workRenderNotebookEditor(tab, draft, trigger = null) {
   }
   workRestorePosition(workPositions.get(tab.path));
 }
-async function workRenderHtmlEditorPreview(tab, draft, trigger = null) {
-  const name = tab.path.split("/").pop(),
-    revision = ++viewerRevision,
-    reader = {
-      url: () => localFileUrl(tab.path),
-      text: async () => draft.text,
-      blob: async () => new Blob([draft.text], { type: "text/html" }),
-      extracted: "",
-      stamp: ""
-    };
-  const html = await fileViewerBody(reader, name, "html", revision);
-  if (!work.open || work.tabs[work.active] !== tab || workDrafts.get(tab.path) !== draft || tab.raw) return;
-  showInFileViewer(name, html, trigger, t("览"), "stage");
-  viewerSource = { file: tab.path };
-  $("#fileViewerOpen").classList.remove("hidden");
-}
 function workRenderEditor(tab, trigger = null) {
   const draft = workDrafts.get(tab.path);
   if (!draft) return;
@@ -754,7 +738,7 @@ function workRenderEditor(tab, trigger = null) {
     if (kind === "table") return workRenderTableEditor(tab, draft, trigger);
     if (kind === "markdown") return workRenderMarkdownEditor(tab, draft, trigger);
     if (ext === "ipynb") return workRenderNotebookEditor(tab, draft, trigger);
-    if (kind === "html") return void workRenderHtmlEditorPreview(tab, draft, trigger);
+    if (kind === "html") return void openFileViewer({ file: tab.path }, "", trigger, "stage", false, draft.text);
   }
   workRenderTextEditor(tab, draft, trigger);
 }

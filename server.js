@@ -419,6 +419,8 @@ async function dispatch(req, res) {
     // 检索要占用公网出口与无头浏览器，总线会让页面丢开普通连接——这些都不该由一个不相干的页面来花。
     if (urlPath.startsWith("/api/") && !trustedWorkRequest(req))
       return sendJson(res, 403, { error: "此页面无权调用本机桥接，请从桥接地址打开「言」" });
+    // 工作区网页的静态地址只认临时凭据；它不是可从沙箱调用的桥接 API。
+    if (urlPath.startsWith(WORK.preview.prefix)) return await WORK.preview.serve(req, res, urlPath);
     corsHeaders(req, res);
     if (req.method === "OPTIONS") {
       res.writeHead(204);
