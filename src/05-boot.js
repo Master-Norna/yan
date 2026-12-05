@@ -6,7 +6,10 @@
 /** @param {Conversation} conversation @param {Message} message */
 function restorePendingSupplements(conversation, message) {
   const pending = (message.steps || []).filter(
-    step => step.name === "user_note" && step.status === "running" && (step.note || step.quote?.text)
+    step =>
+      step.name === "user_note" &&
+      step.status === "running" &&
+      (step.note || step.quote?.text || step.attachments?.length)
   );
   if (!pending.length) return false;
   const ids = new Set(pending.map(step => step.id));
