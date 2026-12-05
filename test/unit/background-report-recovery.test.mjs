@@ -62,60 +62,75 @@ test("桥接回了：回报先落盘再寄，带上稳定投递号", async () =>
 function deliveryFixture() {
   const f = load([
     "resumeBackgroundReport",
+    "settleBackgroundReports",
+    `sent: () => window.__sent`,
     `setup: () => {
+      window.__sent = [];
       refreshSteps = () => {
         window.__painted = (window.__painted || 0) + 1;
       };
       window.__painted = 0;
+      mailReport = (_conversation, item) => window.__sent.push(item);
     }`
   ]);
-  const sub = { id: "sub-1", content: "", reasoning: "", steps: [], status: "streaming" },
-    step = {
-      id: "s1",
+  // 真实形状：后台指令是帮手跑的，回报记在帮手的内层 run_command 那一步上；外层 delegate 的 step 上没有 bg
+  const inner = {
+      id: "inner1",
       name: "run_command",
       status: "done",
       title: "echo hi",
+      scope: "sub-1",
       bg: {
         id: "bg1",
         key: "k",
         state: "done",
-        report: { text: "后台 bg1 结束：done", relay: { step: "s1", title: "bg1", ok: true, kind: "bg", delivery: "bg:s1" } }
+        report: { text: "后台 bg1 结束：done", relay: { step: "inner1", title: "bg1", ok: true, kind: "bg", delivery: "bg:inner1" } }
       }
     },
+    sub = { id: "sub-1", helper: "sub-1", content: "", reasoning: "", steps: [inner], status: "streaming" },
+    step = { id: "s1", name: "delegate", status: "interrupted", title: "helper", sub },
     host = { id: "a", role: "assistant", content: "", steps: [step] },
     conversation = { id: "c", messages: [host] },
     box = { queue: [], sub, host };
   f.setup();
-  return { f, conversation, box, step, host };
+  return { f, conversation, box, step, host, inner, sub };
 }
 
 test("刷新后手动续原趟：没寄出的后台回报补进这名帮手的收件口", () => {
-  const { f, conversation, box, step } = deliveryFixture();
+  const { f, conversation, box, step, sub } = deliveryFixture();
   f.resumeBackgroundReport(conversation, box, step);
   assert.equal(box.queue.length, 1, "只补这一份");
   assert.equal(box.queue[0].report, "后台 bg1 结束：done");
-  assert.equal(box.queue[0].relay.delivery, "bg:s1");
+  assert.equal(box.queue[0].relay.delivery, "bg:inner1");
   assert.equal(box.queue[0].note.name, "relay_note");
   assert.equal(box.queue[0].note.status, "running", "递上之前仍挂着待寄");
-  assert.ok((box.sub.steps || []).includes(box.queue[0].note), "行迹里落在帮手自己的时间线上");
+  assert.ok((sub.steps || []).includes(box.queue[0].note), "行迹里落在帮手自己的时间线上");
 });
 
-test("续上原趟：已经送到的、收件口里排着的都不重寄，没有副本的不凭空造", () => {
+test("续上原趟：已送达的、收件口里排着的都不重寄，没有副本的不凭空造", () => {
+  // 已送达：帮手内层已有同投递号的完成签（原先只看消息顶层，这一份会重复入队）
   const first = deliveryFixture();
-  // 已送达：对话里有一条同投递号的回报
-  first.conversation.messages.push({ id: "u", role: "user", content: "x", relay: [first.step.bg.report.relay] });
+  first.sub.steps.push({ id: "n1", name: "relay_note", status: "done", relay: { delivery: "bg:inner1" } });
   first.f.resumeBackgroundReport(first.conversation, first.box, first.step);
   assert.equal(first.box.queue.length, 0, "按投递号认过的不再寄第二回");
 
   const second = deliveryFixture();
-  second.box.queue.push({ report: "x", relay: { delivery: "bg:s1" } });
+  second.box.queue.push({ report: "x", relay: { delivery: "bg:inner1" } });
   second.f.resumeBackgroundReport(second.conversation, second.box, second.step);
   assert.equal(second.box.queue.length, 1, "同一份已在收件口里排着");
 
   const third = deliveryFixture();
-  delete third.step.bg.report;
+  delete third.inner.bg.report;
   third.f.resumeBackgroundReport(third.conversation, third.box, third.step);
   assert.equal(third.box.queue.length, 0, "没有副本就没有可补的");
+});
+
+test("开页时：帮手内层已有送达签的不再续递，记号清掉", () => {
+  const { f, conversation, inner, sub } = deliveryFixture();
+  sub.steps.push({ id: "n1", name: "relay_note", status: "done", relay: { delivery: "bg:inner1" } });
+  f.settleBackgroundReports(conversation);
+  assert.equal(f.sent().length, 0, "已经送到就不再寄");
+  assert.equal(inner.bg.report, undefined, "记号清掉");
 });
 
 test("开页时：还没送到的回报续递一次，已经送到的清掉记号不再寄", () => {

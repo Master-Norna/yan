@@ -68,6 +68,50 @@ test("帮手续写等待认领时换到另一段对话：仍用点续写时的�
   }
 });
 
+test("手动续上原帮手：内层后台回报在首轮递进，不转寄主答", async () => {
+  const seen = [],
+    f = helperFixture({
+      rounds: async (sub, history, run) => {
+        seen.push({
+          queue: run.inbox.queue.length,
+          report: history.some(message => message.role === "user" && String(message.content).includes("后台 bg1 结束"))
+        });
+        await untilStopped(sub, history, run);
+      }
+    });
+  // 刷新前那趟开的后台指令：回报落在帮手的内层 run_command 上，不是外层 delegate
+  f.old.sub.steps.push({
+    id: "inner1",
+    name: "run_command",
+    status: "done",
+    title: "echo hi",
+    scope: "sub-old",
+    bg: {
+      id: "bg1",
+      key: "k",
+      state: "done",
+      report: { text: "后台 bg1 结束：done", relay: { step: "inner1", title: "bg1", ok: true, kind: "bg", delivery: "bg:inner1" } }
+    }
+  });
+  await f.resumeHelpers(f.c, [f.old]);
+  for (let i = 0; i < 60 && !seen.length; i++) await tick();
+  try {
+    assert.equal(f.started.length, 1, "只开这一趟");
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].queue, 0, "开工前已递上，没在收件口里排到回合边界");
+    assert.equal(seen[0].report, true, "首轮就带着这份回报");
+    assert.equal(
+      f.old.sub.steps.filter(step => step.name === "relay_note" && step.relay?.delivery === "bg:inner1").length,
+      1,
+      "收件人的投递号只落一处"
+    );
+    assert.equal(f.reports.length, 0, "没有转寄主答");
+  } finally {
+    f.stopGeneration(f.c.id);
+    await tick();
+  }
+});
+
 test("帮手续派建立身份后才退役旧趟：旧续写入口不能再开第二个同名帮手", async () => {
   const f = helperFixture({ rounds: untilStopped }),
     next = { id: "next", name: "helper", arguments: "{}", status: "running" };

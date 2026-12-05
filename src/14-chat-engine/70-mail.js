@@ -90,6 +90,9 @@ function deliverInline(conversation, job, item) {
 function mailHelper(conversation, scope, item) {
   const box = (crews.get(conversation.id) || []).find(entry => entry.sub.id === scope);
   if (!box) return;
+  // 同一份回报可能从开页续递与手动续上两条路都来：收件口里排着的按投递号只留一份
+  const delivery = item.relay?.delivery;
+  if (delivery && box.queue.some(queued => queued.relay?.delivery === delivery)) return;
   box.queue.push({ ...item, note: postRelayNote(box.sub, item) });
   box.wake?.();
   refreshSteps(box.host);
