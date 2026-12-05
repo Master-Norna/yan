@@ -91,6 +91,17 @@ check("目录签落定后工作区跟着换到新目录", await follow(B), await
 await waitFor(`!!document.querySelector('[data-work-file$="/乙.md"]')`, 8000).catch(() => {});
 check("换过去后列的是新目录的件", await evalJs(`!!document.querySelector('[data-work-file$="/乙.md"]')`));
 
+// 二之二、收口不止回车一处：输入新目录后把焦点停在「选择…」上按 Esc，由全局关闭浮层收掉，
+// 也要走到同一个落定（早先漏了这一路，工作区停在旧根直到下次同步）
+await evalJs(`document.querySelector("#workdirChip").click(); true`);
+await waitFor(`!!document.querySelector("#workdirInput")`);
+await evalJs(
+  `(() => { const input = document.querySelector("#workdirInput"); input.value = ${JSON.stringify(A)}; input.dispatchEvent(new Event("input", { bubbles: true })); document.querySelector("#workdirPick").focus(); return document.activeElement.id; })()`
+);
+await evalJs(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); true`);
+check("焦点在「选择…」上按 Esc 也算落定，工作区跟着换根", await follow(A), await evalJs(crumb));
+check("Esc 之后目录签的弹层已收", await evalJs(`!document.querySelector(".chip-pop")`));
+
 // 三、点开一段绑了目录的对话：照常跟过去
 await evalJs(`document.querySelector('[data-conversation="甲一"] .history-open').click(); true`);
 check("点开绑定目录的对话，工作区跟过去", await follow(A));
