@@ -140,29 +140,49 @@ function workMoveCellCaret(target) {
 }
 // 可编辑格里的纯文本：浏览器把换行画成 <div>、<br> 这类块，textContent 会把它们连成一串，
 // 粘贴两行再保存就成了「第一行第二行」。按块与 <br> 还原成 \n，读写与序列化才和画面上看到的一致。
+// 末尾不能无条件裁：格里的数据本身就可能以换行结尾（CSV 里 "hello\n"），一裁就静默丢字；
+// 但粘完多行后浏览器常在末尾补一个空块，那一个是可编辑占位，不是用户多敲的一行。
 function workCellText(el) {
-  let out = "";
-  const line = () => {
-    if (out && !out.endsWith("\n")) out += "\n";
+  const lines = [];
+  let current = "",
+    tailEmptyBlock = false;
+  const isBlock = node => node.nodeType === 1 && ["div", "p", "li"].includes(node.nodeName.toLowerCase());
+  const inlineText = node => {
+    if (node.nodeType === 3) return node.nodeValue;
+    if (node.nodeType !== 1) return "";
+    if (node.nodeName.toLowerCase() === "br") return "\n";
+    let text = "";
+    for (const child of node.childNodes) text += inlineText(child);
+    return text;
   };
-  const walk = node => {
-    if (node.nodeType === 3) {
-      out += node.nodeValue;
-      return;
-    }
-    if (node.nodeType !== 1) return;
-    const tag = node.nodeName.toLowerCase();
-    if (tag === "br") {
-      out += "\n";
-      return;
-    }
-    const block = tag === "div" || tag === "p" || tag === "li";
-    if (block) line();
-    for (const child of node.childNodes) walk(child);
-    if (block) line();
+  const blockText = node => {
+    const children = [...node.childNodes];
+    // 空块里孤零零的 <br> 只是占位，不是一行内容
+    if (children.length === 1 && children[0].nodeName?.toLowerCase() === "br") return "";
+    let text = "";
+    for (const child of children) text += inlineText(child);
+    return text;
   };
-  walk(el);
-  return out.replace(/\n+$/, "");
+  for (const node of el.childNodes) {
+    if (isBlock(node)) {
+      if (current) {
+        lines.push(current);
+        current = "";
+      }
+      const text = blockText(node);
+      lines.push(text);
+      tailEmptyBlock = !text;
+    } else {
+      current += inlineText(node);
+      tailEmptyBlock = false;
+    }
+  }
+  if (current) lines.push(current);
+  // 末尾空块是浏览器补的可编辑占位，不是数据行；数据里的末尾换行在文本节点里（"\n"），不受影响
+  if (tailEmptyBlock && lines.length > 1) lines.pop();
+  const text = lines.join("\n");
+  // 只剩换行的：那是空格的占位（数据里的空行会作为文本节点的换行留下）
+  return text.replace(/\n/g, "") ? text : "";
 }
 function workBindTableGrid(table, { selector = "", allowNewline = false } = {}) {
   table.addEventListener("mousedown", event => {

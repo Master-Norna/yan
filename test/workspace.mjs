@@ -46,7 +46,7 @@ writeFileSync(`${ROOT}/.gitattributes`, "* text=auto eol=lf\n");
 writeFileSync(`${ROOT}/CustomConfig`, "alpha=1\n");
 writeFileSync(`${ROOT}/文档编辑.md`, "# 标题\n\n第一段说明。\n\n| 列名 | 数值 |\n| --- | --- |\n| 甲 | 10 |\n");
 writeFileSync(`${ROOT}/重复定义.md`, "[a]: /url\n[a]: /url2\n\n# 原标题\n");
-writeFileSync(`${ROOT}/数据表.csv`, '"品名",数量,备注\n藜麦,2,"原备注"\n燕麦,5,普通\n');
+writeFileSync(`${ROOT}/数据表.csv`, '"品名",数量,备注\n藜麦,2,"原备注"\n燕麦,5,普通\n换行,1,"hello\n"\n');
 writeFileSync(
   `${ROOT}/笔记本.ipynb`,
   JSON.stringify(
@@ -754,9 +754,9 @@ check(
     `(() => { const cell = document.querySelector('.work-table-cell[data-row="2"][data-col="2"]'); cell.focus(); cell.textContent = "甲,乙"; cell.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
   );
   await evalJs(`document.querySelector('[data-table-action="add-row"]').click(); true`);
-  await waitFor(`document.querySelectorAll(".work-table-editor tbody tr").length === 3`);
+  await waitFor(`document.querySelectorAll(".work-table-editor tbody tr").length === 4`);
   await evalJs(
-    `(() => { const cell = document.querySelector('.work-table-cell[data-row="3"][data-col="0"]'); cell.focus(); cell.textContent = "小米"; cell.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+    `(() => { const cell = document.querySelector('.work-table-cell[data-row="4"][data-col="0"]'); cell.focus(); cell.textContent = "小米"; cell.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
   );
   // 粘贴两行进一个格子：画面是两行，保存要按 CSV 的引号规则留下单元格内的换行
   await evalJs(
@@ -802,6 +802,38 @@ check(
       csvSaved.includes("小米,,") &&
       csvSaved.includes('"第一行\n第二行"'),
     csvSaved
+  );
+  // 数据本身以换行结尾的格子（"hello\n"）：只在格首加 X，保存后末尾换行仍要在
+  await evalJs(`document.querySelector('[data-work-raw="false"]').click(); true`);
+  await waitFor(`!!document.querySelector(".work-table-editor .work-table-cell")`);
+  await evalJs(`(() => {
+    const cell = document.querySelector('.work-table-cell[data-row="3"][data-col="2"]');
+    cell.focus();
+    const range = document.createRange();
+    range.setStart(cell.firstChild || cell, 0);
+    range.collapse(true);
+    const selection = document.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return cell.textContent;
+  })()`);
+  await send("Input.insertText", { text: "X" });
+  await waitFor(`document.querySelector('.work-table-cell[data-row="3"][data-col="2"]').textContent === "Xhello\\n"`);
+  // 浏览器给空格的占位（<br>）不该被当成一个空行写进文件
+  await evalJs(`(() => {
+    const cell = document.querySelector('.work-table-cell[data-row="4"][data-col="2"]');
+    cell.focus();
+    cell.innerHTML = "<br>";
+    cell.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  })()`);
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
+  const csvTrailing = readFileSync(`${ROOT}/数据表.csv`, "utf8");
+  check(
+    "CSV 数据里的末尾换行保留，浏览器的空占位不写进去",
+    csvTrailing.includes('换行,1,"Xhello\n"') && csvTrailing.includes("小米,,"),
+    csvTrailing
   );
 
   await evalJs(`document.querySelector('[data-work-file$="/笔记本.ipynb"]').click(); true`);
