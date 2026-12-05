@@ -139,6 +139,9 @@ function bridgeStale() {
 function handleBootstrap(req, res) {
   sendJson(res, 200, {
     version: APP_VERSION,
+    // 更新执行器据此认得「这一轮真正启动的桥接」：启动器（open / 言.exe）未必就是它
+    pid: process.pid,
+    startedAt: STARTED_AT,
     stale: bridgeStale(),
     bundle: createHash("sha1").update(currentBundler().scriptStamp()).digest("base64url").slice(0, 12),
     // store：存储根的位置，fresh 是这个根还没立起来（页面据此把旧数据迁进来）
