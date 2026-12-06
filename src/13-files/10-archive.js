@@ -361,10 +361,10 @@ async function cleanScratch(conversation) {
   }
 }
 async function addLibraryFiles(fileList, dir = libraryDir) {
-  await storeLibraryFiles(Array.from(fileList || []).map(file => ({ file, dir })));
+  await storeLibraryFiles({ items: Array.from(fileList || []).map(file => ({ file, dir })), root: archiveDir(), targetDir: dir });
 }
-/** @param {{ file: File, dir: string }[]} items @param {number} [folders] 一并建了几个夹（只为最后那句报数） */
-async function storeLibraryFiles(items, folders = 0, root = archiveDir()) {
+/** @param {{ items: { file: File, dir: string }[], root?: string, targetDir?: string, folders?: number }} options */
+async function storeLibraryFiles({ items, root = archiveDir(), targetDir = libraryDir, folders = 0 }) {
   let added = 0;
   for (const { file, dir } of items) {
     if (file.size > MAX_FILE_BYTES) {
@@ -379,8 +379,13 @@ async function storeLibraryFiles(items, folders = 0, root = archiveDir()) {
     }
   }
   await refreshArchive();
-  if (folders) toast(t`已收入 ${folders} 个夹、${added} 件`);
-  else if (added) toast(t`已收入 ${added} 件`);
+  // 完成时若已离开原卷宗或原目录，网格看不到这批改动，才报一次数。
+  if (view !== "library" || root !== archiveDir() || targetDir !== libraryDir) {
+    // 只建了夹没收入件（空夹、或者件全没过）时，别缀上「0 件」
+    if (folders && added) toast(t`已收入 ${folders} 个夹、${added} 件`);
+    else if (folders) toast(t`已收入 ${folders} 个夹`);
+    else if (added) toast(t`已收入 ${added} 件`);
+  }
 }
 // ---------- 拖进文件夹 ----------
 // 浏览器交来的 files 里，文件夹只是一个读不出内容的空条目：得在 drop 当下从 items 取出条目（过了这一刻就取不到了），再一层层往下走
@@ -422,7 +427,7 @@ async function addLibraryEntries(entries, targetDir = libraryDir) {
   } catch (error) {
     toast(t`文件夹未能收入：${String(/** @type {any} */ (error).message || error).slice(0, 80)}`);
   }
-  await storeLibraryFiles(items, folders, root);
+  await storeLibraryFiles({ items, root, targetDir, folders });
 }
 // 附件拖到明确的目录：复用收入原件的接口，同名另取名。
 async function saveDraggedAttachment(id, root = archiveDir()) {
@@ -436,10 +441,10 @@ async function saveDraggedAttachment(id, root = archiveDir()) {
   if (!body) return toast(t("附件原件已找不到"));
   try {
     const saved = await putArchiveFile(metadata.name, body, "", root);
-    if (root === archiveDir()) {
-      void refreshArchive();
-      toast(t`${saved.name} 已收入卷宗`);
-    } else toast(t`${saved.name} 已收入「${pathTail(root)}」`);
+    if (root !== archiveDir()) return toast(t`${saved.name} 已收入「${pathTail(root)}」`);
+    void refreshArchive();
+    // 收入的是卷宗根目录：卷宗页正列着根目录时不另说，格子里的新件已经在那儿了
+    if (view !== "library" || libraryDir) toast(t`${saved.name} 已收入卷宗`);
   } catch (error) {
     toast(t`收入失败：${String(error.message || error).slice(0, 80)}`);
   }

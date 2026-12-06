@@ -3,17 +3,18 @@ import assert from "node:assert/strict";
 import { load } from "./harness.mjs";
 
 test("目录拖入期间导航和更换卷宗根：整批目录和文件仍落在原处", async () => {
-  const requests = [];
+  const requests = [],
+    notices = [];
   let root = "original-root",
     release;
   const paused = new Promise(resolve => (release = resolve));
   const f = load([
     "addLibraryEntries",
     "navigate: dir => { libraryDir = dir; }",
-    `setup: (request, getRoot) => {
-      bridge = request; bridgeUpload = (route, head) => request(route, head); archiveDir = getRoot; libraryDir = 'original';
+    `setup: (request, getRoot, notices) => {
+      bridge = request; bridgeUpload = (route, head) => request(route, head); archiveDir = getRoot; libraryDir = 'original'; view = 'library';
       readFile = async file => file.data;
-      refreshArchive = async () => {}; toast = () => {};
+      refreshArchive = async () => {}; toast = message => notices.push(message);
     }`
   ]);
   f.setup(
@@ -22,7 +23,8 @@ test("目录拖入期间导航和更换卷宗根：整批目录和文件仍落�
       if (requests.length === 1) await paused;
       return { path: `${body.dir}/${body.name}` };
     },
-    () => root
+    () => root,
+    notices
   );
   const file = name => ({ name, isFile: true, file: ok => ok({ name, size: 1, data: "data:text/plain;base64,QQ==" }) });
   const folder = name => ({
@@ -43,6 +45,7 @@ test("目录拖入期间导航和更换卷宗根：整批目录和文件仍落�
   root = "new-root";
   release();
   await importing;
+  assert.deepEqual(notices, ["已收入 2 个夹、2 件"]);
   assert.deepEqual(
     requests.map(({ route, root, dir, name }) => ({ route, root, dir, name })),
     [
@@ -52,6 +55,21 @@ test("目录拖入期间导航和更换卷宗根：整批目录和文件仍落�
       { route: "/api/archive/put", root: "original-root", dir: "original/two", name: "child.txt" }
     ]
   );
+});
+
+test("卷宗收入完成时仍在目标目录：不重复报数", async () => {
+  const notices = [];
+  const f = load([
+    "addLibraryFiles",
+    `setup: notices => {
+      view = 'library'; libraryDir = 'target'; archiveDir = () => 'root';
+      bridgeUpload = async () => ({}); refreshArchive = async () => {};
+      toast = message => notices.push(message);
+    }`
+  ]);
+  f.setup(notices);
+  await f.addLibraryFiles([{ name: "a.txt", size: 1 }]);
+  assert.deepEqual(notices, []);
 });
 
 test("Markdown 的图原路取不到：同名的认最近一件，一样近的不猜", () => {
