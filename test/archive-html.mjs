@@ -14,6 +14,7 @@ writeFileSync(`${root}/共享.svg`, svg);
 writeFileSync(`${outside}/卷宗内.svg`, svg);
 const source = `<!doctype html><html><head><title>卷宗网页</title></head><body>
 <img src="./页%20图.svg?v=2"><img src="../共享.svg"><img src="../../其它图片/卷宗内.svg"><img src="../../../../越出卷宗.svg">
+<iframe src="./框内.html" width="200" height="60"></iframe>
 <script>
 Promise.all([...document.images].map(image => image.decode().then(() => image.naturalWidth, () => 0))).then(widths => {
   let isolated = false;
@@ -22,12 +23,30 @@ Promise.all([...document.images].map(image => image.decode().then(() => image.na
 });
 </script></body></html>`;
 writeFileSync(file, source);
+// 网页自己嵌的框：同一层里的子页也要载得进来。两处 CSP 都要松：frame-src 只认这一份前缀，
+// frame-ancestors 又因嵌入者是沙箱（来源不透明）连 'self' 与 '*' 都对不上。消息经 top 递到页面——
+// 它的 parent 是那一层预览，不是言。
+writeFileSync(
+  `${pages}/框内.html`,
+  `<!doctype html><html><head><title>框内页</title></head><body><img src="./页%20图.svg">
+<script>const tell = width => top.postMessage({ type: 'archive-html-frame', title: document.title, width }, '*');
+const image = document.querySelector('img');
+if (image.complete) tell(image.naturalWidth);
+else {
+  image.onload = () => tell(image.naturalWidth);
+  image.onerror = () => tell(0);
+}</script></body></html>`
+);
 const { send, evalJs, waitFor, close } = await connect();
 const query = selector => `document.querySelector(${JSON.stringify(selector)})`;
 try {
   await send("Page.navigate", { url: PAGE });
   await evalJs(`window.htmlChecks = []; addEventListener('message', e => {
-    if (e.source === document.querySelector('#fileViewerStage iframe')?.contentWindow && e.data?.type === 'archive-html-check') htmlChecks.push(e.data);
+    const type = e.data?.type;
+    if (type !== 'archive-html-check' && type !== 'archive-html-frame') return;
+    // 内层框的消息来自另一扇 window，只认类型；外层那条仍要认来源，免得别处的页混进来
+    if (type === 'archive-html-check' && e.source !== document.querySelector('#fileViewerStage iframe')?.contentWindow) return;
+    htmlChecks.push(e.data);
   }); true`);
   await waitFor(`typeof document.querySelector("#openLibrary")?.onclick === "function"`);
   await evalJs(`document.querySelector("#library").classList.contains("hidden") && document.querySelector("#openLibrary").click(); true`);
@@ -38,8 +57,8 @@ try {
   await click('[data-library-dir="网页样本"]');
   await click('[data-library-dir="网页样本/子页"]');
   await click('[data-library-disk="网页样本/子页/预览.html"]');
-  await waitFor(`window.htmlChecks.length > 0`, 8000);
-  const proof = await evalJs(`window.htmlChecks[0]`);
+  await waitFor(`window.htmlChecks.some(item => item.type === 'archive-html-check')`, 8000);
+  const proof = await evalJs(`window.htmlChecks.find(item => item.type === 'archive-html-check')`);
   check(
     "卷宗网页走原生预览，地址按卷宗根写全",
     /^\/work-preview\/[a-f0-9]{32}\/网页样本\/子页\/预览\.html$/.test(decodeURIComponent(proof.href)),
@@ -48,6 +67,9 @@ try {
   check("卷宗网页的同级、上一级与卷宗内的图都解码", String(proof.widths.slice(0, 3)) === "42,42,42", JSON.stringify(proof.widths));
   check("越出卷宗的图不载入", proof.widths[3] === 0, JSON.stringify(proof.widths));
   check("卷宗网页与父页隔离", proof.isolated && proof.title === "卷宗网页");
+  await waitFor(`window.htmlChecks.some(item => item.type === 'archive-html-frame')`, 8000);
+  const inner = await evalJs(`window.htmlChecks.find(item => item.type === 'archive-html-frame')`);
+  check("网页自己嵌的框也能载入，框里的相对资源照同一层取", inner.title === "框内页" && inner.width === 42, JSON.stringify(inner));
   await evalJs(`document.querySelector("#fileViewerClose").click(); true`);
   await sleep(600);
   const status = await evalJs(`fetch(${JSON.stringify(proof.href)}).then(r => r.status).catch(() => 0)`);

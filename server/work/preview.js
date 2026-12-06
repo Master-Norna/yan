@@ -142,6 +142,9 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot }) {
     if (!session) return notFound();
     const asset = `http://${req.headers.host}${PREFIX}${id}/`;
     // 和 iframe 属性各设一道沙箱。能力 URL 不是浏览器同源授权；模块脚本与静态 fetch 仅在这个前缀内可跨源读取。
+    // 不设 frame-ancestors：网页自己嵌的框是沙箱里的沙箱，嵌入者的来源已是不透明（"null"），'self' 与 '*' 都对不上，
+    // 连网页自己的子页都会被挡成「已阻止此内容」（不设即不限）。边界仍在地址里的 128 位随机数——拿到地址的一方
+    // 本就能整份读，见下面跨源那一节。
     const policy = [
       "sandbox allow-scripts",
       "default-src 'none'",
@@ -152,11 +155,13 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot }) {
       `font-src ${asset} data:`,
       `connect-src ${asset}`,
       "worker-src 'none'",
-      "frame-src about:",
+      // 网页自己嵌的框（同目录的子页、about:blank）：与图、样式、脚本同一条线，只认这一层。
+      // 早先只给 about:，本地作业页里 <iframe src="a.html" name="…"> 那种「点链接换框」的用法一律被拦，
+      // 浏览器里看得到、预览里却显示「已阻止此内容」，像是预览抽坏了。
+      `frame-src ${asset} about:`,
       "object-src 'none'",
       "base-uri 'none'",
-      "form-action 'none'",
-      "frame-ancestors 'self'"
+      "form-action 'none'"
     ].join("; ");
     res.setHeader("Content-Security-Policy", policy);
     res.setHeader("X-DNS-Prefetch-Control", "off");
