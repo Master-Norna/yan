@@ -511,7 +511,6 @@ async function placeLocalFile(source, key = draftKey(), name = "", sourceView = 
     persistDraft();
     if (view === "library") closeLibrary();
     else renderAttachments();
-    toast(t`${name} 已置于案上`);
     setTimeout(() => (currentConversation() ? $("#chatInput") : $("#welcomeInput")).focus(), 0);
   } catch (error) {
     toast(t`置入失败：${String(error.message || error).slice(0, 80)}`);
