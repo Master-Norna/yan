@@ -511,16 +511,16 @@ async function openIntentCard(conversation, trigger = null) {
     trigger,
     t("图")
   );
-  const revision = viewerRevision;
+  const revision = viewerRevision,
+    workdir = conversation.workdir;
   intentCard = null;
   try {
-    const { intent } = await readIntent(conversation),
-      now = {
-        ...(intents.get(conversation.id)?.now || {}),
-        ...(await intentPrints(conversation, intentSealedAnchors(intent), undefined, "round"))
-      };
-    if (revision !== viewerRevision) return;
-    noteIntentGlance(conversation, intent, now);
+    const { intent, version } = await readIntent(conversation);
+    if (revision !== viewerRevision || conversation.workdir !== workdir) return;
+    const prints = await intentPrints(conversation, intentSealedAnchors(intent), undefined, "round");
+    if (revision !== viewerRevision || conversation.workdir !== workdir) return;
+    const now = { ...intents.get(conversation.id)?.now, ...prints };
+    noteIntentGlance(conversation, intent, now, version);
     intentCard = { conversation, intent, now, selected: "", level: "", ink: false, past: !intentTally(intent, now).live, revision };
     paintIntentCard();
   } catch (error) {
