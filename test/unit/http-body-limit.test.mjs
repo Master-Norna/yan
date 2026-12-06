@@ -7,9 +7,11 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { createRequire } from "node:module";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import { readJson } from "../../server/http.js";
 
-const createChats = createRequire(import.meta.url)("../../server/chats.js");
 const createFiles = createRequire(import.meta.url)("../../server/work/files.js");
 const MB = 1024 * 1024;
 
@@ -29,20 +31,50 @@ test("默认上限 16 MB：常规大小照常解析，超过即拒", async () =>
   await assert.rejects(readJson(Readable.from([Buffer.alloc(16 * MB + 1, 0x20)])), /请求内容过大/);
 });
 
-test("存对话显式放宽：十几 MB 的对话照常落盘", async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "yan-body-chats-"));
-  const { routes } = createChats({ chatsHome: () => home });
-  const { post, close } = await serve(routes);
+test("正式桥接的存对话路由：十几 MB 的对话照常落盘", async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yan-body-chats-"))),
+    child = fork(fileURLToPath(new URL("../helpers/listening-bridge.cjs", import.meta.url)), [], {
+      env: { ...process.env, YAN_HOME: home, YAN_PORT: "0", YAN_BUILTIN_SKILLS: "" },
+      stdio: ["ignore", "ignore", "inherit", "ipc"]
+    }),
+    exited = once(child, "exit"),
+    signal = AbortSignal.timeout(10000),
+    listening = Promise.race([
+      once(child, "message", { signal }),
+      exited.then(([code]) => {
+        throw Error(`测试桥接早退：${code}`);
+      })
+    ]);
   try {
+    const [port] = await listening;
     const text = "x".repeat(17 * MB);
-    const body = JSON.stringify({ root: home, savedAt: Date.now(), conversation: { id: "big", title: "大对话", messages: [{ text }] } });
-    assert.ok(body.length > 16 * MB, "请求体须超过默认上限，才验得到显式放宽");
-    const response = await post("/api/chats/save", body);
-    const answer = await response.text();
-    assert.equal(response.status, 200, answer);
-    assert.ok(fs.statSync(path.join(home, JSON.parse(answer).file)).size > 16 * MB);
+    const body = JSON.stringify({
+      storeRoot: home,
+      savedAt: Date.now(),
+      conversation: { id: "big", title: "大对话", messages: [{ text }] }
+    });
+    assert.ok(Buffer.byteLength(body) > 16 * MB, "请求体须超过默认上限，才验得到显式放宽");
+    const saved = new Promise((resolve, reject) => {
+      // 桥接按配置的 YAN_PORT 验 Host；测试的实际端口由系统分配。
+      const req = http.request(
+        { port, host: "127.0.0.1", path: "/api/chats/save", method: "POST", headers: { Host: "127.0.0.1:0" }, signal },
+        res => {
+          let answer = "";
+          res.setEncoding("utf8");
+          res.on("data", chunk => (answer += chunk));
+          res.on("end", () => resolve({ status: res.statusCode, answer }));
+          res.on("error", reject);
+        }
+      );
+      req.on("error", reject);
+      req.end(body);
+    });
+    const { status, answer } = await saved;
+    assert.equal(status, 200, answer);
+    assert.ok(fs.statSync(path.join(home, "对话", JSON.parse(answer).file)).size > 16 * MB);
   } finally {
-    await close();
+    child.kill();
+    await exited;
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
