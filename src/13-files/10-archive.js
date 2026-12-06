@@ -507,7 +507,7 @@ async function placeLocalFile(source, key = draftKey(), name = "", sourceView = 
     if (!canPlaceAttachment(blob.size, targetAttachments())) return;
     const file = new File([blob], name, { type: blob.type || "" });
     if (!placeAttachment(key, await ingestFile(file))) return;
-    if (draftKey() !== key || view !== sourceView) return toast(t`${name} 已置于原对话的案上`);
+    if (draftKey() !== key || view !== sourceView) return toast(t`已置于原对话的案上：${name}`);
     persistDraft();
     if (view === "library") closeLibrary();
     else renderAttachments();

@@ -41,7 +41,7 @@ async function addFiles(fileList) {
   persistDraft();
   renderAttachments();
   // 换了对话，案上的变化才真的不在眼前；只是开了卷宗面板，回对话案上就在，不必说
-  if (added && draftKey() !== key) toast(t`已置于原对话的案上：${added} 件附件`);
+  if (added && draftKey() !== key) toast(t`已置于原对话的案上：${added} 件`);
 }
 // 读好的一件放上案：案上（pendingAttachments）此刻若已换成别段的草稿，就记进原来那段的草稿里，回去时还在
 function placeAttachment(key, file) {

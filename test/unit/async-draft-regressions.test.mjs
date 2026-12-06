@@ -122,7 +122,7 @@ for (const away of [false, true])
     if (away) f.switchAway();
     gate.resolve();
     await adding;
-    assert.deepEqual(notices, away ? ["已置于原对话的案上：2 件附件"] : []);
+    assert.deepEqual(notices, away ? ["已置于原对话的案上：2 件"] : []);
   });
 
 test("附件读完时只开了卷宗面板：不报「原对话」，件仍在案上", async () => {
