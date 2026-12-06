@@ -198,7 +198,14 @@ function bindEvents() {
   // beforeunload 比 pagehide 早，给 IndexedDB 事务多一点提交时间；pagehide 仍兜住不派 beforeunload 的移动端 / 缓存路径。
   // flushOnUnload 自身幂等，不会因为两者都到而重复写。
   window.addEventListener("beforeunload", flushPageState);
-  window.addEventListener("pagehide", flushPageState);
+  window.addEventListener("pagehide", event => {
+    // beforeunload 可能被取消；进往返缓存也要保留当前预览。页面真要卸载时才撤销。
+    if (!event.persisted) {
+      viewerRevision++; // 已发出的预览若随后才回包，沿换件时的旧回包路径撤销
+      revokeViewerUrls();
+    }
+    flushPageState();
+  });
   // 从前进 / 后退缓存回来仍是同一份 JS 状态：允许它在下一次离页时再次落盘。
   window.addEventListener("pageshow", event => {
     if (event.persisted) {

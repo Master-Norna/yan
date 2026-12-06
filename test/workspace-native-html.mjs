@@ -201,6 +201,30 @@ ${padding}<p id="tail">${tail}</p></body></html>`;
   bigUrl.pathname = bigUrl.pathname.replace(/[^/]+$/, encodeURIComponent("大视频.mp4"));
   const bigHead = await fetch(bigUrl, { method: "HEAD" });
   check("超过单件上限的文件不由预览提供", bigHead.status === 404, bigHead.status);
+
+  // 观察正常页面生命周期中的撤销请求；让请求照常发到本机测试桥接，不打印临时地址。
+  const closeBeforeUnload = await evalJs(`(() => {
+    const fetchBefore = window.fetch;
+    window.previewCloses = [];
+    window.fetch = async (url, init) => {
+      const close = url === "/api/work/html-preview/close";
+      if (close) previewCloses.push({ keepalive: init.keepalive, status: 0 });
+      const response = await fetchBefore(url, init);
+      if (close) previewCloses.at(-1).status = response.status;
+      return response;
+    };
+    window.dispatchEvent(new Event("beforeunload"));
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    return previewCloses.length;
+  })()`);
+  check("可能取消的离页与进入往返缓存不撤销预览", closeBeforeUnload === 0, closeBeforeUnload);
+  const closeOnPagehide = await evalJs(`(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide"));
+    window.dispatchEvent(new PageTransitionEvent("pagehide"));
+    return previewCloses.length === 1 && previewCloses[0].keepalive === true;
+  })()`);
+  check("真正离页只发送一次 keepalive 撤销请求", closeOnPagehide === true);
+  if (closeOnPagehide) await waitFor("previewCloses[0].status === 200");
 } finally {
   browser?.close();
   unrelated.closeAllConnections();
