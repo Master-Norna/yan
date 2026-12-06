@@ -361,7 +361,11 @@ async function cleanScratch(conversation) {
   }
 }
 async function addLibraryFiles(fileList, dir = libraryDir) {
-  await storeLibraryFiles(Array.from(fileList || []).map(file => ({ file, dir })), archiveDir(), dir);
+  await storeLibraryFiles(
+    Array.from(fileList || []).map(file => ({ file, dir })),
+    archiveDir(),
+    dir
+  );
 }
 /** @param {{ file: File, dir: string }[]} items */
 async function storeLibraryFiles(items, root = archiveDir(), targetDir = libraryDir, folders = 0) {
