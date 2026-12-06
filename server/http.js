@@ -15,7 +15,9 @@ function sendJson(res, status, data) {
   });
   res.end(body);
 }
-function readJson(req, limit = 128 * 1024 * 1024) {
+// 请求体上限默认 16 MB：桥接就在本机，绝大多数接口带的是几句交代，整份读进内存再 JSON.parse 的那一下是同步的，
+// 上限越大越容易被一份离谱的请求体卡住事件循环。确需大载荷的路由（存对话、写文件）在注册时显式放宽。
+function readJson(req, limit = 16 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -45,7 +47,7 @@ function errorText(error, limit = 500) {
   return String(error?.message || error).slice(0, limit);
 }
 // 接口的常见形状：读请求体，办完回 200 与结果；中途抛错就回 400，那句话由 describe 定（各模块的前缀、截断长度不同）。
-// handle(body, req, res) 返回的值即响应；自己写了响应（别的状态码、流）就返回 undefined；limit 是请求体上限，缺省同 readJson
+// handle(body, req, res) 返回的值即响应；自己写了响应（别的状态码、流）就返回 undefined；limit 是请求体上限，缺省同 readJson（16 MB）
 // 对方在响应写出之前走了（页面点停止、断线；走总线时是 BusResponse 被 destroy）：接口据此放弃还没开始的事，如排队等锁
 function requestSignal(res) {
   const abort = new AbortController();

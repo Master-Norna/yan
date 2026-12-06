@@ -46,7 +46,7 @@ module.exports = function createFiles(work) {
       throw error;
     }
   }
-  const handleWorkWrite = jsonRoute(async (body, req, res) => {
+  const writeHandler = async (body, req, res) => {
     // 页面停了就别再动文件：排队等锁时停下，锁到手也不写（见 locks.js）
     const signal = requestSignal(res);
     const workdir = resolveWorkdir(body.workdir),
@@ -163,7 +163,9 @@ module.exports = function createFiles(work) {
     } finally {
       release();
     }
-  }, failed);
+  };
+  // 写入的正文本身限 32 MB，整份 JSON 还要多一层转义，请求体放宽到 64 MB；其余接口沿用默认的 16 MB。
+  const handleWorkWrite = jsonRoute(writeHandler, failed, 64 * 1024 * 1024);
   const handleWorkRead = jsonRoute(async body => {
     const workdir = resolveWorkdir(body.workdir),
       file = await targetOf(workdir, body);
@@ -200,7 +202,7 @@ module.exports = function createFiles(work) {
     };
   }, failed);
   // ---- edit_file：精确文本替换。old 必须在文件里唯一出现（或显式 replace_all）；文件是 CRLF 时把片段的换行也换成 CRLF 再匹配
-  const handleWorkEdit = jsonRoute(async (body, req, res) => {
+  const editHandler = async (body, req, res) => {
     // 页面停了就别再动文件：排队等锁时停下，锁到手也不写（见 locks.js）
     const signal = requestSignal(res);
     const workdir = resolveWorkdir(body.workdir),
@@ -279,7 +281,9 @@ module.exports = function createFiles(work) {
     } finally {
       release();
     }
-  }, failed);
+  };
+  // 改出来的正文可以长到 32 MB，new 可能就有这么大，请求体同样放宽到 64 MB。
+  const handleWorkEdit = jsonRoute(editHandler, failed, 64 * 1024 * 1024);
   // ---- download_file：把网上的文件存到文件工具允许的落点，缺省是工作目录。地址门禁与 http_request 同一套（本机回环放行，
   // 内网按页面给的档位：问而后行不碰，审而后行审准了带 allowPrivate；见 server/web.js 的 assertPublicUrl）；path 给目录或省略时按网址里的文件名存，
   // 已有同名文件就加 (2)；最多 64 MB
