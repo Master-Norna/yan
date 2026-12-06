@@ -350,7 +350,6 @@ test("标疑步骤审查失败不能当作准许", async () => {
     "reviewGate",
     `setup: () => {
       askReviewer = async () => { throw Error("offline"); };
-      dutyFailed = () => {};
       Object.assign(PROMPTS, { review: { denied: "{{why}}" } });
     }`
   ]);
