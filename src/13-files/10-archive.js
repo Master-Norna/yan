@@ -361,14 +361,10 @@ async function cleanScratch(conversation) {
   }
 }
 async function addLibraryFiles(fileList, dir = libraryDir) {
-  await storeLibraryFiles(
-    Array.from(fileList || []).map(file => ({ file, dir })),
-    archiveDir(),
-    dir
-  );
+  await storeLibraryFiles({ items: Array.from(fileList || []).map(file => ({ file, dir })), root: archiveDir(), targetDir: dir });
 }
-/** @param {{ file: File, dir: string }[]} items */
-async function storeLibraryFiles(items, root = archiveDir(), targetDir = libraryDir, folders = 0) {
+/** @param {{ items: { file: File, dir: string }[], root?: string, targetDir?: string, folders?: number }} options */
+async function storeLibraryFiles({ items, root = archiveDir(), targetDir = libraryDir, folders = 0 }) {
   let added = 0;
   for (const { file, dir } of items) {
     if (file.size > MAX_FILE_BYTES) {
@@ -431,7 +427,7 @@ async function addLibraryEntries(entries, targetDir = libraryDir) {
   } catch (error) {
     toast(t`文件夹未能收入：${String(/** @type {any} */ (error).message || error).slice(0, 80)}`);
   }
-  await storeLibraryFiles(items, root, targetDir, folders);
+  await storeLibraryFiles({ items, root, targetDir, folders });
 }
 // 附件拖到明确的目录：复用收入原件的接口，同名另取名。
 async function saveDraggedAttachment(id, root = archiveDir()) {
