@@ -8,7 +8,7 @@ const INTENT_GLANCE_ORDER = ["holds", "assumed", "premised", "stale", "waiting",
 /** @type {Map<string, { intent: Intent, now: IntentPrints, version?: string }>} 目录 → 最近见到的图 */
 const intentGlances = new Map();
 /** 快照是不是同一版图：有版本比版本，旧记录没有就退回对象 @param {{intent: Intent, version?: string}} shown @param {Intent} intent @param {string} version */
-const sameIntentGlance = (shown, intent, version) => (version ? shown.version === version : shown.intent === intent);
+const sameIntentGlance = (shown, intent, version) => (version || shown.version ? shown.version === version : shown.intent === intent);
 /** @type {Set<string>} 正在现读的目录 */
 const intentGlancing = new Set();
 /** @param {Conversation|null|undefined} conversation */
@@ -28,13 +28,15 @@ function noteIntentGlance(conversation, intent, now, version = "") {
 }
 /** @param {Conversation} conversation */
 async function glanceIntent(conversation) {
-  const key = glanceKey(conversation);
+  const workdir = conversation.workdir,
+    key = glanceKey(conversation);
   if (!key || intentGlancing.has(key)) return;
   intentGlancing.add(key);
   try {
-    const { intent } = await readIntent(conversation),
-      now = await intentPrints(conversation, intentSealedAnchors(intent), undefined, "round");
-    if (!intentGlances.has(key)) noteIntentGlance(conversation, intent, now);
+    const { intent, version } = await readIntent(conversation);
+    if (conversation.workdir !== workdir) return;
+    const now = await intentPrints(conversation, intentSealedAnchors(intent), undefined, "round");
+    if (conversation.workdir === workdir && !intentGlances.has(key)) noteIntentGlance(conversation, intent, now, version);
   } catch {
     // 桥接不在、目录读不了：这回不显，下次画题下时再试
   } finally {

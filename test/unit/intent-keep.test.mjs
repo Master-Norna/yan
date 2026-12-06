@@ -7,7 +7,7 @@ const TEST_KEY = "test:node check.js";
 const win = { YAN_PROMPTS: {} };
 new Function("window", readFileSync(new URL("../../prompts/work.js", import.meta.url), "utf8"))(win);
 
-function runtime() {
+function runtime({ fileKeep = false, version = "1" } = {}) {
   const f = load([
     "asIntent",
     "applyIntentOps",
@@ -16,13 +16,16 @@ function runtime() {
     "intentRound",
     "intentGate",
     "intentSettleKeeps",
+    "openIntentCard",
+    "glanceIntent",
     "keepIntent",
     "intents",
     "glance: c => intentGlances.get(glanceKey(c))",
+    "forgetGlance: c => intentGlances.delete(glanceKey(c))",
     `setup: (request, prompts) => {
       bridge = request; Object.assign(PROMPTS, prompts);
       workScope = c => ({ workdir: c.workdir }); commandPolicyOf = () => 'auto';
-      currentConversation = () => null; refreshSteps = saveStoreSoon = () => {};
+      currentConversation = () => null; refreshSteps = saveStoreSoon = showInFileViewer = paintIntentCard = () => {};
     }`
   ]);
   const conversation = { id: "c1", workdir: "E:/isolated" },
@@ -30,27 +33,32 @@ function runtime() {
       f.asIntent(null),
       [
         { id: "上线", claim: "能部署", check: "可访问", root: true, anchors: ["file:a.txt"], state: "done" },
-        { id: "测过", claim: "测试要过", check: "退出码 0", keep: true, anchors: [TEST_KEY], state: "done" }
+        { id: "测过", claim: "测试要过", check: "退出码 0", keep: true, anchors: [TEST_KEY], state: "done" },
+        ...(fileKeep ? [{ id: "资料", claim: "保留说明", check: "可读", keep: true, anchors: ["file:a.txt"], state: "done" }] : [])
       ],
       { prints: { "file:a.txt": "original", [TEST_KEY]: "过" }, ask: "收尾前测试要过" }
     ),
     commands = [];
   let filePrint = "original",
     exitCode = 0,
-    pending = null;
+    pending = null,
+    disk = { data: intent, version };
   f.setup(async (url, body) => {
-    if (url === "/api/work/intent") return { data: intent, version: "1" };
+    if (url === "/api/work/intent") return disk;
     if (url === "/api/work/prints") return { prints: { "a.txt": filePrint } };
     assert.equal(url, "/api/work/run");
     commands.push(body.command);
-    return pending ? await pending : { exitCode };
+    const result = pending;
+    pending = null;
+    return result || { exitCode };
   }, win.YAN_PROMPTS);
-  f.keepIntent(conversation, intent, { "file:a.txt": filePrint, [TEST_KEY]: "过" });
+  f.keepIntent(conversation, intent, { "file:a.txt": filePrint, [TEST_KEY]: "过" }, version);
   return {
     ...f,
     conversation,
     intent,
     commands,
+    setDisk: (data, version) => (disk = { data, version }),
     change: (print, code) => {
       filePrint = print;
       exitCode = code;
@@ -148,7 +156,7 @@ for (const change of ["同一对话换新图", "同目录另一对话换新图",
     else {
       const next = structuredClone(f.intent);
       next.nodes["上线"].claim = "新的交付目标";
-      f.keepIntent(change === "同一对话换新图" ? c : { ...c, id: "c2" }, next, { [TEST_KEY]: "不过" });
+      f.keepIntent(change === "同一对话换新图" ? c : { ...c, id: "c2" }, next, { [TEST_KEY]: "不过" }, "2");
     }
     const shown = f.glance(c);
     resolve({ exitCode: 0 });
@@ -157,6 +165,137 @@ for (const change of ["同一对话换新图", "同目录另一对话换新图",
     if (change === "对话改绑目录") assert.equal(f.glance({ ...c, workdir: "E:/isolated" }), before);
     else assert.equal(f.glance(c).intent.nodes["上线"].claim, "新的交付目标");
   });
+
+test("书眉首次现读：记图文件版本，只取文件指纹，不重跑测试", async () => {
+  const f = runtime({ fileKeep: true }),
+    c = f.conversation;
+  f.forgetGlance(c);
+  await f.glanceIntent(c);
+  assert.equal(f.glance(c).version, "1");
+  assert.deepEqual(f.glance(c).now, { "file:a.txt": "original" });
+  assert.deepEqual(f.commands, []);
+});
+
+// 只让虚构的测试退出码迟到；不执行指令，也不走动手前的钩子。
+for (const [phase, refresh] of [
+  ["收尾复查", (f, c) => f.intentGate(c, { steps: [{ name: "write_file", status: "done" }] }, f.intentWatch(c))],
+  ["收工补查", (f, c) => f.intentSettleKeeps(c)]
+]) {
+  test(`${phase}：打开图卡同版本重读，迟到的测试转绿不盖掉新文件指纹`, async () => {
+    const f = runtime({ fileKeep: true }),
+      c = f.conversation;
+    f.keepIntent(c, f.intent, { "file:a.txt": "original", [TEST_KEY]: "不过" }, "1");
+    const resolve = f.defer(),
+      refreshing = refresh(f, c);
+    assert.deepEqual(f.commands, ["node check.js"]);
+    const held = f.intents.get(c.id),
+      live = { ...held, intent: f.asIntent(f.intent) };
+    f.intents.set(c.id, live);
+    f.change("changed", 0);
+    await f.openIntentCard(c);
+    assert.notEqual(f.glance(c).intent, held.intent, "图卡确实重读了一份新对象");
+    assert.equal(f.glance(c).now["file:a.txt"], "changed");
+    resolve({ exitCode: 0 });
+    await refreshing;
+    assert.equal(f.intents.get(c.id), live);
+    assert.equal(live.now[TEST_KEY], "过", "把结果写进当前对话记录，不写回起跑时的对象");
+    assert.equal(held.now[TEST_KEY], "不过");
+    assert.equal(f.glance(c).now[TEST_KEY], "过");
+    assert.equal(f.glance(c).now["file:a.txt"], "changed");
+  });
+
+  test(`${phase}：没有版本但还是原记录，测试转绿照常更新`, async () => {
+    const f = runtime({ version: "" }),
+      c = f.conversation;
+    f.keepIntent(c, f.intent, { "file:a.txt": "original", [TEST_KEY]: "不过" });
+    const held = f.intents.get(c.id);
+    await refresh(f, c);
+    assert.equal(f.intents.get(c.id), held);
+    assert.equal(held.now[TEST_KEY], "过");
+    assert.equal(f.glance(c).now[TEST_KEY], "过");
+  });
+
+  for (const change of ["无版本的记录被替换", "同一对话换新版本", "同版本已有较新的测试指纹", "同目录已有较新的测试指纹", "对话改绑目录"])
+    test(`${phase}：${change}，迟到结果不覆盖当前记录`, async () => {
+      const version = change === "无版本的记录被替换" ? "" : "1",
+        f = runtime({ version }),
+        c = f.conversation,
+        stale = { "file:a.txt": "original", [TEST_KEY]: "不过" };
+      f.keepIntent(c, f.intent, stale, version);
+      const resolve = f.defer(),
+        refreshing = refresh(f, c);
+      assert.deepEqual(f.commands, ["node check.js"]);
+      if (change === "对话改绑目录") c.workdir = "E:/another";
+      else if (change === "同版本已有较新的测试指纹" || change === "同目录已有较新的测试指纹") {
+        f.keepIntent(
+          change === "同目录已有较新的测试指纹" ? { ...c, id: "c2" } : c,
+          f.asIntent(f.intent),
+          { ...stale, [TEST_KEY]: "过" },
+          "1"
+        );
+      } else if (change === "同一对话换新版本") {
+        f.keepIntent(c, f.asIntent(f.intent), stale, "2");
+      } else f.intents.set(c.id, { ...f.intents.get(c.id), intent: f.asIntent(f.intent) });
+      const live = f.intents.get(c.id),
+        now = live.now,
+        original = { ...c, workdir: "E:/isolated" },
+        shown = f.glance(original);
+      // 先前本就是「不过」，这里只观测状态不回滚，不引出新的收尾对照。
+      resolve({ exitCode: change.includes("较新的测试指纹") ? 1 : 0 });
+      await refreshing;
+      assert.equal(f.intents.get(c.id), live);
+      if (phase === "收尾复查" && change === "同目录已有较新的测试指纹") assert.deepEqual(live.now, now);
+      else assert.equal(live.now, now);
+      assert.equal(f.glance(original), shown);
+      if (change === "对话改绑目录") assert.equal(f.glance(c), undefined);
+    });
+}
+
+for (const when of ["动手前", "测试在途时"])
+  test(`收尾复查：同目录另一对话${when}换新版图，仍记本答的测试失败，不覆盖书眉`, async () => {
+    const f = runtime(),
+      c = f.conversation,
+      other = { ...c, id: "c2" },
+      watch = f.intentWatch(c),
+      answer = { content: "已完成", steps: [{ name: "write_file", status: "done" }] };
+    const showNew = () => f.keepIntent(other, f.asIntent(f.intent), { [TEST_KEY]: "过" }, "2");
+    if (when === "动手前") showNew();
+    const resolve = f.defer(),
+      gating = f.intentGate(c, answer, watch);
+    assert.deepEqual(f.commands, ["node check.js"], "书眉摆的是别版，也得跑本答的测试");
+    if (when === "测试在途时") showNew();
+    const shown = f.glance(other);
+    resolve({ exitCode: 1 });
+    assert.ok(await gating, "测试失败仍走收尾对照");
+    assert.equal(watch.bounces.get("测过"), 1);
+    assert.equal(f.intents.get(c.id).now[TEST_KEY], "不过");
+    assert.equal(f.glance(c), shown);
+    assert.equal(shown.version, "2");
+    assert.equal(shown.now[TEST_KEY], "过");
+    assert.deepEqual(f.commands, ["node check.js"], "只跑一次本答同版本的测试");
+  });
+
+test("收尾对照重读到磁盘新版本：不把上一版的测试结果沿用过去", async () => {
+  const f = runtime(),
+    c = f.conversation,
+    watch = f.intentWatch(c),
+    answer = { content: "已完成", steps: [{ name: "write_file", status: "done" }] },
+    resolve = f.defer(),
+    gating = f.intentGate(c, answer, watch);
+  assert.deepEqual(f.commands, ["node check.js"]);
+  const next = f.asIntent(f.intent);
+  next.nodes["上线"].claim = "另一版目标";
+  f.setDisk(next, "2");
+  f.keepIntent({ ...c, id: "c2" }, next, { [TEST_KEY]: "过" }, "2");
+  const shown = f.glance(c);
+  resolve({ exitCode: 1 });
+  assert.ok(await gating);
+  assert.equal(watch.bounces.get("测过"), 1, "上一版上观察到的回归仍记一笔");
+  assert.deepEqual(f.commands, ["node check.js", "node check.js"], "新版本重新验证，使用新结果");
+  assert.equal(f.intents.get(c.id).version, "2");
+  assert.equal(f.intents.get(c.id).now[TEST_KEY], "过");
+  assert.equal(f.glance(c), shown);
+});
 
 // 守的钩子：写了 on 的守，对得上的那一步动手前先跑它挂的测试；平时不取它的指纹，收尾时也不重查
 function hookRuntime({
