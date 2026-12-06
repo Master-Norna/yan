@@ -361,10 +361,11 @@ async function cleanScratch(conversation) {
   }
 }
 async function addLibraryFiles(fileList, dir = libraryDir) {
-  await storeLibraryFiles(Array.from(fileList || []).map(file => ({ file, dir })));
+  await storeLibraryFiles(Array.from(fileList || []).map(file => ({ file, dir })), archiveDir(), dir);
 }
 /** @param {{ file: File, dir: string }[]} items */
-async function storeLibraryFiles(items, root = archiveDir()) {
+async function storeLibraryFiles(items, root = archiveDir(), targetDir = libraryDir, folders = 0) {
+  let added = 0;
   for (const { file, dir } of items) {
     if (file.size > MAX_FILE_BYTES) {
       toast(t`${file.name} 超过 ${limitLabel(MAX_FILE_BYTES)}，未收入`);
@@ -372,11 +373,17 @@ async function storeLibraryFiles(items, root = archiveDir()) {
     }
     try {
       await putArchiveFile(file.name, file, dir, root);
+      added += 1;
     } catch (error) {
       toast(t`${file.name} 收入失败：${String(error.message || error).slice(0, 60)}`);
     }
   }
   await refreshArchive();
+  // 完成时若已离开原卷宗或原目录，网格看不到这批改动，才报一次数。
+  if (view !== "library" || root !== archiveDir() || targetDir !== libraryDir) {
+    if (folders) toast(t`已收入 ${folders} 个夹、${added} 件`);
+    else if (added) toast(t`已收入 ${added} 件`);
+  }
 }
 // ---------- 拖进文件夹 ----------
 // 浏览器交来的 files 里，文件夹只是一个读不出内容的空条目：得在 drop 当下从 items 取出条目（过了这一刻就取不到了），再一层层往下走
@@ -405,10 +412,12 @@ async function addLibraryEntries(entries, targetDir = libraryDir) {
   const root = archiveDir();
   /** @type {{ file: File, dir: string }[]} */
   const items = [];
+  let folders = 0;
   const walk = async (/** @type {FileSystemEntry} */ entry, /** @type {string} */ dir) => {
     if (entry.name.startsWith(".")) return;
     if (entry.isFile) return void items.push({ file: await entryFile(/** @type {FileSystemFileEntry} */ (entry)), dir });
     const made = await bridge("/api/archive/mkdir", { root, dir, name: entry.name }, AbortSignal.timeout(20000));
+    folders += 1;
     for (const child of await folderChildren(/** @type {FileSystemDirectoryEntry} */ (entry))) await walk(child, made.path);
   };
   try {
@@ -416,7 +425,7 @@ async function addLibraryEntries(entries, targetDir = libraryDir) {
   } catch (error) {
     toast(t`文件夹未能收入：${String(/** @type {any} */ (error).message || error).slice(0, 80)}`);
   }
-  await storeLibraryFiles(items, root);
+  await storeLibraryFiles(items, root, targetDir, folders);
 }
 // 附件拖到明确的目录：复用收入原件的接口，同名另取名。
 async function saveDraggedAttachment(id, root = archiveDir()) {
