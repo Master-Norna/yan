@@ -25,7 +25,6 @@ Promise.all([...document.images].map(image => image.decode().then(() => image.na
 writeFileSync(file, source);
 // 网页自己嵌的框：同一层里的子页也要载得进来。来源是网页自己那一份（站点根即卷宗），嵌入者与它同源，
 // 只剩 frame-ancestors 一条要认——那一份来源只许言的页面嵌，网页里的框照旧。消息经 top 递到页面。
-
 writeFileSync(
   `${pages}/框内.html`,
   `<!doctype html><html><head><title>框内页</title></head><body><img src="./页%20图.svg">
@@ -60,11 +59,16 @@ try {
   await waitFor(`window.htmlChecks.some(item => item.type === 'archive-html-check')`, 8000);
   const proof = await evalJs(`window.htmlChecks.find(item => item.type === 'archive-html-check')`);
   const here = new URL(PAGE);
+  const at = (() => {
+    try {
+      return new URL(proof.origin);
+    } catch {
+      return null;
+    }
+  })();
   check(
     "卷宗网页走原生预览，站点根即卷宗、来源与言不同",
-    decodeURIComponent(proof.href) === "/网页样本/子页/预览.html" &&
-      proof.origin === `http://127.0.0.1:${new URL(proof.origin).port}` &&
-      new URL(proof.origin).port !== here.port,
+    decodeURIComponent(proof.href) === "/网页样本/子页/预览.html" && at?.hostname === "127.0.0.1" && !!at.port && at.port !== here.port,
     JSON.stringify({ href: proof.href, origin: proof.origin })
   );
   check("卷宗网页的同级、上一级与卷宗内的图都解码", String(proof.widths.slice(0, 3)) === "42,42,42", JSON.stringify(proof.widths));
