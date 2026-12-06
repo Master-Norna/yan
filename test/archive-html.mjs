@@ -19,13 +19,13 @@ const source = `<!doctype html><html><head><title>卷宗网页</title></head><bo
 Promise.all([...document.images].map(image => image.decode().then(() => image.naturalWidth, () => 0))).then(widths => {
   let isolated = false;
   try { void parent.localStorage; } catch { isolated = true; }
-  parent.postMessage({ type: 'archive-html-check', widths, isolated, title: document.title, href: location.pathname }, '*');
+  parent.postMessage({ type: 'archive-html-check', widths, isolated, title: document.title, href: location.pathname, origin: location.origin }, '*');
 });
 </script></body></html>`;
 writeFileSync(file, source);
-// 网页自己嵌的框：同一层里的子页也要载得进来。两处 CSP 都要松：frame-src 只认这一份前缀，
-// frame-ancestors 又因嵌入者是沙箱（来源不透明）连 'self' 与 '*' 都对不上。消息经 top 递到页面——
-// 它的 parent 是那一层预览，不是言。
+// 网页自己嵌的框：同一层里的子页也要载得进来。来源是网页自己那一份（站点根即卷宗），嵌入者与它同源，
+// 只剩 frame-ancestors 一条要认——那一份来源只许言的页面嵌，网页里的框照旧。消息经 top 递到页面。
+
 writeFileSync(
   `${pages}/框内.html`,
   `<!doctype html><html><head><title>框内页</title></head><body><img src="./页%20图.svg">
@@ -59,10 +59,13 @@ try {
   await click('[data-library-disk="网页样本/子页/预览.html"]');
   await waitFor(`window.htmlChecks.some(item => item.type === 'archive-html-check')`, 8000);
   const proof = await evalJs(`window.htmlChecks.find(item => item.type === 'archive-html-check')`);
+  const here = new URL(PAGE);
   check(
-    "卷宗网页走原生预览，地址按卷宗根写全",
-    /^\/work-preview\/[a-f0-9]{32}\/网页样本\/子页\/预览\.html$/.test(decodeURIComponent(proof.href)),
-    proof.href
+    "卷宗网页走原生预览，站点根即卷宗、来源与言不同",
+    decodeURIComponent(proof.href) === "/网页样本/子页/预览.html" &&
+      proof.origin === `http://127.0.0.1:${new URL(proof.origin).port}` &&
+      new URL(proof.origin).port !== here.port,
+    JSON.stringify({ href: proof.href, origin: proof.origin })
   );
   check("卷宗网页的同级、上一级与卷宗内的图都解码", String(proof.widths.slice(0, 3)) === "42,42,42", JSON.stringify(proof.widths));
   check("越出卷宗的图不载入", proof.widths[3] === 0, JSON.stringify(proof.widths));
@@ -72,8 +75,11 @@ try {
   check("网页自己嵌的框也能载入，框里的相对资源照同一层取", inner.title === "框内页" && inner.width === 42, JSON.stringify(inner));
   await evalJs(`document.querySelector("#fileViewerClose").click(); true`);
   await sleep(600);
-  const status = await evalJs(`fetch(${JSON.stringify(proof.href)}).then(r => r.status).catch(() => 0)`);
-  check("关掉预览，临时地址随即失效", status === 404, status);
+  // 从 Node 这头取：浏览器的 fetch 本就因跨源读不到预览的响应，分不清「还活着但 404」与「来源已撤」
+  const status = await fetch(proof.origin + proof.href)
+    .then(res => res.status)
+    .catch(() => 0);
+  check("关掉预览，那一份来源随即撤掉", status === 0, status);
 } finally {
   close();
 }

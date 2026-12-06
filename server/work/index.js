@@ -17,7 +17,15 @@ const createFind = require("./find.js");
 const createIntent = require("./intent.js");
 const createPreview = require("./preview.js");
 
-module.exports = function createWork({ archiveHome, workHome, storeRoot = () => "", toolEnv, playable, scratchBusy = () => false }) {
+module.exports = function createWork({
+  archiveHome,
+  workHome,
+  storeRoot = () => "",
+  toolEnv,
+  playable,
+  scratchBusy = () => false,
+  bridgePort = 0
+}) {
   // ---- 执事模式：给模型一个工作目录，能跑指令、读写文件 ----
   // 指令用本机 shell 在工作目录内起跑；结构化文件工具默认只及目录内，可否访问目录外由权限档位与 roam 一同决定。
   // 请求带 sandbox: true 时做静态筛查并过滤指令环境；macOS 严档在系统有 sandbox-exec 时还限制子进程写盘（见 shell.js）。
@@ -257,7 +265,8 @@ module.exports = function createWork({ archiveHome, workHome, storeRoot = () => 
   // 文件、列与搜、图各一段，共用上面的落点、沙箱筛查与报错写法
   const work = { failed, resolveWorkdir, targetOf, missingHint, shownPath, strictBox, lockFile, storeRoot };
 
-  const preview = createPreview(work);
+  // 预览另要桥接自己的端口：它起的那个本机来源只许言的页面嵌（frame-ancestors 按这个端口认）
+  const preview = createPreview({ ...work, bridgePort });
   return {
     workHome,
     preview,

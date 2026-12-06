@@ -1,16 +1,29 @@
 // 在样式解析前把主题、印色与字体写到 <html> 上，避免暗色用户开页先看到一屏米白；正式逻辑仍在 support.js 的 applyAppearance
-// 直接双击 web/index.html（file://）打开的：页面脚本与样式都由桥接现拼，这里拿不到，也接不上桥接（它不认来源为 null 的页面）。
-// 只挂「等候本机桥接」一页，自带几行样式，指明去哪儿打开
-if (location.protocol === "file:") {
-  document.documentElement.dataset.bridge = "waiting";
+// 页面样式与脚本（app.css、support.js）都由桥接现拼。拿不到 app.css，这一页就不在桥接手里——双击 file:// 打开的、
+// 别的静态服务托管的、在工作区里预览的——它接不上桥接，只挂「等候本机桥接」一页，指明去哪儿打开。
+// 判据取「样式没送到」而不是协议：丢样式的情形不止一种，而它们该是同一页。
+function showBridgeGate() {
+  const html = document.documentElement;
+  if (html.dataset.bridge === "waiting") return;
+  html.dataset.bridge = "waiting";
   const style = document.createElement("style");
   style.textContent =
     'body>:not(#bridgeGate){display:none!important}body{margin:0}#bridgeGate{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:10px;background:#fbfaf6;color:#292724;font-family:"Noto Serif SC","Songti SC","STSong",serif;letter-spacing:.06em;text-align:center}#bridgeGate .seal{display:inline-grid;place-items:center;width:34px;height:34px;border:1px solid #9b5540;color:#9b5540;font-size:18px;transform:rotate(-3deg)}#bridgeGate h1{margin:8px 0 0;font-weight:500;font-size:22px}#bridgeGate p{margin:0;opacity:.6;font-size:13px}@media(prefers-color-scheme:dark){#bridgeGate{background:#201f1c;color:#e6e1d6}}';
   document.head.append(style);
 }
+// <link> 的 error 不冒泡，但能捕获；这一段在 <link rel="stylesheet" href="./app.css"> 之前跑，赶得上
+addEventListener(
+  "error",
+  event => {
+    if (event.target instanceof HTMLLinkElement && /\/app\.css(?:[?#]|$)/.test(event.target.href)) showBridgeGate();
+  },
+  true
+);
+if (location.protocol === "file:") showBridgeGate();
+const bridgeGated = () => document.documentElement.dataset.bridge === "waiting";
 (() => {
   // 头一回画好之前不露 index.html 里写死的初稿（见 styles/00-base.css 与 src/99-start.js）
-  if (location.protocol !== "file:") document.documentElement.dataset.booting = "";
+  if (!bridgeGated()) document.documentElement.dataset.booting = "";
   try {
     const settings = JSON.parse(localStorage.getItem("yan-chat-v1") || "{}").settings || {},
       html = document.documentElement;
