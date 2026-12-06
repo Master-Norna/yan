@@ -162,10 +162,7 @@ function bindPresetEvents() {
       saveStore();
     }
     if (action === "done") presetEditing = null;
-    if (action === "use") {
-      selectPreset(preset.id);
-      toast(t`已选用「${preset.name}」`);
-    }
+    if (action === "use") selectPreset(preset.id);
     if (action === "delete") {
       if (!(await askConfirm({ title: t`删除预设「${preset.name}」？`, body: t("选用它的对话将回到本色。"), ok: t("删除") }))) return;
       store.settings.presets = store.settings.presets.filter(item => item !== preset);

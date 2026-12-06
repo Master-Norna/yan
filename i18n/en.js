@@ -869,7 +869,6 @@ var YAN_EN = {
   沿用当前模型: "Use the current model",
   "MCP 服务": "MCP servers",
   新预设: "New preset",
-  "已选用「{0}」": 'Using "{0}"',
   "删除预设「{0}」？": 'Delete preset "{0}"?',
   "选用它的对话将回到本色。": "Chats using it will go back to no preset.",
 
