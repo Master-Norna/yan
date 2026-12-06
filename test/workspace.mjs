@@ -41,6 +41,8 @@ mkdirSync(`${ROOT}/子夹`, { recursive: true });
 mkdirSync(`${ROOT}/空夹`, { recursive: true });
 writeFileSync(`${ROOT}/笔记.md`, "# 笔记\n\n工作区里的这一份。\n");
 writeFileSync(`${ROOT}/引用.md`, "# 引用\n\n[去另一份](一页.txt)\n");
+// 引用的写法与页签只差大小写：Windows 上是同一份（判据走工作区路径键，不认字面）
+writeFileSync(`${ROOT}/自引.md`, "# 自引\n\n[看自己](自引.MD)\n");
 writeFileSync(`${ROOT}/一页.txt`, "只有一页字。\n");
 writeFileSync(`${ROOT}/.gitattributes`, "* text=auto eol=lf\n");
 writeFileSync(`${ROOT}/CustomConfig`, "alpha=1\n");
@@ -254,6 +256,26 @@ check(
   ),
   await evalJs(`document.querySelector("#fileViewerStage").innerHTML.slice(0, 300)`)
 );
+// 引用的写法与页签只差大小写：Windows 上是同一份，不算借看——工具条照给页签的「览 / 源」。
+// macOS 的大小写是两个名字，这条探不到（点了会「找不到」），只在 Windows 上验。
+if (process.platform === "win32") {
+  await evalJs(`document.querySelector('[data-work-file$="/自引.md"]').click(); true`);
+  await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "自引"`);
+  // 同一份重开时标题不变：认节点换过（预览台整块重画），别拿文字相等当已换
+  await evalJs(
+    `window.__oldTitleNode = document.querySelector("#fileViewerStage h1"); document.querySelector('#fileViewerStage a[data-file="自引.MD"]').click(); true`
+  );
+  await waitFor(
+    `!!document.querySelector("#fileViewerStage h1") && document.querySelector("#fileViewerStage h1") !== window.__oldTitleNode`
+  );
+  check(
+    "引用只差大小写时认作页签那一份，不冒充借看",
+    await evalJs(
+      `!document.querySelector("#stageWork [data-work-edit-borrowed]") && !!document.querySelector("#stageWork [data-work-raw]")`
+    ),
+    await evalJs(`document.querySelector("#stageWork").innerHTML.slice(0, 240)`)
+  );
+}
 await evalJs(`document.querySelector('[data-work-file$="/笔记.md"]').click(); true`);
 await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "笔记"`);
 // 真实鼠标双击，确保单击不会重建目录行而吞掉 dblclick。

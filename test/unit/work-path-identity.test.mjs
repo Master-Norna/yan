@@ -102,7 +102,7 @@ for (const [label, root, alias, same] of [
     const { open, active, showBorrowed, context } = setup(root);
     await open(file);
     showBorrowed(alias);
-    assert.equal(Boolean(context.workBorrowedFile(active())), !same);
+    assert.equal(Boolean(context.workViewingTarget().borrowed), !same);
     context.workClosePreview();
     assert.equal(active()?.path, same ? undefined : file);
   });
@@ -134,6 +134,23 @@ for (const [label, root, alias, same] of [
     );
   });
 }
+
+test("diff 页签里点开另一份也算借看：× 回 diff，不拿它的键冒充", async () => {
+  const root = "C:/Work",
+    file = `${root}/Note.txt`;
+  const { open, work, showBorrowed, context } = setup(root);
+  await open(`${root}/引用.md`);
+  work.tabs.push({ path: `${root}/改动.md`, diff: true, raw: false, pinned: false });
+  work.active = work.tabs.length - 1;
+  showBorrowed(file);
+  const target = context.workViewingTarget();
+  assert.equal(target.borrowed, file);
+  assert.equal(target.same, false);
+  const count = work.tabs.length;
+  context.workClosePreview();
+  assert.equal(work.tabs.length, count);
+  assert.equal(work.tabs[work.active].diff, true);
+});
 
 test("借看打开的回包跨过换根再回来，即使打开了同一文件也不进编辑", async () => {
   const root = "C:/Work",

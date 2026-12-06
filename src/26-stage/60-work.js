@@ -753,7 +753,7 @@ function workCapturePosition() {
 }
 function workRememberPosition() {
   const tab = work.tabs[work.active];
-  if (!tab || tab.diff || viewerHost !== "stage" || viewerSource?.file !== tab.path) return;
+  if (!tab || tab.diff || !workViewingTarget().same) return;
   const pos = workCapturePosition();
   if (!pos) return;
   workPositions.set(tab.path, pos);
@@ -954,8 +954,7 @@ function workCloseViewer() {
 /** 预览顶栏的关闭（× 与 Esc）：关的应是「这一份文件」。工作区里从文档的引用点开的另一份没有页签，
  * 先回到页签那一份；页签本就在看，才关掉页签——否则退出新看的一份，会把原来那份一起收走。 */
 function workClosePreview() {
-  const tab = work.tabs[work.active];
-  if (tab && !tab.diff && viewerSource?.file && workPathKey(viewerSource.file) !== workPathKey(tab.path)) {
+  if (workViewingTarget().borrowed) {
     void workActivate(work.active);
     return;
   }
@@ -1151,7 +1150,8 @@ function workSyncChangeReply() {
     const next = work.tabs[work.active];
     setTimeout(() => {
       if (!work.open || work.tabs[work.active] !== next || next.diff) return;
-      if (isShown("#fileViewer") && viewerSource?.file === next.path) return;
+      const viewing = workViewingTarget();
+      if (viewing.same && viewing.tab === next) return;
       workActivate(work.active);
     }, 0);
   }
@@ -1531,13 +1531,17 @@ function workTabHtml(tab, index) {
     tab.path + (tab.pinned ? "" : " · " + t("双击或 Shift+Enter 固定页签")) + (!tab.diff && workDirty(tab.path) ? " · " + t("未保存") : "");
   return `<div class="work-tab${tab.pinned ? "" : " work-tab-preview"}${index === work.active ? " on" : ""}"><button type="button" role="tab" data-work-tab="${index}" aria-selected="${index === work.active}" title="${escapeHtml(title)}">${tab.diff ? brushIcon("workdiff") : fileFigure(tab.path.split("/").pop())}<span>${escapeHtml(tab.path.split("/").pop())}</span>${!tab.diff && workDirty(tab.path) ? '<i class="work-dirty-dot" aria-hidden="true"></i>' : ""}</button><button type="button" data-work-tab-close="${index}" aria-label="${t("关闭")}">×</button></div>`;
 }
-// 借看：预览里点开的是另一份（不在页签里），工具条不该拿原页签的控件冒充它。
-// 借看不加页签、× / Esc 可退回原页签；要编辑就由截出来的那枚按钮显式把这份开成页签再进编辑
-function workBorrowedFile(tab) {
-  const file = viewerSource?.file;
-  if (!file || !work.open || tab?.diff) return "";
-  if (viewerHost !== "stage" || !isShown("#fileViewer")) return "";
-  return workPathKey(file) !== workPathKey(tab?.path || "") ? slashed(file) : "";
+// 工作区此刻「所看的那一份」：活动页签自己，还是从文档引用借看的另一份。借看不加页签、× / Esc 可退回原页签；
+// 要编辑就由截出来的那枚按钮显式把这份开成页签再进编辑。「所看的是不是这一页签」只在这一处判——工具条、关闭、
+// 位置记忆、转编辑与迟到的回包都读它，别再各自摸 viewerSource（漏一处就多一个隐式状态）。
+function workViewingTarget() {
+  const tab = work.tabs[work.active] || null,
+    // 只看预览器此刻是不是落在工作区这一面；work.open 是这一面的开合，切走时先关它、再记位置，不能掺进判据
+    file = viewerHost === "stage" && isShown("#fileViewer") ? slashed(viewerSource?.file || "") : "",
+    // diff 页签看的是这一答的改动，没有「本份文件」；此时若从预览里又点开一份，照样算借看
+    own = tab && !tab.diff ? slashed(tab.path) : "",
+    same = !!file && !!own && workPathKey(file) === workPathKey(own);
+  return { tab, file, own, same, borrowed: file && !same ? file : "" };
 }
 function workPaintTabs() {
   const tabs = $("#workTabs"),
@@ -1576,7 +1580,7 @@ function workPaintTabs() {
     })
   );
   const active = work.tabs[work.active],
-    borrowed = workBorrowedFile(active),
+    borrowed = workViewingTarget().borrowed,
     kind = active && fileKind(active.path).view,
     ext = active && fileExtension(active.path),
     editing = active && !active.diff && workDrafts.has(active.path),
@@ -1694,7 +1698,7 @@ function workActivate(index, trigger = null) {
   } else if (workDrafts.has(tab.path)) workRenderEditor(tab, trigger);
   else
     return openFileViewer({ file: tab.path }, "", trigger, "stage", tab.raw).then(() => {
-      if (work.open && work.tabs[work.active] === tab && viewerHost === "stage" && viewerSource?.file === tab.path) {
+      if (work.open && work.tabs[work.active] === tab && workViewingTarget().same) {
         workRestorePosition(workPositions.get(tab.path));
       }
     });
@@ -2327,7 +2331,7 @@ function bindWork() {
     if (borrow) {
       // 借看的一份：显式开成页签（固定）再进编辑；不开页签就直接编辑，稿会挂在一张不存在的页签下。
       // 回包时核对根没换过、原文件仍是当前页签：不能对新的工作区或另一份文件进编辑。
-      const file = workBorrowedFile(work.tabs[work.active]),
+      const file = workViewingTarget().borrowed,
         rootRev = work.rootRev;
       if (file)
         void Promise.resolve(workOpenPath(file, borrow, true, false)).then(() => {
