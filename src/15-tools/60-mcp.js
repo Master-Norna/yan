@@ -6,23 +6,8 @@
  * @typedef {{ name: string, title?: string, description?: string, inputSchema: Record<string, any>, annotations?: Record<string, any> }} McpToolSpec
  * @typedef {{ ok: boolean, pending?: boolean, error?: string, tools?: McpToolSpec[], instructions?: string, server?: Record<string, any> }} McpServerState
  */
-/** @type {{ key: string, loading: Promise<void>|null, servers: Record<string, McpServerState>, lazy: string[], overflow: string[], retryAt: number, waitWarned: boolean, pendingRegister: boolean }} */
-const mcp = { key: "", loading: null, servers: {}, lazy: [], overflow: [], retryAt: 0, waitWarned: false, pendingRegister: false };
-const MCP_OVERFLOW_KEY = "yan-mcp-overflow";
-function readMcpOverflowNotified() {
-  try {
-    return localStorage.getItem(MCP_OVERFLOW_KEY) || "";
-  } catch {
-    return "";
-  }
-}
-function writeMcpOverflowNotified(value) {
-  try {
-    if (value) localStorage.setItem(MCP_OVERFLOW_KEY, value);
-    else localStorage.removeItem(MCP_OVERFLOW_KEY);
-  } catch {}
-}
-let mcpOverflowNotified = readMcpOverflowNotified();
+/** @type {{ key: string, loading: Promise<void>|null, servers: Record<string, McpServerState>, lazy: string[], overflow: string[], retryAt: number, pendingRegister: boolean }} */
+const mcp = { key: "", loading: null, servers: {}, lazy: [], overflow: [], retryAt: 0, pendingRegister: false };
 function flushPendingMcpRegister() {
   if (!mcp.pendingRegister) return;
   mcp.pendingRegister = false;
@@ -55,12 +40,11 @@ function mcpReady(restart = []) {
     mcp.loading = null;
     mcp.servers = {};
     mcp.pendingRegister = false;
-    registerMcpTools({ settling: true });
+    registerMcpTools();
     renderMcpStatus();
   }
   mcp.key = key;
   mcp.retryAt = 0;
-  mcp.waitWarned = false;
   // 空清单也报给桥接：停用最后一个服务后，旧会话要靠这一回报才会关掉（见 server/mcp/index.js 的 drop）。
   // 不会因此多报——清单没变的调用在上面就返回了
   // 修改设置后先确认正本写入，再让共享服务池按新清单连接；未改设置的查询不额外写盘。
@@ -122,12 +106,8 @@ async function mcpForTurn() {
   const loading = mcpReady();
   if (!mcp.loading || Object.values(mcp.servers).some(state => state.ok)) return;
   let timer;
-  const ready = await Promise.race([loading.then(() => true), new Promise(resolve => (timer = setTimeout(() => resolve(false), 10000)))]);
+  await Promise.race([loading.then(() => true), new Promise(resolve => (timer = setTimeout(() => resolve(false), 10000)))]);
   clearTimeout(timer);
-  if (!ready && !mcp.waitWarned) {
-    mcp.waitWarned = true;
-    toast(t("外部服务仍在连接，本问先使用已就绪的工具"));
-  }
 }
 // 件数超限才用已有的目录机制；优先折叠件数最多的服务，减少受影响的服务数量。
 // 不按定义字数猜测，不修改用户配置，也不截掉工具。
@@ -194,7 +174,7 @@ function mcpRegisterSafe(plan) {
 function mcpLazyIdentity(lazy) {
   return JSON.stringify(lazy.map(server => [server, mcpConfigs()[server], mcp.servers[server]?.tools]));
 }
-function registerMcpTools({ settling = false, plan = planMcpRegister() } = {}) {
+function registerMcpTools({ plan = planMcpRegister() } = {}) {
   for (const [name, tool] of TOOLS) if (tool.mcp) TOOLS.delete(name);
   mcp.lazy = plan.lazy;
   mcp.overflow = plan.overflow;
@@ -204,23 +184,6 @@ function registerMcpTools({ settling = false, plan = planMcpRegister() } = {}) {
       const tool = mcpInlineTool(server, spec);
       if (TOOLS.has(tool.name)) continue;
       defineTool(tool);
-    }
-  }
-  // 只有这一次注册还在过程中（收尾中或正在拉配置）才不谈超限：那时工具集还没定。
-  // 后台重试留下的 pending（挂死的服务会一直挂着）不该压住提示——已连上的服务该算的都算过了，超限此刻已经成立。
-  const pending = settling || !!mcp.loading;
-  if (!pending) {
-    const overflowKey = mcp.overflow.join("\n");
-    if (overflowKey) {
-      if (overflowKey !== mcpOverflowNotified) {
-        mcpOverflowNotified = overflowKey;
-        writeMcpOverflowNotified(overflowKey);
-        toast(t`工具件数上限 128：${mcp.overflow.join("、")} 改为按需给，所有工具仍可调用`);
-      }
-    } else if (mcpOverflowNotified) {
-      // 不再超限即清标记：网络掉一下、服务全断，也该在恢复后重新提示一次（2026-12-01 修）
-      mcpOverflowNotified = "";
-      writeMcpOverflowNotified("");
     }
   }
   if (mcp.lazy.length) {
