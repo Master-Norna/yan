@@ -115,7 +115,10 @@ for (const away of [false, true])
       "switchAway: () => { currentId = 'B'; pendingAttachments = []; }"
     ]);
     f.setup(gate.promise, notices);
-    const adding = f.addFiles([{ name: "a.pdf", size: 1 }, { name: "b.pdf", size: 1 }]);
+    const adding = f.addFiles([
+      { name: "a.pdf", size: 1 },
+      { name: "b.pdf", size: 1 }
+    ]);
     if (away) f.switchAway();
     gate.resolve();
     await adding;
