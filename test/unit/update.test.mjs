@@ -7,6 +7,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import zlib from "node:zlib";
 
 const { selectRelease, releaseName, programDirOf, sweepInstallers, downloadTo } = createRequire(import.meta.url)("../../server/update.js");
@@ -470,6 +471,90 @@ test("一路取消只删自己的临时文件，不清到另一路", async () =>
     assert.equal(fs.readFileSync(file).equals(zip), true);
     assert.deepEqual(fs.readdirSync(dir), ["yan-9.9.9-win-x64.zip"]);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("排队等下载时取消：马上拒绝，第三路仍等第一路并复用缓存", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-download-queue-")),
+    file = path.join(dir, "yan-9.9.9-win-x64.zip"),
+    zip = makeZip({ "package.json": '{"version":"9.9.9"}' }),
+    digest = createHash("sha256").update(zip).digest("hex"),
+    entered = Promise.withResolvers(),
+    release = Promise.withResolvers(),
+    controller = new AbortController(),
+    reason = Error("不等了");
+  const requests = [];
+  try {
+    const first = downloadTo(url, file, undefined, digest, async () => {
+      entered.resolve();
+      await release.promise;
+      return { response: new Response(zip) };
+    });
+    requests.push(first);
+    await Promise.race([entered.promise, first]);
+
+    let rejected;
+    const second = downloadTo(url, file, controller.signal, "0".repeat(64), async () => assert.fail("已取消的一路不应再下载"));
+    requests.push(second);
+    void second.catch(error => (rejected = error));
+    controller.abort(reason);
+    // 第一份还卡在 fetch；等当前微任务排空，不靠计时猜它会不会先完成。
+    await new Promise(setImmediate);
+    assert.equal(rejected, reason, "取消不等第一路让出队列槽");
+
+    let thirdFetched = false;
+    const third = downloadTo(url, file, undefined, digest, async () => {
+      thirdFetched = true;
+      return { response: new Response(zip) };
+    });
+    requests.push(third);
+    await new Promise(setImmediate);
+    assert.equal(thirdFetched, false, "第三路不能越过第一路去下载");
+
+    release.resolve();
+    const [a, c] = await Promise.all([first, third]);
+    assert.deepEqual(a, { file, bytes: zip.length, cached: false });
+    assert.deepEqual(c, { file, bytes: zip.length, cached: true });
+    assert.deepEqual(fs.readFileSync(file), zip);
+    assert.deepEqual(fs.readdirSync(dir), [path.basename(file)]);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(requests);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("核验更新缓存期间取消：不返回缓存命中，也不再下载", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-download-cache-")),
+    file = path.join(dir, "yan-9.9.9-win-x64.zip"),
+    zip = makeZip({ "package.json": '{"version":"9.9.9"}' }),
+    digest = createHash("sha256").update(zip).digest("hex"),
+    reading = Promise.withResolvers(),
+    release = Promise.withResolvers(),
+    controller = new AbortController(),
+    reason = Error("不等校验了");
+  let download;
+  try {
+    fs.writeFileSync(file, zip);
+    t.mock.method(fs, "createReadStream", () =>
+      Readable.from(
+        (async function* () {
+          reading.resolve();
+          await release.promise;
+          yield zip;
+        })()
+      )
+    );
+    download = downloadTo(url, file, controller.signal, digest, async () => assert.fail("不应重新下载"));
+    await Promise.race([reading.promise, download]);
+    controller.abort(reason);
+    release.resolve();
+    await assert.rejects(download, error => error === reason);
+    assert.deepEqual(fs.readFileSync(file), zip);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([download]);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -7,6 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { spawn } = require("node:child_process");
+const { addAbortListener } = require("node:events");
 const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { jsonRoute, requestSignal, onResponseSettled } = require("./http.js");
@@ -150,24 +151,35 @@ async function reusablePackage(file, digest) {
 /** @type {Map<string, Promise<any>>} */
 const packageQueues = new Map();
 async function downloadTo(url, file, signal, digest = "", fetchImpl = fetchPublicResponse) {
-  const previous = packageQueues.get(file) || Promise.resolve(),
-    run = previous.then(
-      () => downloadOne(url, file, signal, digest, fetchImpl),
-      () => downloadOne(url, file, signal, digest, fetchImpl)
-    ),
+  signal?.throwIfAborted();
+  const previous = packageQueues.get(file);
+  let stopWaiting;
+  const cancelled =
+    previous && signal
+      ? new Promise((_, reject) => {
+          stopWaiting = addAbortListener(signal, () => reject(signal.reason));
+        })
+      : null;
+  const run = (previous || Promise.resolve()).then(() => {
+      stopWaiting?.[Symbol.dispose]();
+      return downloadOne(url, file, signal, digest, fetchImpl);
+    }),
     guard = run.catch(() => {});
   packageQueues.set(file, guard);
   void guard.then(() => {
     if (packageQueues.get(file) === guard) packageQueues.delete(file);
   });
-  return run;
+  // 取消只提前回绝调用者；队尾仍等前一路落定，不让第三路越过去。
+  return cancelled ? Promise.race([run, cancelled]) : run;
 }
 // 下载：先写一个只属于这一路的临时文件，完整了再改名；缓存里已有的一份也要核过才复用。
 // 取消一路只删自己的那一份，不碰别人的
 async function downloadOne(url, file, signal, digest, fetchImpl) {
+  signal?.throwIfAborted();
   const temp = `${file}.part-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const cached = await reusablePackage(file, digest);
+  signal?.throwIfAborted();
   if (cached) return { file, bytes: cached, cached: true };
   const { response } = await fetchImpl(url, { signal, timeout: DOWNLOAD_TIMEOUT });
   if (!response.ok) {
