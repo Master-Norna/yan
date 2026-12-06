@@ -391,7 +391,7 @@ pre.mermaid{margin:0;background:none;text-align:center;font:inherit;white-space:
   }
   window.addEventListener("error", event => showError(event.error || event.message));
   window.addEventListener("unhandledrejection", event => showError(event.reason || "Promise rejected"));
-  async function run(source, images) {
+  async function run(source) {
     clearRenderUrls();
     const parsed = new DOMParser().parseFromString(String(source || ""), "text/html");
     // yan:echarts / yan:mermaid 是随项目分发的库，照写的顺序先载；别的外部脚本一律不认（沙箱本就不许联网）
@@ -423,20 +423,6 @@ pre.mermaid{margin:0;background:none;text-align:center;font:inherit;white-space:
     document.documentElement.lang = parsed.documentElement.lang || "zh-CN";
     for (const { name } of [...document.body.attributes]) document.body.removeAttribute(name);
     for (const { name, value } of [...parsed.body.attributes]) if (!/^on/i.test(name)) document.body.setAttribute(name, value);
-    if (images?.size) {
-      const urls = new Map();
-      for (const img of parsed.body.querySelectorAll("img[src]")) {
-        const src = img.getAttribute("src"),
-          blob = images.get(src);
-        if (!blob) continue;
-        if (!urls.has(src)) {
-          const url = URL.createObjectURL(blob);
-          renderUrls.push(url);
-          urls.set(src, url);
-        }
-        img.setAttribute("src", urls.get(src) + (src.includes("#") ? src.slice(src.indexOf("#")).trimEnd() : ""));
-      }
-    }
     document.body.innerHTML = parsed.body.innerHTML || source;
     for (const item of scripts) {
       if (item.lib) {
@@ -535,7 +521,7 @@ self.postMessage({ type: "loaded" });
     if (event.data.type === "yan-preview-render") {
       if (event.data.scroll) setScrollable(true);
       applyTheme(event.data.theme);
-      run(event.data.html, event.data.images).catch(showError);
+      run(event.data.html).catch(showError);
     } else if (event.data.type === "yan-preview-theme") applyTheme(event.data.theme);
     else if (event.data.type === "yan-preview-scroll") setScrollable(event.data.scroll);
     else if (event.data.type === "yan-compute") compute(event.data);

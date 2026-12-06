@@ -1,4 +1,5 @@
-// 工作区网页走浏览器原生加载：受信页面登记一份预览，沙箱只拿到该目录的临时只读地址。
+// 本机网页走浏览器原生加载：受信页面登记一份预览，沙箱只拿到那一份目录的临时只读地址。
+// 入口有两处（工作区的页面、卷宗与正文链接点开的整页预览），根都是「人指定的那一层」或文件所在目录。
 "use strict";
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -97,8 +98,8 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot }) {
     async (body, _req, res) => {
       const root = resolveWorkdir(body.workdir),
         file = resolveFile(body.path);
-      if (isShare(root) || !pathIsInside(root, file) || !isHtml(file)) throw Error("须是工作目录内的本机网页");
-      // 工作区根是人选的，允许它自身是链接；登记后以实际目录为根，不能随原来的链接改指向。
+      if (isShare(root) || !pathIsInside(root, file) || !isHtml(file)) throw Error("须是本机目录内的一件网页");
+      // 根是人选的那一层（工作区、卷宗，或文件所在目录），允许它自身是链接；登记后以实际目录为根，不能随原来的链接改指向。
       const realRoot = await fs.realpath(root);
       if (isShare(realRoot) || realRoot === path.parse(realRoot).root) throw Error("不可预览此目录中的网页");
       const parts = relPath(root, file).split("/");
