@@ -77,11 +77,12 @@ function securityHeaders(req, res) {
   res.setHeader("Referrer-Policy", "no-referrer");
   // 主页面另许连本机的 ws：看台直连模型所用浏览器的调试口（见 server/stage.js）。
   // preview.html 只允许被本站（主页面）嵌入，且只有它需要执行 blob: 脚本；否则任意网站都能把它 iframe 进去并注入脚本读取 localStorage
+  // frame-src 另放本机任意端口：工作区、卷宗与正文链接里的本机网页由各自那一份预览来源（见 server/work/preview.js）出，端口当场取的
   res.setHeader(
     "Content-Security-Policy",
     isPreview
       ? "default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-      : `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://127.0.0.1:*; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`
+      : `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://127.0.0.1:*; frame-src 'self' http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`
   );
 }
 // 能调桥接的页面：本机来源。别的网站连模型转发、列模型也不许借道——那等于让任意网页经桥接往局域网里发请求。
@@ -197,6 +198,7 @@ const WORK = require("./server/work/index.js")({
   storeRoot: () => STORE.paths().root,
   toolEnv: ENV.apply,
   playable: VIDEO.playable,
+  bridgePort: PORT,
   scratchBusy: () => CHATS.working() > 0 || WORK.backgroundRunning()
 });
 // 技能：照 Claude Code 的 SKILL.md 写法，只认存储根/技能一处（见 server/skills.js）；随言带来的几份在 skills/，头一回列技能时拷进去
@@ -401,11 +403,9 @@ const DEBUG = /^(1|true|yes)$/i.test(String(process.env.YAN_DEBUG || ""));
 // 一次请求的分发：直接发来的与总线转进来的（server/bus.js）走同一套门禁与接口表
 async function dispatch(req, res) {
   if (DEBUG) {
-    // 预览的临时地址是凭据（见 server/work/preview.js），日志里抹掉编号
-    const logged = WORK.preview.redactPath(req.url);
-    console.log(`${stamp()} ${req.method} ${logged} origin=${req.headers.origin || "-"}`);
+    console.log(`${stamp()} ${req.method} ${req.url} origin=${req.headers.origin || "-"}`);
     res.on("close", () => {
-      if (!res.writableFinished) console.log(`${stamp()}   ↳ ${req.method} ${logged} 连接在响应写完前断开`);
+      if (!res.writableFinished) console.log(`${stamp()}   ↳ ${req.method} ${req.url} 连接在响应写完前断开`);
     });
   }
   try {
@@ -421,8 +421,7 @@ async function dispatch(req, res) {
     // 检索要占用公网出口与无头浏览器，总线会让页面丢开普通连接——这些都不该由一个不相干的页面来花。
     if (urlPath.startsWith("/api/") && !trustedWorkRequest(req))
       return sendJson(res, 403, { error: "此页面无权调用本机桥接，请从桥接地址打开「言」" });
-    // 工作区网页的静态地址只认临时凭据；它不是可从沙箱调用的桥接 API。
-    if (urlPath.startsWith(WORK.preview.prefix)) return await WORK.preview.serve(req, res, urlPath);
+    // 工作区网页的静态地址不归桥接：每一份预览由自己那个本机来源（随机端口）出（见 server/work/preview.js）
     corsHeaders(req, res);
     if (req.method === "OPTIONS") {
       res.writeHead(204);

@@ -30,6 +30,14 @@ function closeWorkspaceHtmlPreview(id) {
     keepalive: true
   }).catch(() => {});
 }
+// 本机网页在这个框里跑：它有自己的来源（桥接当场起的那个本机端口），下面的许可就够它当一张网页用——
+// 脚本、表单、弹窗（alert 之类）、新窗口、下载、指针锁定。不给 allow-top-navigation：网页不能把言整个换掉。
+// allow-same-origin 在这儿是安全的：框里的来源与言不同源，拿不到言的 DOM、存储与接口（见 server/work/preview.js）。
+const WORK_HTML_SANDBOX =
+  "allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock";
+// 那一份地址须与言不同源：同一个来源上开 allow-same-origin，等于把言的存储与接口交给网页。
+// 正常时它是另一个端口；万一拿到的是本站地址（尚未重启的旧桥接、或哪一处写回同源），退回只给脚本。
+const htmlPreviewSandbox = url => (new URL(url, location.href).origin === location.origin ? "allow-scripts" : WORK_HTML_SANDBOX);
 function revokeViewerUrls() {
   for (const url of viewerObjectUrls) URL.revokeObjectURL(url);
   viewerObjectUrls = [];
@@ -203,7 +211,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
       );
       if (revision !== viewerRevision) return closeWorkspaceHtmlPreview(id);
       viewerHtmlPreview = id;
-      html = `<iframe class="file-viewer-frame" data-work-html-preview sandbox="allow-scripts" src="${escapeHtml(url)}" title="${escapeHtml(title)}"></iframe>`;
+      html = `<iframe class="file-viewer-frame" data-work-html-preview sandbox="${htmlPreviewSandbox(url)}" src="${escapeHtml(url)}" title="${escapeHtml(title)}"></iframe>`;
     } else {
       // 其余内容由父页取出、交给共用的隔离预览
       const reader = await viewerReader(source, draftText);
