@@ -18,8 +18,10 @@ async function addFiles(fileList) {
   if (!files.length) return;
   if (view === "library") return addLibraryFiles(files);
   // 一件件读的工夫里人可能已换到别的对话：读好的仍归点选时那一段（见 placeAttachment）
-  const key = draftKey();
-  let count = pendingAttachments.length;
+  const key = draftKey(),
+    sourceView = view;
+  let count = pendingAttachments.length,
+    added = 0;
   for (const file of files) {
     if (count >= 10) {
       toast(t("一次最多置入 10 件附件"));
@@ -32,12 +34,15 @@ async function addFiles(fileList) {
     try {
       if (!placeAttachment(key, await ingestFile(file))) break;
       count += 1;
+      added += 1;
     } catch {
       toast(t`${file.name} 读取失败`);
     }
   }
   persistDraft();
   renderAttachments();
+  // 换了对话或界面，案上的变化不在眼前，才报这一批的完成。
+  if (added && (draftKey() !== key || view !== sourceView)) toast(t`已置于原对话的案上：${added} 件附件`);
 }
 // 读好的一件放上案：案上（pendingAttachments）此刻若已换成别段的草稿，就记进原来那段的草稿里，回去时还在
 function placeAttachment(key, file) {
