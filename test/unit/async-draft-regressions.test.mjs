@@ -100,6 +100,55 @@ for (const away of [false, true])
     if (away) assert.deepEqual(f.pending(), []);
   });
 
+for (const away of [false, true])
+  test(away ? "附件读完时已换对话：提示原对话收到附件" : "附件读完时仍在原对话：不重复提示", async () => {
+    const gate = deferred(),
+      notices = [];
+    const f = load([
+      "addFiles",
+      `setup: (gate, notices) => {
+        currentId = 'A'; view = 'chat'; pendingAttachments = []; store.drafts = {};
+        persistDraft = renderAttachments = saveStoreSoon = () => {};
+        toast = message => notices.push(message);
+        ingestFile = async file => { await gate; return { id:file.name, name:file.name, size:file.size, kind:'file' }; };
+      }`,
+      "switchAway: () => { currentId = 'B'; pendingAttachments = []; }"
+    ]);
+    f.setup(gate.promise, notices);
+    const adding = f.addFiles([
+      { name: "a.pdf", size: 1 },
+      { name: "b.pdf", size: 1 }
+    ]);
+    if (away) f.switchAway();
+    gate.resolve();
+    await adding;
+    assert.deepEqual(notices, away ? ["已置于原对话的案上：2 件"] : []);
+  });
+
+test("附件读完时只开了卷宗面板：不报「原对话」，件仍在案上", async () => {
+  const gate = deferred(),
+    notices = [];
+  const f = load([
+    "addFiles",
+    "pending: () => pendingAttachments",
+    `setup: (gate, notices) => {
+      currentId = 'A'; view = 'chat'; pendingAttachments = []; store.drafts = {};
+      persistDraft = renderAttachments = saveStoreSoon = () => {};
+      toast = message => notices.push(message);
+      ingestFile = async file => { await gate; return { id:file.name, name:file.name, size:file.size, kind:'file' }; };
+    }`,
+    "openLibraryPanel: () => { view = 'library'; }"
+  ]);
+  f.setup(gate.promise, notices);
+  const adding = f.addFiles([{ name: "a.pdf", size: 1 }]);
+  f.openLibraryPanel();
+  gate.resolve();
+  await adding;
+  // 换的是界面不是对话：回对话，案上就在，不必另报一句
+  assert.deepEqual(notices, []);
+  assert.equal(f.pending().length, 1);
+});
+
 test("卷宗附件读取期间案上已满：最终放入时重新校验并清理原件", async () => {
   const removed = [];
   const f = load([

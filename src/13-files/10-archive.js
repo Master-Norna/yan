@@ -507,11 +507,10 @@ async function placeLocalFile(source, key = draftKey(), name = "", sourceView = 
     if (!canPlaceAttachment(blob.size, targetAttachments())) return;
     const file = new File([blob], name, { type: blob.type || "" });
     if (!placeAttachment(key, await ingestFile(file))) return;
-    if (draftKey() !== key || view !== sourceView) return toast(t`${name} 已置于原对话的案上`);
+    if (draftKey() !== key || view !== sourceView) return toast(t`已置于原对话的案上：${name}`);
     persistDraft();
     if (view === "library") closeLibrary();
     else renderAttachments();
-    toast(t`${name} 已置于案上`);
     setTimeout(() => (currentConversation() ? $("#chatInput") : $("#welcomeInput")).focus(), 0);
   } catch (error) {
     toast(t`置入失败：${String(error.message || error).slice(0, 80)}`);

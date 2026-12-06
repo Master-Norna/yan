@@ -75,7 +75,7 @@ async function placeSkill(skill) {
     if (!canPlaceAttachment(file.size) || !placeAttachment(key, { ...(await ingestFile(file)), skill: skill.name })) return;
     persistDraft();
     renderAttachments();
-    if (draftKey() !== key) return toast(t`${skill.name} 已置于原对话的案上`);
+    if (draftKey() !== key) return toast(t`已置于原对话的案上：${skill.name}`);
     setTimeout(() => (currentConversation() ? $("#chatInput") : $("#welcomeInput")).focus(), 0);
   } catch (error) {
     toast(t`Skill「${skill.name}」的说明没取到：${tr(String(error.message || error)).slice(0, 80)}`);

@@ -499,7 +499,6 @@ var YAN_EN = {
   "一次最多置入 10 件附件": "Up to 10 attachments at a time",
   "{0} 超过 {1}，未置入": "{0} is larger than {1} and was not added",
   "{0} 读取失败": "Failed to read {0}",
-  "已置入 {0} 件附件": "{0} {0|attachment|attachments} added",
   图片: "Image",
   "浏览器解不开这种图片（HEIC 之类），没法转成模型收的格式；可先另存成 JPG 再置入":
     "The browser can't decode this image (e.g. HEIC), so it can't be converted for the model. Save it as JPG first",
@@ -553,8 +552,8 @@ var YAN_EN = {
   "单个附件不超过 {0}": "Each attachment must be at most {0}",
   卷宗里已没有这件: "This file is no longer in Files",
   取回失败: "Failed to load",
-  "{0} 已置于原对话的案上": "{0} attached to its original chat",
-  "{0} 已置于案上": "{0} attached",
+  "已置于原对话的案上：{0}": "Attached to the original chat: {0}",
+  "已置于原对话的案上：{0} 件": "{0} {0|item|items} attached to the original chat",
   "置入失败：{0}": "Attach failed: {0}",
   "松手，收入卷宗": "Drop to save to Files",
   "松手，置于案上": "Drop to attach",
