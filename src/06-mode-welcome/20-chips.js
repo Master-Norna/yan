@@ -136,24 +136,16 @@ function openWorkdirPop({ anchor, host, value, live, bound, onCommit, onSettle =
   const html = `<div class="chip-pop-row"><input id="workdirInput" class="field" spellcheck="false" autocomplete="off" placeholder="${live ? t("留空则为言") : t("输入或选择目录")}" value="${escapeHtml(value || "")}"><button id="workdirPick" class="outline-btn" type="button">${t(`选择…`)}</button>${live ? "" : `<button id="workdirCommit" class="outline-btn" type="button">${bound ? t("更换") : t("绑定")}</button>`}</div>${bound ? `<button type="button" class="chip-pop-unbind" data-unbind>${t(`解开目录，回到言`)}</button>` : live ? `<button type="button" class="chip-pop-unbind${value ? "" : " hidden"}" data-unbind>${t(`不绑目录，回到言`)}</button>` : ""}`;
   const pop = floating ? openFloatingPop(anchor, html, { align: "right", menu: false }) : openChipPop(anchor, host, html);
   pop.dataset.kind = "workdir";
-  // 落定只报一次。收口不止一条路（回车、选好、解开、点别处、Esc、锚点滚动、换视图）：早先逐条补 settle，
-  // 在「选择…」按钮上按 Esc 走的是全局关闭浮层，漏了它、工作区就停在旧的根；现在盯着这一块真离开页面，
-  // 不论谁收的都算落定。点别处收起来的也照此，等这一下点击走完、弹层真不在页上了再报（点在弹层里不算）
-  let settled = false,
-    /** @type {MutationObserver|null} */
-    observer = null;
+  // 落定只报一次。收口不止一条路（回车、选好、解开、点别处、Esc、锚点滚动）：早先逐条补 settle，
+  // 在「选择…」按钮上按 Esc 走的是全局关闭浮层，漏了它、工作区就停在旧的根。这些路最后都走 closeChipPop
+  // （弹层唯一的关闭口），把 settle 挂在它那一处即可：同步、确定，也不必拿 DOM 观察器等这一块离开页面。
+  let settled = false;
   const settle = () => {
     if (settled) return;
     settled = true;
-    observer?.disconnect();
     onSettle?.();
   };
-  if (onSettle) {
-    observer = new MutationObserver(() => {
-      if (!pop.isConnected) settle();
-    });
-    observer.observe(pop.parentElement || document.body, { childList: true });
-  }
+  if (onSettle) /** @type {any} */ (pop)._onClose = settle;
   const input = pop.querySelector("#workdirInput"),
     commit = (dir, close = false) => {
       onCommit(dir.trim());

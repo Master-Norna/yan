@@ -195,8 +195,13 @@ function isShown(selector) {
   return !!el && !el.classList.contains("hidden") && !el.classList.contains("leaving");
 }
 // ---------- 浮着的小菜单与弹层：挂在 body 上、按锚点定位，点别处、Esc、锚点所在容器滚动都收 ----------
+// 弹层要落定时挂一个 _onClose（目录签即此用）：这里是所有 .chip-pop 唯一的关闭口，回调在移出页面前叫一声，
+// 收口的几条路（回车、选好、解开、点别处、Esc、锚点滚动）就都算落定，不必各自补一遍，也不必拿 DOM 观察器等它离开页面。
 function closeChipPop() {
-  document.querySelectorAll(".chip-pop").forEach(pop => pop.remove());
+  for (const pop of document.querySelectorAll(".chip-pop")) {
+    pop.remove();
+    /** @type {any} */ (pop)._onClose?.();
+  }
   document.querySelectorAll("#workStrips .work-row.ctx-target").forEach(row => row.classList.remove("ctx-target"));
 }
 function openChipPop(anchor, host, html) {
