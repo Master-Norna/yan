@@ -267,6 +267,12 @@ try {
 
   // 二、预览该比浏览器严的地方：取件只在这一层目录之内
   const origin = new URL(await evalJs(`document.querySelector(${JSON.stringify(frameSelector)}).src`)).origin;
+  const sandbox = await evalJs(`[...document.querySelector(${JSON.stringify(frameSelector)}).sandbox].join(" ")`);
+  check(
+    "预览框给足网页该有的许可，但不给顶层导航",
+    sandbox.includes("allow-same-origin") && sandbox.includes("allow-modals") && !sandbox.includes("allow-top-navigation"),
+    sandbox
+  );
   const status = (route, init) =>
     fetch(origin + route, init)
       .then(res => res.status)
