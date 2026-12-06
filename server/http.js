@@ -15,6 +15,8 @@ function sendJson(res, status, data) {
   });
   res.end(body);
 }
+// 总线外层与模型对话的 JSON 上限。
+const LARGE_REQUEST_LIMIT = 32 * 1024 * 1024;
 // 请求体上限默认 16 MB：桥接就在本机，绝大多数接口带的是几句交代，整份读进内存再 JSON.parse 的那一下是同步的，
 // 上限越大越容易被一份离谱的请求体卡住事件循环。确需大载荷的路由（存对话、写文件）在注册时显式放宽。
 function readJson(req, limit = 16 * 1024 * 1024) {
@@ -346,6 +348,7 @@ async function fileHash(file, signal = undefined) {
   return hash.digest("hex");
 }
 module.exports = {
+  LARGE_REQUEST_LIMIT,
   sendJson,
   readJson,
   jsonRoute,

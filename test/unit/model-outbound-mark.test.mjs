@@ -20,7 +20,7 @@ const chat = model.routes["POST /api/chat"],
 let answer = null,
   sent = null;
 globalThis.fetch = async (url, init) => {
-  sent = { url: String(url), headers: /** @type {any} */ (init?.headers) || {} };
+  sent = { url: String(url), headers: /** @type {any} */ (init?.headers) || {}, bytes: Buffer.byteLength(init?.body || "") };
   return answer();
 };
 
@@ -59,9 +59,9 @@ class Res extends Writable {
   }
 }
 
-async function ask(profile) {
+async function ask(profile, content = "你好") {
   const res = new Res();
-  const body = { profile, messages: [{ role: "user", content: "你好" }] };
+  const body = { profile, messages: [{ role: "user", content }] };
   await chat(Readable.from([Buffer.from(JSON.stringify(body))]), res);
   return res;
 }
@@ -78,6 +78,13 @@ test("对话发往上游时带上标记，Bearer 鉴权头照旧在", async () =
   assert.equal(sent.headers[OUTBOUND_MARK], "1", `出站的对话请求要带 ${OUTBOUND_MARK}`);
   assert.equal(sent.headers.Authorization, "Bearer sk-test", "加了标记不能把原来的鉴权头挤掉");
   assert.equal(sent.headers["Content-Type"], "application/json; charset=utf-8");
+});
+
+test("模型对话直连可送超过普通接口上限的消息", async () => {
+  answer = eventStream;
+  const res = await ask(openai, "字".repeat(6 * 1024 * 1024));
+  assert.equal(res.status, 200, res.text);
+  assert.ok(sent.bytes > 16 * 1024 * 1024, "假上游确实收到了超过 16 MB 的内容");
 });
 
 test("对话走 Anthropic 那路时也带上标记，x-api-key 与版本头照旧在", async () => {

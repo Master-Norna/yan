@@ -10,7 +10,7 @@
 //   needsBaseUrl              是否要填 Base URL（ChatGPT 订阅不用）
 const { Readable } = require("node:stream");
 const { finished } = require("node:stream/promises");
-const { sendJson, readJson, jsonRoute, requestSignal, stamp } = require("../http.js");
+const { sendJson, readJson, jsonRoute, requestSignal, stamp, LARGE_REQUEST_LIMIT } = require("../http.js");
 const { readLimitedBytes, ERROR_BODY_LIMIT } = require("../web.js");
 const fetchUpstream = require("./upstream.js");
 const openai = require("./openai.js");
@@ -204,7 +204,8 @@ module.exports = function createModel({ home, route = jsonRoute }) {
   async function handleChat(req, res) {
     const meter = { model: "", opened: 0, last: 0, bytes: 0, finish: "" };
     try {
-      const body = await readJson(req),
+      // 大模型请求会绕开总线直连：保留 32 MB 预算，其余接口仍用默认上限。
+      const body = await readJson(req, LARGE_REQUEST_LIMIT),
         { config, provider } = resolveProfile(body.profile, true);
       meter.model = config.model;
       if (!Array.isArray(body.messages) || !body.messages.length) throw Error("消息不能为空");
