@@ -142,7 +142,7 @@ test("MCP 服务失败后到期重试，同一配置不永久缓存失败", asyn
   assert.equal(f.mcp.servers.A.ok, true);
 });
 
-test("外部服务迟迟不响应时，发送消息只等短窗口", async () => {
+test("外部服务迟迟不响应时，发送消息只等短窗口，不向用户提示", async () => {
   const f = load([
     "mcpForTurn",
     "setMcpEnv: (configs, call) => { store.settings.mcpServers = configs; bridge = call; renderMcpStatus = () => {}; }",
@@ -160,8 +160,8 @@ test("外部服务迟迟不响应时，发送消息只等短窗口", async () =>
     message => waits.push(message)
   );
   await f.mcpForTurn();
+  assert.equal(waits.length, 1);
   assert.equal(waits[0], 10000);
-  assert.match(waits[1], /仍在连接/);
   finish({ servers: { slow: { ok: true, tools: [] } } });
 });
 
@@ -204,10 +204,10 @@ test("MCP 超限时目录与直接调用共存，恢复后还原且不改配置"
   assert.ok(f.TOOLS.has(f.mcpFunctionName("small", "tool0")));
   assert.match(f.mcpDirectory(null), /tool129/);
   assert.equal(configs.big.load, undefined);
-  assert.equal(notices.length, 1);
+  assert.equal(notices.length, 0, "转按需不向用户提示");
   assert.ok([...f.TOOLS.values()].filter(tool => tool.run && tool.offer !== false).length <= 128);
   f.registerMcpTools();
-  assert.equal(notices.length, 1);
+  assert.equal(notices.length, 0);
   f.mcp.servers.big.tools = [spec(0)];
   f.registerMcpTools();
   assert.deepEqual(f.mcp.overflow, []);

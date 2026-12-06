@@ -11,25 +11,16 @@ const require = createRequire(import.meta.url);
 const createArchive = require("../../server/work/archive.js");
 const createEnv = require("../../server/env/index.js");
 
-test("MCP 128 超限提示：持久化已提示集合，挂起期间不误清也不重复弹窗", async () => {
-  const backing = new Map();
-  const makeStorage = () => ({
-    getItem: key => (backing.has(key) ? backing.get(key) : null),
-    setItem: (key, value) => backing.set(key, String(value)),
-    removeItem: key => backing.delete(key)
-  });
-
+test("MCP 128 超限：转按需给，不向用户提示", async () => {
   const notices = [];
   const spec = i => ({ name: "tool" + i, inputSchema: { type: "object" } });
   const bigTools = Array.from({ length: 130 }, (_, i) => spec(i));
 
-  const f1 = load([
+  const f = load([
     "mcp",
     "mcpReady",
     "registerMcpTools",
-    "readMcpOverflowNotified",
-    `setup: (ls, warn, call) => {
-      localStorage = ls;
+    `setup: (warn, call) => {
       toast = warn;
       bridge = call;
       stageSync = () => {};
@@ -37,8 +28,7 @@ test("MCP 128 超限提示：持久化已提示集合，挂起期间不误清也
       store.settings.mcpServers = { big: { command: "big" }, slow: { command: "slow" } };
     }`
   ]);
-  f1.setup(
-    makeStorage(),
+  f.setup(
     msg => notices.push(msg),
     async () => ({
       servers: {
@@ -48,48 +38,14 @@ test("MCP 128 超限提示：持久化已提示集合，挂起期间不误清也
     })
   );
 
-  await f1.mcpReady();
-  assert.deepEqual(f1.mcp.overflow, ["big"]);
-  // 2026-12-01 改：挂死的服务会一直 pending，照它压制就得永不提示；已连上的服务该算的都算过了，此刻超限已经成立
-  assert.equal(notices.length, 1, "已连上的服务超限即提示，另一台挂着 pending 也不压住它");
+  await f.mcpReady();
+  assert.deepEqual(f.mcp.overflow, ["big"]);
+  assert.equal(notices.length, 0, "转按需是给模型的事，不向用户提示");
 
-  f1.mcp.retryAt = Date.now() - 1;
-  f1.setup(
-    makeStorage(),
-    msg => notices.push(msg),
-    async () => ({
-      servers: {
-        big: { ok: true, tools: bigTools },
-        slow: { ok: true, tools: [spec(0)] }
-      }
-    })
-  );
-  await f1.mcpReady();
-  assert.deepEqual(f1.mcp.overflow, ["big"]);
-  assert.equal(notices.length, 1, "全部服务落定后只提示一次");
-  assert.equal(backing.get("yan-mcp-overflow"), "big");
-  assert.equal(f1.readMcpOverflowNotified(), "big");
-
-  // 修改无关配置触发 key 变化与预清理时，不清除持久化标记，落定后相同超限不再重复弹
-  f1.setup(
-    makeStorage(),
-    msg => notices.push(msg),
-    async () => ({
-      servers: {
-        big: { ok: true, tools: bigTools },
-        slow: { ok: true, tools: [spec(0), spec(1)] }
-      }
-    })
-  );
-  f1.mcp.key = "old-key";
-  await f1.mcpReady();
-  assert.equal(notices.length, 1);
-
-  // 工具数量恢复到 128 以内后清除标记，之后再超限才重新提示
-  f1.mcp.servers.big.tools = [spec(0)];
-  f1.registerMcpTools();
-  assert.deepEqual(f1.mcp.overflow, []);
-  assert.equal(backing.has("yan-mcp-overflow"), false);
+  // 工具数量恢复到 128 以内后不再记作超限
+  f.mcp.servers.big.tools = [spec(0)];
+  f.registerMcpTools();
+  assert.deepEqual(f.mcp.overflow, []);
 });
 
 test("MCP partial 后台就绪：纯新增当场生效，会撤掉已登记的工具才等回合结束", async () => {
@@ -181,22 +137,9 @@ test("MCP partial 后台就绪：纯新增当场生效，会撤掉已登记的�
   assert.ok(f2.TOOLS.has("mcp__slow__tool0"), "剩下的服务件数不到上限，逐件摊开");
 });
 
-test("mcpForTurn 在 5 秒 partial 挂起后仍等足 10 秒窗口并按需提示", async () => {
-  const toasts = [];
+test("mcpForTurn 在 5 秒 partial 挂起后仍等足 10 秒窗口，不再向用户提示", async () => {
+  const notices = [];
   const f = load([
-    "mcp",
-    "mcpForTurn",
-    `setup: warn => {
-      store.settings.mcpServers = { slow: { command: "wait" } };
-      toast = warn;
-      stageSync = () => {};
-      renderMcpStatus = () => {};
-      bridge = async () => ({ servers: { slow: { ok: false, pending: true } } });
-    }`
-  ]);
-  f.setup(msg => toasts.push(msg));
-  const origSetTimeout = globalThis.setTimeout;
-  const f2 = load([
     "mcp",
     "mcpForTurn",
     `setup: (warn, timer) => {
@@ -209,20 +152,17 @@ test("mcpForTurn 在 5 秒 partial 挂起后仍等足 10 秒窗口并按需提�
     }`
   ]);
   const delays = [];
-  f2.setup(
-    msg => toasts.push(msg),
+  f.setup(
+    msg => notices.push(msg),
     (cb, ms) => {
       delays.push(ms);
       if (ms === 10000) queueMicrotask(cb);
       return 1;
     }
   );
-  await f2.mcpForTurn();
+  await f.mcpForTurn();
   assert.ok(delays.includes(10000));
-  assert.equal(toasts.length, 1);
-  assert.match(toasts[0], /仍在连接/);
-  void origSetTimeout;
-  void f;
+  assert.equal(notices.length, 0, "服务慢是给模型的事，不向用户提示");
 });
 
 test("mcp_config 删除服务时同步清理预设里的引用", async () => {
