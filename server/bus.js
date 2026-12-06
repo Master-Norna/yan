@@ -6,7 +6,7 @@
 "use strict";
 const { Readable, Writable } = require("node:stream");
 const { StringDecoder } = require("node:string_decoder");
-const { sendJson, readJson } = require("./http.js");
+const { sendJson, readJson, LARGE_REQUEST_LIMIT } = require("./http.js");
 
 // 替各接口接响应的 res：与 http.ServerResponse 用到的那几样同形（writeHead / setHeader / write / end / close 事件），
 // 写出的东西转成事件交给 emit。页面停了（cancel）或整页断开时 destroy，接口照旧从 close 事件知道对方走了
@@ -159,7 +159,7 @@ module.exports = function createBus({ dispatch, onPages = () => {} }) {
 
   async function send(req, res) {
     // 大请求由客户端直连原接口，免掉嵌套 JSON 的多份副本；总线只接小的交代。
-    const { page, id, path, body } = await readJson(req, 32 * 1024 * 1024),
+    const { page, id, path, body } = await readJson(req, LARGE_REQUEST_LIMIT),
       entry = pages.get(page);
     if (!entry) return sendJson(res, 409, { error: "总线未接通" });
     if (typeof id !== "string" || !id || typeof path !== "string" || !path.startsWith("/api/") || path.startsWith("/api/bus"))
