@@ -422,7 +422,6 @@ $("#history").addEventListener("drop", event => {
     target = dropGroupOf(event)?.dataset.group || "";
   if (!c || (c.groupId || "") === target) return;
   moveToGroup(c, target);
-  toast(target ? t`移入「${groupsList().find(group => group.id === target)?.name}」` : t("已移出分组"));
 });
 $("#history").addEventListener("dragend", () => {
   clearDropMarks();

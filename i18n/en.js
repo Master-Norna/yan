@@ -1055,8 +1055,6 @@ var YAN_EN = {
   "对话.md": "chat.md",
   "移出此组，退回散列": "Remove from group",
   移出: "Remove",
-  "移入「{0}」": 'Moved to "{0}"',
-  已移出分组: "Removed from group",
 
   // ---- 听音 ----
   "附件 · {0}": "Attachment · {0}",
