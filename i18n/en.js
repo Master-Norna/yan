@@ -1462,6 +1462,7 @@ var YAN_EN = {
   "已结束 · 退出码 {0}": "Finished · exit code {0}",
   "转入后台 {0} · {1}{2}": "Moved to background {0} · {1}{2}",
   "已收入 {0} 个夹、{1} 件": "Added {0} {0|folder|folders} and {1} {1|file|files}",
+  "已收入 {0} 个夹": "{0} {0|folder|folders} added",
   "文件夹未能收入：{0}": "Could not add the folder: {0}",
   "文件夹请拖进卷宗：案上只放文件": "Drop folders into the archive; attachments take files only",
   "完成 · {0}": "Done · {0}",
