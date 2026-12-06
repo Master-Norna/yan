@@ -22,14 +22,24 @@ const ID = /^[a-f0-9]{32}$/,
   DRAFT_BYTES = 1024 * 1024,
   // 网址以「/」结尾（含只有根）时落到哪一件上：与常见的静态服务一致，网页里链到「./」也能落到项目首页
   INDEX = ["index.html", "index.htm"];
-// fileMime 是给「看一份文件」用的（.js 会当纯文本），网页里这几样要按浏览器认的类型给；其余照它的表
+// fileMime 是给「看一份文件」用的（.js 会当纯文本），网页里这几样要按浏览器认的类型给；其余照它的表。
+// wasm、字体、source map 这几样浏览器认 MIME（WASM 尤其：instantiateStreaming 只吃 application/wasm），
+// fileMime 的表里没有，缺了会被当二进制送出去、网页那一步就断。cjs 同理，在 fileMime 里是纯文本。
 const WEB_TYPES = new Map([
   [".html", "text/html"],
   [".htm", "text/html"],
   [".js", "text/javascript"],
   [".mjs", "text/javascript"],
+  [".cjs", "text/javascript"],
   [".css", "text/css"],
-  [".xml", "application/xml"]
+  [".xml", "application/xml"],
+  [".wasm", "application/wasm"],
+  [".woff", "font/woff"],
+  [".woff2", "font/woff2"],
+  [".ttf", "font/ttf"],
+  [".otf", "font/otf"],
+  [".map", "application/json; charset=utf-8"],
+  [".webmanifest", "application/manifest+json"]
 ]);
 const typeOf = name => WEB_TYPES.get(path.extname(name).toLowerCase()) || fileMime(name);
 // 浏览器仍识别原件的 BOM 与页内 charset；没有声明的网页通常是 UTF-8，而不是浏览器的旧默认编码。
@@ -56,6 +66,10 @@ function urlParts(pathname) {
   const tail = pathname.replace(/^\/+/, "");
   return { parts: tail.split("/").filter(Boolean).map(decodeURIComponent), dir: !tail || tail.endsWith("/") };
 }
+// 每一份预览另取一个端口。端口不复用：来源（协议+主机+端口）因此每份预览都不同，
+// 上一次预览留下的 Service Worker、IndexedDB、缓存不会落到下一次头上（见 usedPorts）。
+// Cookie 仍按主机走（见 docs/stage.md 的边界）：换成别的回环地址来隔 Cookie，框就成了跨站，
+// Edge 默认挡掉跨站 Cookie，预览页连自己的 Cookie 都用不了——这一条量过（同站的参照能用，跨站的不能）。
 function listen(server) {
   return new Promise((resolve, reject) => {
     const fail = error => {
@@ -74,6 +88,9 @@ function listen(server) {
 
 module.exports = function createWorkPreview({ resolveWorkdir, storeRoot, bridgePort = 8787 }) {
   const sessions = new Map();
+  // 这个桥接进程用过的端口：同一端口再开预览就换一个，免得浏览器把上一份的存储与 Service Worker 接着用。
+  // 重启桥接后这份名单就没了，跨重启的端口复用不去追（浏览器那一侧无从清）。
+  const usedPorts = new Set();
   // 只许言的页面嵌这一份：别的网站即使猜到端口也套不进自己的框。
   const policy = `frame-ancestors 'self' http://127.0.0.1:${bridgePort} http://localhost:${bridgePort}`;
   function forget(id) {
@@ -220,12 +237,26 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot, bridgeP
       if (sessions.size >= MAX_PREVIEWS) forget(sessions.keys().next().value);
       /** @type {{id:string, root:string, entry:string, draft:string|null, port:number, server:import("node:http").Server, expiry:NodeJS.Timeout}} */
       const session = /** @type {any} */ ({ id, root: realRoot, entry: parts.join("/"), draft, port: 0, server: null });
-      session.server = http.createServer((req, res) => void serve(session, req, res));
-      // 起不来（端口耗尽之类）就把这一笔当作没登记，页面照旧拿到一句说明
-      await listen(session.server).catch(error => {
-        throw Error(`未能开始预览：${error.code || error.message}`);
-      });
-      session.port = /** @type {import("node:net").AddressInfo} */ (session.server.address()).port;
+      // 端口由系统分配；分到这个桥接进程用过的就关掉、换一个再来（至多几回）。
+      // 起不来（端口耗尽之类）就把这一笔当作没登记，页面照旧拿到一句说明。
+      let failure = null;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        session.server = http.createServer((req, res) => void serve(session, req, res));
+        failure = await listen(session.server).then(
+          () => null,
+          error => error
+        );
+        if (failure) break;
+        const port = /** @type {import("node:net").AddressInfo} */ (session.server.address()).port;
+        if (!usedPorts.has(port)) {
+          session.port = port;
+          usedPorts.add(port);
+          break;
+        }
+        await new Promise(resolve => session.server.close(resolve));
+        session.server = null;
+      }
+      if (!session.server || !session.port) throw Error(`未能开始预览：${failure?.code || failure?.message || "端口复用"}`);
       session.expiry = setTimeout(() => forget(id), IDLE_MS).unref();
       sessions.set(id, session);
       onResponseSettled(res, finished => {

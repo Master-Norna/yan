@@ -49,7 +49,9 @@ for (const [file, content] of [
 const image = document.querySelector("img");
 if (image.complete) tell(image.naturalWidth);
 else { image.onload = () => tell(image.naturalWidth); image.onerror = () => tell(0); }</script>`
-  ]
+  ],
+  // 空模块：只验 MIME 与 instantiateStreaming 这一步，不验 wasm 的内容
+  [`${pages}/模块.wasm`, Buffer.from([0, 97, 115, 109, 1, 0, 0, 0])]
 ]) {
   writeFileSync(file, content);
 }
@@ -68,7 +70,8 @@ const MIME = {
   ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml"
+  ".svg": "image/svg+xml",
+  ".wasm": "application/wasm"
 };
 const reference = createServer((req, res) => {
   const rel = decodeURIComponent(new URL(req.url, "http://127.0.0.1").pathname).replace(/^\/+/, "") || "index.html";
@@ -151,6 +154,7 @@ addEventListener("load", async () => {
     storage: attempt(() => { localStorage.setItem("probe", "v"); return localStorage.getItem("probe"); }),
     session: attempt(() => { sessionStorage.setItem("probe", "v"); return sessionStorage.getItem("probe"); }),
     cookie: attempt(() => { document.cookie = "wsprobe=1; path=/"; return document.cookie.includes("wsprobe=1"); }),
+    wasm: await WebAssembly.instantiateStreaming(fetch("./模块.wasm")).then(() => true, error => "fail:" + error.name),
     idb, worker,
     child: { readable: attempt(() => !!child.contentDocument), title: attempt(() => child.contentDocument.title), width: attempt(() => child.contentWindow.__proof?.width) },
     external: await read("${other}/data.json"),
@@ -259,6 +263,7 @@ try {
     ours.storage === "v" && ours.session === "v" && ours.cookie === true && ours.idb === true && ours.worker === true,
     JSON.stringify({ storage: ours.storage, session: ours.session, cookie: ours.cookie, idb: ours.idb, worker: ours.worker })
   );
+  check("WASM 按浏览器认的类型送出（instantiateStreaming 能过）", ours.wasm === true, JSON.stringify(ours.wasm));
   check(
     "网页自己嵌的框照同一层取件，改址也不用重载",
     ours.child?.readable === true && ours.child?.title === "框内页" && ours.child?.width === 42 && ours.history === true,
@@ -283,6 +288,12 @@ try {
   check("不跟指向层外的目录链接", (await status("/子页/外部链接/外部图.svg")) === 404);
   check("绕路的写法也解不出层外的件", (await status("/子页/..%2f..%2f其它素材/外部图.svg")) === 404);
   check("超过单件上限的不给", (await status("/子页/大视频.mp4", { method: "HEAD" })) === 404);
+  check(
+    "WASM 的 Content-Type 是 application/wasm",
+    (await fetch(`${origin}/子页/模块.wasm`)
+      .then(res => res.headers.get("content-type"))
+      .catch(() => "")) === "application/wasm"
+  );
   check(
     "站点根落到那一层的首页",
     await fetch(`${origin}/`)
