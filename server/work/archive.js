@@ -4,7 +4,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const createLocks = require("./locks.js");
-const { sendJson, jsonRoute, errorText, uniqueStamp, sendFile, fileMime, openWithSystem, receiveUpload } = require("../http.js");
+const { sendJson, jsonRoute, errorText, uniqueStamp, sendFile, openWithSystem, receiveUpload } = require("../http.js");
 const { reveal } = require("../platform.js");
 const {
   SCRATCH_DIR,
@@ -326,26 +326,6 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
       sendJson(res, 404, { error: failed(error) });
     }
   }
-  // 网页里的图片由父页先取，再把 Blob 交给隔离框架。只读预览根内的相对图片，不给框架磁盘地址或读取能力。
-  async function handlePreviewImage(req, res) {
-    try {
-      const query = new URL(req.url, "http://127.0.0.1").searchParams,
-        root = resolveWorkdir(query.get("root")),
-        page = resolveFile(query.get("file")),
-        ref = decodeURIComponent((query.get("src") || "").trim().split(/[?#]/, 1)[0]).replace(/\\/g, "/");
-      if (!ref || /^\/|[:\u0000-\u001f]/.test(ref) || /^[\\/]{2}/.test(root) || !pathIsInside(root, page))
-        throw Error("不是目录内的相对图片");
-      const target = resolveInside(root, path.resolve(path.dirname(page), ref)),
-        name = path.basename(target);
-      if (!fileMime(name).startsWith("image/")) throw Error("不是图片");
-      const [realRoot, realFile] = await Promise.all([fs.promises.realpath(root), fs.promises.realpath(target)]);
-      if (/^[\\/]{2}/.test(realRoot) || !pathIsInside(realRoot, realFile) || !fileMime(path.basename(realFile)).startsWith("image/"))
-        throw Error("不是目录内的图片");
-      await sendFile(req, res, realFile, { name, maxBytes: 8 * 1024 * 1024 });
-    } catch (error) {
-      sendJson(res, 404, { error: failed(error) });
-    }
-  }
   // 卷宗里的一项（文件或夹）：须在目录之内、不是根本身、不经链接出界
   async function archiveItem(root, raw) {
     const target = archivePath(root, raw);
@@ -428,7 +408,6 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
     "POST /api/archive/remove": handleArchiveRemove,
     "POST /api/archive/mkdir": handleArchiveMkdir,
     "POST /api/archive/clean": handleArchiveClean,
-    "GET /api/archive/file": handleArchiveFile,
-    "GET /api/archive/preview-image": handlePreviewImage
+    "GET /api/archive/file": handleArchiveFile
   };
 };

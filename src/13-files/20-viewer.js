@@ -109,14 +109,13 @@ function htmlPreviewFile(file, root = "") {
   file = slashed(file);
   return { file, root: root && relInside(root, file) ? root : fileHome(file) };
 }
-async function viewerReader(source, root = "", draftText = null) {
+async function viewerReader(source, draftText = null) {
   if (source.file) {
     const url = localFileUrl(source.file),
       reader = urlReader(url, { stamp: draftText == null ? await stampOf(url) : "" });
     return {
       ...reader,
-      ...(draftText == null ? {} : { text: async () => draftText }),
-      htmlFile: htmlPreviewFile(source.file, root)
+      ...(draftText == null ? {} : { text: async () => draftText })
     };
   }
   if (source.skillDir) {
@@ -192,19 +191,22 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
   else if (fromViewer) stage.focus({ preventScroll: true });
   try {
     let html;
-    if (host === "stage" && !raw && kind === "html" && source.file && relInside(work.root, source.file)) {
-      // 浏览器以原目录为基址读网页；工作区不再先取出、解析或截断 HTML，也不给网页桥接权限。
+    // 有磁盘路径的本机网页都走这一条：浏览器以原件所在目录为基址取相对资源（图、样式、脚本、字体），
+    // 不先把 HTML 取出、解析或截断，也不给网页桥接权限。根取这段对话的落脚处（工作区 / 卷宗）或文件所在的那一层；
+    // 聊天里内嵌的交互 HTML、附件里的网页没有磁盘路径，仍交给页内的隔离运行时（见 fileViewerBody）。
+    if (!raw && kind === "html" && source.file) {
+      const preview = htmlPreviewFile(source.file, host === "stage" ? work.root : "");
       const { id, url } = await bridge(
         "/api/work/html-preview",
-        { workdir: work.root, path: source.file, draft: draftText },
+        { workdir: preview.root, path: preview.file, draft: draftText },
         AbortSignal.timeout(8000)
       );
       if (revision !== viewerRevision) return closeWorkspaceHtmlPreview(id);
       viewerHtmlPreview = id;
       html = `<iframe class="file-viewer-frame" data-work-html-preview sandbox="allow-scripts" src="${escapeHtml(url)}" title="${escapeHtml(title)}"></iframe>`;
     } else {
-      // 其余 HTML 走共用的隔离预览：正文交给框架，图片由父页按原件目录取成 Blob 再递进去
-      const reader = await viewerReader(source, host === "stage" ? work.root : "", draftText);
+      // 其余内容由父页取出、交给共用的隔离预览
+      const reader = await viewerReader(source, draftText);
       if (revision !== viewerRevision) return;
       html = await fileViewerBody(reader, title, raw && (kind === "markdown" || kind === "html") ? "code" : kind, revision);
     }
@@ -793,41 +795,6 @@ function slideViewerHtml(pages, ratio, note, format, canvases = [], titles = [],
     )}</div>${step(t`下一页`, 1, "›")}<span class="viewer-slide-count" data-viewer-slide-count aria-live="polite">1 / ${pages.length}</span></nav></div>`;
 }
 
-// 用 inert template 只认静态标签；父页不执行网页，也不让它在这里自动发子资源请求。
-function previewSourceTree(source) {
-  const template = document.createElement("template");
-  template.innerHTML = source;
-  return template.content;
-}
-async function htmlPreviewImages(tree, { file, root }, revision) {
-  const sources = new Set(),
-    images = new Map(),
-    signal = AbortSignal.timeout(8000);
-  let remaining = 24 * 1024 * 1024;
-  for (const img of tree.querySelectorAll("img[src]")) {
-    const src = img.getAttribute("src");
-    if (!src?.trim() || /^[\s]*(?:[\\/]|[#?]|[\w+.-]+:)/.test(src) || sources.has(src)) continue;
-    if (sources.size >= 64 || revision !== viewerRevision || !remaining || signal.aborted) break;
-    sources.add(src);
-    try {
-      const query = new URLSearchParams({ file, root, src }),
-        response = await fetch(`/api/archive/preview-image?${query}`, { signal });
-      if (
-        !response.ok ||
-        !response.headers.get("content-type")?.startsWith("image/") ||
-        Number(response.headers.get("content-length")) > remaining
-      ) {
-        await response.body?.cancel();
-        continue;
-      }
-      const blob = await response.blob();
-      if (blob.size > remaining) continue;
-      remaining -= blob.size;
-      images.set(src, blob);
-    } catch {}
-  }
-  return images;
-}
 async function fileViewerBody(reader, name, kind, revision = viewerRevision, prepared = null) {
   if (kind === "image") return `<img class="file-viewer-image" src="${escapeHtml(reader.url())}" alt="${escapeHtml(name)}">`;
   // PDF 交给浏览器自带的阅读器；卷宗的响应带 CSP: sandbox，脚本不会以本站身份运行
@@ -843,7 +810,8 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
     if (!looksLikeText(head))
       return `<div class="file-viewer-empty">${t(`此类文件无法在此预览`)}<br>${VIEWER_OPEN_BUTTON}<button type="button" class="outline-btn" data-viewer-download>${t(`下载`)}</button></div>`;
   }
-  // 网页放进与页内 ```html 同一个隔离沙箱：不能读本站的存储，也不能联网
+  // 没有磁盘路径的网页（附件里的 HTML）放进与页内 ```html 同一个隔离沙箱：不能读本站的存储，也不能联网。
+  // 有磁盘路径的本机网页不进这里：它们由浏览器照原件加载（见 openFileViewer），相对资源由那一份临时地址取。
   if (kind === "html") {
     // 大型网页不整份读入，更不将截断的脚本交给交互运行时。
     const htmlLimit = 2000000;
@@ -851,22 +819,27 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
     if (source.length > htmlLimit)
       return `<div class="file-viewer-text"><p class="file-viewer-note">${t("网页过大，仅显示前 20 万字源码")}</p><pre class="file-viewer-code">${escapeHtml(source.slice(0, VIEWER_TEXT_CHARS))}</pre></div>`;
     let theme = vizTheme();
-    // 自带运行时的导出作品：在言里重新打开时取出原始源码，仍用当前的隔离预览，不嵌套导出外壳。
-    let tree = previewSourceTree(source);
-    const frameSource = tree.querySelector('iframe[sandbox="allow-scripts"][srcdoc]')?.getAttribute("srcdoc");
+    // 附件或技能中的导出作品仍须解出源码：隔离运行时会移除外壳的 iframe。
+    // 本机文件已在 openFileViewer 走原生预览，不经过这一支。
+    const template = document.createElement("template");
+    template.innerHTML = source;
+    const frameSource = template.content.querySelector('iframe[sandbox="allow-scripts"][srcdoc]')?.getAttribute("srcdoc");
     if (frameSource) {
-      const packed = previewSourceTree(frameSource).getElementById("yan-preview-export");
+      template.innerHTML = frameSource;
+      const packed = template.content.getElementById("yan-preview-export");
       if (packed) {
-        const data = JSON.parse(packed.textContent);
-        if (typeof data.html === "string") {
-          source = data.html;
-          tree = previewSourceTree(source);
-          theme = data.theme || theme;
+        try {
+          const data = JSON.parse(packed.textContent);
+          if (typeof data?.html === "string") {
+            source = data.html;
+            theme = data.theme || theme;
+          }
+        } catch {
+          // 普通 HTML 也可能碰巧带同名标记；无效的导出数据仍按普通网页处理。
         }
       }
     }
-    const images = reader.htmlFile ? await htmlPreviewImages(tree, reader.htmlFile, revision) : undefined,
-      id = `app${uid().replace(/[^a-z0-9]/gi, "")}`;
+    const id = `app${uid().replace(/[^a-z0-9]/gi, "")}`;
     setTimeout(() => {
       if (revision !== viewerRevision) return;
       const frame = $(`#fileViewerStage iframe[data-viewer-app="${id}"][sandbox="allow-scripts"]`);
@@ -875,7 +848,7 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
         "load",
         () => {
           if (revision === viewerRevision && frame.isConnected && frame.getAttribute("sandbox") === "allow-scripts")
-            frame.contentWindow?.postMessage({ type: "yan-preview-render", id, html: source, theme, scroll: true, images }, "*");
+            frame.contentWindow?.postMessage({ type: "yan-preview-render", id, html: source, theme, scroll: true }, "*");
         },
         { once: true }
       );
