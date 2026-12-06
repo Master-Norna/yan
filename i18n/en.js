@@ -555,6 +555,7 @@ var YAN_EN = {
   卷宗里已没有这件: "This file is no longer in Files",
   取回失败: "Failed to load",
   "{0} 已置于原对话的案上": "{0} attached to its original chat",
+  "已置于原对话的案上：{0} 件附件": "{0} {0|attachment|attachments} added to the original chat",
   "置入失败：{0}": "Attach failed: {0}",
   "松手，收入卷宗": "Drop to save to Files",
   "松手，置于案上": "Drop to attach",
