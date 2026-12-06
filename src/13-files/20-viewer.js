@@ -815,11 +815,31 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
   if (kind === "html") {
     // 大型网页不整份读入，更不将截断的脚本交给交互运行时。
     const htmlLimit = 2000000;
-    const source = await reader.text(htmlLimit);
+    let source = await reader.text(htmlLimit);
     if (source.length > htmlLimit)
       return `<div class="file-viewer-text"><p class="file-viewer-note">${t("网页过大，仅显示前 20 万字源码")}</p><pre class="file-viewer-code">${escapeHtml(source.slice(0, VIEWER_TEXT_CHARS))}</pre></div>`;
-    const theme = vizTheme(),
-      id = `app${uid().replace(/[^a-z0-9]/gi, "")}`;
+    let theme = vizTheme();
+    // 附件或技能中的导出作品仍须解出源码：隔离运行时会移除外壳的 iframe。
+    // 本机文件已在 openFileViewer 走原生预览，不经过这一支。
+    const template = document.createElement("template");
+    template.innerHTML = source;
+    const frameSource = template.content.querySelector('iframe[sandbox="allow-scripts"][srcdoc]')?.getAttribute("srcdoc");
+    if (frameSource) {
+      template.innerHTML = frameSource;
+      const packed = template.content.getElementById("yan-preview-export");
+      if (packed) {
+        try {
+          const data = JSON.parse(packed.textContent);
+          if (typeof data?.html === "string") {
+            source = data.html;
+            theme = data.theme || theme;
+          }
+        } catch {
+          // 普通 HTML 也可能碰巧带同名标记；无效的导出数据仍按普通网页处理。
+        }
+      }
+    }
+    const id = `app${uid().replace(/[^a-z0-9]/gi, "")}`;
     setTimeout(() => {
       if (revision !== viewerRevision) return;
       const frame = $(`#fileViewerStage iframe[data-viewer-app="${id}"][sandbox="allow-scripts"]`);
