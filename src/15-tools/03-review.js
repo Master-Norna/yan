@@ -235,7 +235,6 @@ async function reviewGate(step, args, ctx, flag) {
   } catch (error) {
     if (error.name === "AbortError" && ctx.signal.aborted) throw error;
     // 审查实际没在把关：不能把未取得裁决当作准许，尤其是没有桥接二次筛查的外发。
-    dutyFailed("review", error);
     const outcome = {
       ok: false,
       content: prompt("review.denied", { why: "审查暂不可用，未执行标疑的操作" }),
@@ -244,7 +243,6 @@ async function reviewGate(step, args, ctx, flag) {
     reviewUnavailable.add(outcome);
     return outcome;
   }
-  dutyOk("review");
   if (verdict.ok) {
     tally.streak = 0;
     reviewTally.set(key, tally);

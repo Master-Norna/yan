@@ -254,8 +254,6 @@ test("bridgePrivate 在审查模型不可用时走审查未成提示，显式驳
     "bridgePrivate",
     `setup: mode => {
       reviewOn = () => true;
-      dutyFailed = () => {};
-      dutyOk = () => {};
       Object.assign(PROMPTS, { review: { denied: "审查未准：{{why}}" } });
       askReviewer = async () => {
         if (mode === "error") throw Error("reviewer offline");
