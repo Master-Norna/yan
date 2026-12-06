@@ -18,8 +18,7 @@ async function addFiles(fileList) {
   if (!files.length) return;
   if (view === "library") return addLibraryFiles(files);
   // 一件件读的工夫里人可能已换到别的对话：读好的仍归点选时那一段（见 placeAttachment）
-  const key = draftKey(),
-    sourceView = view;
+  const key = draftKey();
   let count = pendingAttachments.length,
     added = 0;
   for (const file of files) {
@@ -41,8 +40,8 @@ async function addFiles(fileList) {
   }
   persistDraft();
   renderAttachments();
-  // 换了对话或界面，案上的变化不在眼前，才报这一批的完成。
-  if (added && (draftKey() !== key || view !== sourceView)) toast(t`已置于原对话的案上：${added} 件附件`);
+  // 换了对话，案上的变化才真的不在眼前；只是开了卷宗面板，回对话案上就在，不必说
+  if (added && draftKey() !== key) toast(t`已置于原对话的案上：${added} 件附件`);
 }
 // 读好的一件放上案：案上（pendingAttachments）此刻若已换成别段的草稿，就记进原来那段的草稿里，回去时还在
 function placeAttachment(key, file) {
