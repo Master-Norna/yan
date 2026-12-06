@@ -46,6 +46,9 @@ async function htmlMime(handle) {
 }
 const isHtml = file => /\.html?$/i.test(file);
 const isShare = file => /^[\\/]{2}/.test(file);
+// 临时地址本身就是凭据（见 serve 里跨源那一节）：调试日志里只留前缀和「<id>」，别让日志成为泄露口。
+// 编号后面可能紧跟子路径或查询串，也可能就到头。
+const redactPath = urlPath => String(urlPath || "").replace(/^\/work-preview\/[a-f0-9]{32}(?=\/|\?|$)/, `${PREFIX}<id>`);
 // 不暴露点目录、数据流、Windows 别名或设备。解码只做一次，解出的分隔符不能当作文件名。
 const visiblePart = name =>
   name &&
@@ -156,6 +159,9 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot }) {
     ].join("; ");
     res.setHeader("Content-Security-Policy", policy);
     res.setHeader("X-DNS-Prefetch-Control", "off");
+    // 这一页自己是不透明来源，任何网站放出的沙箱 iframe 也是：CORS 请求都报 Origin: null，按来源分不出谁是谁。
+    // 真正的边界是地址里的 128 位随机数——拿到地址的一方本就能整份读，把许可收成 null 也挡不住（浏览器实测过）。
+    // 所以照给 *（模块脚本、fetch、字体都要它），另把地址从日志里抹掉（见 redactPath）。
     res.setHeader("Access-Control-Allow-Origin", "*");
     const parts = encoded.map(part => {
       try {
@@ -209,5 +215,10 @@ module.exports = function createWorkPreview({ resolveWorkdir, storeRoot }) {
       await handle?.close();
     }
   }
-  return { prefix: PREFIX, serve, routes: { "POST /api/work/html-preview": start, "POST /api/work/html-preview/close": close } };
+  return {
+    prefix: PREFIX,
+    serve,
+    redactPath,
+    routes: { "POST /api/work/html-preview": start, "POST /api/work/html-preview/close": close }
+  };
 };

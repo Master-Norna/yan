@@ -401,9 +401,11 @@ const DEBUG = /^(1|true|yes)$/i.test(String(process.env.YAN_DEBUG || ""));
 // 一次请求的分发：直接发来的与总线转进来的（server/bus.js）走同一套门禁与接口表
 async function dispatch(req, res) {
   if (DEBUG) {
-    console.log(`${stamp()} ${req.method} ${req.url} origin=${req.headers.origin || "-"}`);
+    // 预览的临时地址是凭据（见 server/work/preview.js），日志里抹掉编号
+    const logged = WORK.preview.redactPath(req.url);
+    console.log(`${stamp()} ${req.method} ${logged} origin=${req.headers.origin || "-"}`);
     res.on("close", () => {
-      if (!res.writableFinished) console.log(`${stamp()}   ↳ ${req.method} ${req.url} 连接在响应写完前断开`);
+      if (!res.writableFinished) console.log(`${stamp()}   ↳ ${req.method} ${logged} 连接在响应写完前断开`);
     });
   }
   try {
