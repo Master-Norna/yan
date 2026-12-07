@@ -85,7 +85,9 @@ function stageArtGeometry(seed, kind, w, h) {
           ca = Math.cos(a),
           sa = Math.sin(a),
           f = 1 + rough * Math.cos(3 * t + phase + u) + 0.1 * Math.sin(2 * t + u * 1.5) + 0.045 * Math.sin(5 * t + u * 3),
-          x = echo ? r * Math.cos(t) * (1 + 0.3 * Math.cos(2 * t + u * twist * 4)) : r * f * Math.cos(t) * 1.06 + 0.12 * r * Math.sin(2 * t),
+          x = echo
+            ? r * Math.cos(t) * (1 + 0.3 * Math.cos(2 * t + u * twist * 4))
+            : r * f * Math.cos(t) * 1.06 + 0.12 * r * Math.sin(2 * t),
           y = echo
             ? r * 0.49 * Math.sin(t + u * 0.9) + r * 0.13 * Math.sin(3 * t + phase)
             : r * f * Math.sin(t) * 0.83 + 0.08 * r * Math.cos(3 * t + phase);
