@@ -64,45 +64,67 @@ function stageArtGeometry(seed, kind, w, h) {
     }
     return { lines, dots };
   }
-  const count = 62 + Math.floor(random() * 13),
+  const count = 80 + Math.floor(random() * 13),
     rough = 0.12 + random() * 0.075,
-    twist = 0.6 + random() * 0.8,
-    amp = 0.17 + random() * 0.08;
+    twist = 0.45 + random() * 1.1,
+    amp = 0.15 + random() * 0.24,
+    flowSpan = 1.75 + random() * 0.65,
+    flowFrequency = 4 + random() * 4.5,
+    flowPhase = random() * STAGE_ART_TAU,
+    flowPinch = 0.42 + random() * 0.22,
+    flowDrift = (random() - 0.5) * 0.55,
+    echoX = w * (0.38 + random() * 0.38),
+    echoY = h * (0.34 + random() * 0.43),
+    echoRadius = Math.hypot(w, h) * (0.92 + random() * 0.24),
+    echoAspect = 0.58 + random() * 0.31,
+    echoFold = 0.17 + random() * 0.17,
+    echoAngle = (narrow ? Math.PI / 2 : 0) + (random() - 0.5) * 1.6;
   for (let i = 0; i < count; i++) {
     const u = i / (count - 1),
       points = [];
     for (let j = 0; j <= 128; j++) {
       const v = j / 128,
         t = v * STAGE_ART_TAU,
-        r = 6 + u * radius;
+        r = 6 + radius * (0.45 * u + 0.55 * u ** 1.36);
       if (kind === "flow") {
         const axis = narrow ? h : w,
           cross = narrow ? w : h,
-          base = cross * (0.5 + amp * Math.sin(v * 5.8 + phase * 0.3 - 1.4) + 0.12 * Math.cos(v * 9.1 + 0.3)),
-          env = 0.23 + 0.85 * Math.sin(v * Math.PI + 1.7) ** 2,
-          b = base + (u - 0.5) * cross * 0.92 * env + cross * 0.08 * Math.sin(v * 7 + u * 2.5),
-          a = -axis * 0.15 + v * axis * 1.3;
+          base = cross * (0.5 + amp * Math.sin(v * flowFrequency + flowPhase) + flowDrift * (v - 0.5)),
+          env = flowPinch + (1.15 - flowPinch) * Math.sin(v * Math.PI + flowPhase) ** 2,
+          b = base + (u - 0.5) * cross * flowSpan * env + cross * 0.06 * Math.sin(v * 7 + u * 2.5),
+          a = -axis * 0.18 + v * axis * 1.36;
         points.push(...(narrow ? [b, a] : [a, b]));
       } else {
         const echo = kind === "echo",
-          a = (narrow && echo ? 1 : tilt) + u * (echo ? 0.18 : 0.45),
+          a = (echo ? echoAngle : tilt) + u * (echo ? 0.28 : 0.45),
           ca = Math.cos(a),
           sa = Math.sin(a),
           f = 1 + rough * Math.cos(3 * t + phase + u) + 0.1 * Math.sin(2 * t + u * 1.5) + 0.045 * Math.sin(5 * t + u * 3);
         let x, y;
         if (echo) {
-          x = r * Math.cos(t) * (1 + 0.3 * Math.cos(2 * t + u * twist * 4));
-          y = r * 0.49 * Math.sin(t + u * 0.9) + r * 0.13 * Math.sin(3 * t + phase);
+          const er = 6 + u * echoRadius;
+          x = er * Math.cos(t) * (1 + echoFold * Math.cos(2 * t + u * twist * 4));
+          y = er * echoAspect * Math.sin(t + u * 0.9) + er * 0.1 * Math.sin(3 * t + phase);
         } else {
           x = r * f * Math.cos(t) * 1.06 + 0.12 * r * Math.sin(2 * t);
           y = r * f * Math.sin(t) * 0.83 + 0.08 * r * Math.cos(3 * t + phase);
         }
         const driftX = echo ? 0 : size * 0.25 * u * u,
           driftY = echo ? 0 : size * 0.06 * Math.sin(u * 3.4);
-        points.push(cx + x * ca - y * sa - driftX, cy + x * sa + y * ca + driftY);
+        points.push((echo ? echoX : cx) + x * ca - y * sa - driftX, (echo ? echoY : cy) + x * sa + y * ca + driftY);
       }
     }
-    line(points, i, kind !== "flow", i === Math.floor(count * 0.57), kind === "flow" ? 0.39 : 0.25 + 0.32 * (1 - u));
+    const major = i % 8 === 0,
+      band = 0.5 + 0.5 * Math.sin(u * STAGE_ART_TAU * 2 + phase),
+      red = i === Math.floor(count * 0.58);
+    line(points, i, kind !== "flow", red, red ? 0.58 : major ? 0.59 : 0.25 + band * 0.18);
+    lines.at(-1).width = major ? 0.86 : 0.38 + band * 0.21;
+  }
+  if (kind !== "flow") {
+    dots.push({ x: kind === "echo" ? echoX : cx, y: kind === "echo" ? echoY : cy, r: 1.8, opacity: 0.68, red: true });
+  }
+  for (let i = 0; i < 650; i++) {
+    dots.push({ x: random() * w, y: random() * h, r: 0.18 + random() * 0.25, opacity: 0.055, red: false });
   }
   return { lines, dots };
 }
@@ -117,6 +139,9 @@ let stageArtTab = "",
   stageArtDpr = 1;
 /** @type {ReturnType<typeof stageArtGeometry> | null} */
 let stageArtScene = null;
+/** @typedef {{ indices: Uint16Array, weights: Float32Array }} StageArtStencil */
+/** @type {{ lines: StageArtStencil[], dots: StageArtStencil } | null} */
+let stageArtStencils = null;
 /** @typedef {{ x: number, y: number }} StageArtPoint */
 /** @typedef {{ from: StageArtPoint, to: StageArtPoint }} StageArtSegment */
 /** @typedef {{ x: number, y: number, time: number }} StageArtPulse */
@@ -139,6 +164,9 @@ function stageArtStop() {
   stageArtPointer = null;
   stageArtPulses = [];
 }
+function stageArtReleaseScene() {
+  stageArtScene = stageArtStencils = null;
+}
 function stageArtWake() {
   if (stageArtTab && !stageArtFrame && stageVisible()) stageArtFrame = requestAnimationFrame(stageArtDraw);
 }
@@ -148,13 +176,13 @@ function stageNewPageSync(id) {
   if (id === stageArtTab) {
     if (id && !stageVisible()) {
       stageArtStop();
-      stageArtScene = null;
+      stageArtReleaseScene();
     } else if (id && !stageArtScene) stageArtResize();
     return;
   }
   stageArtStop();
   stageArtTab = id;
-  stageArtScene = null;
+  stageArtReleaseScene();
   $("#stageView").classList.toggle("newpage", !!id);
   $("#stageNewPage").classList.toggle("hidden", !id);
   if (!id) return;
@@ -190,16 +218,68 @@ function stageArtResize() {
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   stageArtScene = stageArtGeometry(state.seed, state.kind, w, h);
+  stageArtStencils = {
+    lines: stageArtScene.lines.map(line => stageArtStencil(line.points, w, h)),
+    dots: stageArtStencil(
+      stageArtScene.dots.flatMap(dot => [dot.x, dot.y]),
+      w,
+      h
+    )
+  };
   // 指针路径与涟漪都是旧画幅上的坐标；留痕本身按比例保留。
   stageArtPending.length = 0;
   stageArtPointer = null;
   stageArtPulses = [];
   stageArtWake();
 }
-/** @param {StageArtState} state @param {{ x: number, y: number, amount: number }} p @param {number} w @param {number} h */
+// 三次 B 样条：跨网格边界时一阶、二阶导数连续。权重只在生成或调整画幅时算一次。
+/** @param {number} t */
+function stageArtBasis(t) {
+  const t2 = t * t,
+    t3 = t2 * t;
+  return [(1 - t) ** 3 / 6, (3 * t3 - 6 * t2 + 4) / 6, (-3 * t3 + 3 * t2 + 3 * t + 1) / 6, t3 / 6];
+}
+/** @param {number[]} points @param {number} w @param {number} h @returns {StageArtStencil} */
+function stageArtStencil(points, w, h) {
+  const n = STAGE_ART_GRID,
+    indices = new Uint16Array((points.length / 2) * 16),
+    weights = new Float32Array(indices.length);
+  /** @param {number} v */
+  const clamp = v => Math.max(0, Math.min(n - 1, v));
+  for (let p = 0; p < points.length; p += 2) {
+    // 边外也延续同一条曲线，直到进入常值区，不在画幅边缘截断导数。
+    const gx = Math.max(-2, Math.min(n + 1, (points[p] / w) * (n - 1))),
+      gy = Math.max(-2, Math.min(n + 1, (points[p + 1] / h) * (n - 1))),
+      ix = Math.floor(gx),
+      iy = Math.floor(gy),
+      bx = stageArtBasis(gx - ix),
+      by = stageArtBasis(gy - iy);
+    for (let j = 0; j < 4; j++)
+      for (let i = 0; i < 4; i++) {
+        const k = p * 8 + j * 4 + i;
+        indices[k] = clamp(iy + j - 1) * n + clamp(ix + i - 1);
+        weights[k] = bx[i] * by[j];
+      }
+  }
+  return { indices, weights };
+}
+/** @param {{ dx: Float32Array, dy: Float32Array }} field @param {StageArtStencil} stencil @param {number} point */
+function stageArtSample(field, stencil, point) {
+  const start = point * 16;
+  let x = 0,
+    y = 0;
+  for (let k = start; k < start + 16; k++) {
+    const i = stencil.indices[k],
+      weight = stencil.weights[k];
+    x += field.dx[i] * weight;
+    y += field.dy[i] * weight;
+  }
+  return [x, y];
+}
+/** @param {StageArtState} state @param {{ x: number, y: number, amount: number, mx?: number, my?: number }} p @param {number} w @param {number} h */
 function stageArtStamp(state, p, w, h) {
   const n = STAGE_ART_GRID,
-    radius = Math.min(110, Math.min(w, h) * 0.27),
+    radius = Math.min(115, Math.min(w, h) * 0.32),
     limit = Math.min(32, Math.min(w, h) * 0.08),
     sign = state.kind === "stars" ? -1 : 1;
   const minX = Math.max(0, Math.floor(((p.x - radius * 2) / w) * (n - 1))),
@@ -213,10 +293,14 @@ function stageArtStamp(state, p, w, h) {
         ay = (y / (n - 1)) * h - p.y,
         d2 = ax * ax + ay * ay;
       if (d2 > radius * radius * 4) continue;
-      const force = sign * p.amount * 6 * Math.exp(-d2 / (radius * radius * 0.48)),
-        d = Math.sqrt(d2) + 10;
-      let dx = state.dx[i] * w + (ax / d) * force,
-        dy = state.dy[i] * h + (ay / d) * force;
+      const oldX = state.dx[i] * w,
+        oldY = state.dy[i] * h,
+        slack = Math.max(0, 1 - (Math.hypot(oldX, oldY) / limit) ** 2),
+        g = Math.exp(-d2 / (radius * radius * 0.6)) * slack,
+        force = sign * p.amount * 8.5,
+        d = Math.sqrt(d2) + 14;
+      let dx = oldX + g * ((ax / d) * force + (p.mx || 0) * 0.32),
+        dy = oldY + g * ((ay / d) * force + (p.my || 0) * 0.32);
       const len = Math.hypot(dx, dy);
       if (len > limit) {
         dx *= limit / len;
@@ -237,7 +321,8 @@ function stageArtTrail(state, segment, w, h) {
     count = Math.min(12, Math.max(1, Math.ceil(distance / step))),
     amount = Math.min(1.1, 0.28 + distance / count / 24);
   for (let i = 1; i <= count; i++) {
-    stageArtStamp(state, { x: from.x + (dx * i) / count, y: from.y + (dy * i) / count, amount }, w, h);
+    const p = { x: from.x + (dx * i) / count, y: from.y + (dy * i) / count, amount, mx: dx / count, my: dy / count };
+    stageArtStamp(state, p, w, h);
   }
 }
 /** @param {number} w @param {number} h */
@@ -264,7 +349,7 @@ function stageArtWaveField(state, pulses, now, w, h) {
           ax = (x / (n - 1)) * w - pulse.x,
           ay = (y / (n - 1)) * h - pulse.y,
           distance = Math.hypot(ax, ay),
-          u = (distance - front) / 25;
+          u = (distance - front) / 32;
         if (Math.abs(u) > 3) continue;
         const force = (strength * fade * Math.exp(-(u ** 2)) * Math.cos(u * 2)) / (distance + 8);
         dx[i] += (ax * force) / w;
@@ -273,12 +358,30 @@ function stageArtWaveField(state, pulses, now, w, h) {
   }
   return { dx, dy };
 }
+// 用相邻点中点衔接二次贝塞尔；闭合曲线的接缝也保持切线连续。
+/** @param {CanvasRenderingContext2D} ctx @param {number[][]} points @param {boolean} closed */
+function stageArtTrace(ctx, points, closed) {
+  if (points.length < 2) return;
+  const first = points[0],
+    last = points.at(-1);
+  ctx.beginPath();
+  if (closed) ctx.moveTo((last[0] + first[0]) / 2, (last[1] + first[1]) / 2);
+  else ctx.moveTo(first[0], first[1]);
+  for (let i = 0; i < points.length - (closed ? 0 : 1); i++) {
+    const a = points[i],
+      b = points[(i + 1) % points.length];
+    ctx.quadraticCurveTo(a[0], a[1], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+  }
+  if (closed) ctx.closePath();
+  else ctx.quadraticCurveTo(last[0], last[1], last[0], last[1]);
+}
 /** @param {number} now */
 function stageArtDraw(now) {
   stageArtFrame = 0;
   const state = stageArtPages.get(stageArtTab),
     scene = stageArtScene;
-  if (!state || !scene || document.hidden || !stageVisible()) return;
+  const stencils = stageArtStencils;
+  if (!state || !scene || !stencils || document.hidden || !stageVisible()) return;
   if (now - stageArtLast < 32) {
     stageArtWake();
     return;
@@ -286,7 +389,6 @@ function stageArtDraw(now) {
   stageArtLast = now;
   const w = stageArtW,
     h = stageArtH,
-    n = STAGE_ART_GRID,
     canvas = /** @type {HTMLCanvasElement} */ ($("#stageNewArt")),
     ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -296,34 +398,23 @@ function stageArtDraw(now) {
     css = getComputedStyle(canvas),
     ink = css.getPropertyValue("--ink-2").trim() || "#73786b",
     red = css.getPropertyValue("--accent").trim() || "#9b5540";
-  /** @param {number} x @param {number} y */
-  const deform = (x, y) => {
-    const gx = Math.max(0, Math.min(n - 1.001, (x / w) * (n - 1))),
-      gy = Math.max(0, Math.min(n - 1.001, (y / h) * (n - 1))),
-      ix = Math.floor(gx),
-      iy = Math.floor(gy),
-      tx = gx - ix,
-      ty = gy - iy,
-      i = iy * n + ix,
-      a = (1 - tx) * (1 - ty),
-      b = tx * (1 - ty),
-      c = (1 - tx) * ty,
-      d = tx * ty;
-    x += w * (a * field.dx[i] + b * field.dx[i + 1] + c * field.dx[i + n] + d * field.dx[i + n + 1]);
-    y += h * (a * field.dy[i] + b * field.dy[i + 1] + c * field.dy[i + n] + d * field.dy[i + n + 1]);
-    return [x, y];
+  /** @param {number} x @param {number} y @param {StageArtStencil} stencil @param {number} point */
+  const deform = (x, y, stencil, point) => {
+    const [dx, dy] = stageArtSample(field, stencil, point);
+    return [x + w * dx, y + h * dy];
   };
   ctx.setTransform(stageArtDpr, 0, 0, stageArtDpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   ctx.lineJoin = ctx.lineCap = "round";
-  for (const line of scene.lines) {
-    ctx.beginPath();
-    for (let i = 0; i < line.points.length; i += 2) {
-      const [x, y] = deform(line.points[i], line.points[i + 1]);
-      if (i) ctx.lineTo(x, y);
-      else ctx.moveTo(x, y);
+  for (let l = 0; l < scene.lines.length; l++) {
+    const line = scene.lines[l],
+      stencil = stencils.lines[l],
+      count = line.points.length / 2 - (line.closed ? 1 : 0),
+      points = [];
+    for (let i = 0; i < count; i++) {
+      points.push(deform(line.points[i * 2], line.points[i * 2 + 1], stencil, i));
     }
-    if (line.closed) ctx.closePath();
+    stageArtTrace(ctx, points, line.closed);
     ctx.strokeStyle = line.red ? red : ink;
     ctx.globalAlpha = line.opacity;
     ctx.lineWidth = line.width;
@@ -331,11 +422,12 @@ function stageArtDraw(now) {
     ctx.stroke();
   }
   ctx.setLineDash([]);
-  for (const opacity of [0.13, 0.25, 0.37, 0.49, 0.68]) {
+  for (const opacity of [0.055, 0.13, 0.25, 0.37, 0.49, 0.68]) {
     ctx.beginPath();
-    for (const dot of scene.dots) {
+    for (let i = 0; i < scene.dots.length; i++) {
+      const dot = scene.dots[i];
       if (Math.abs(dot.opacity - opacity) > 0.001) continue;
-      const [x, y] = deform(dot.x, dot.y);
+      const [x, y] = deform(dot.x, dot.y, stencils.dots, i);
       ctx.moveTo(x + dot.r, y);
       ctx.arc(x, y, dot.r, 0, STAGE_ART_TAU);
     }
@@ -360,6 +452,12 @@ function stageArtDraw(now) {
   // 中心留白不遮挡文字；画面合成只在重绘时做。
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = "destination-out";
+  const light = ctx.createLinearGradient(0, 0, w, h);
+  light.addColorStop(0, "rgba(0,0,0,.28)");
+  light.addColorStop(0.65, "rgba(0,0,0,0)");
+  light.addColorStop(1, "rgba(0,0,0,.06)");
+  ctx.fillStyle = light;
+  ctx.fillRect(0, 0, w, h);
   ctx.save();
   ctx.translate(w / 2, h / 2);
   ctx.scale(Math.min(w * 0.69, 260), h * 0.35);
@@ -424,7 +522,7 @@ function bindStageNewPage() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       stageArtStop();
-      stageArtScene = null;
+      stageArtReleaseScene();
     } else if (stageArtTab) {
       stageArtResize();
       stageArtWake();
