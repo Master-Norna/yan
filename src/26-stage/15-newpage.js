@@ -4,7 +4,10 @@ const STAGE_ART_GRID = 25;
 const STAGE_ART_TAU = Math.PI * 2;
 /** @param {number} seed */
 function stageArtRandom(seed) {
-  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
 }
 /** @param {number} pick */
 function stageArtKind(pick) {
@@ -25,8 +28,9 @@ function stageArtGeometry(seed, kind, w, h) {
   /** @type {{ x: number, y: number, r: number, opacity: number, red: boolean }[]} */
   const dots = [];
   /** @param {number[]} points @param {number} i @param {boolean} closed @param {boolean} red @param {number} opacity @param {boolean} [dashed] */
-  const line = (points, i, closed, red, opacity, dashed = false) =>
+  const line = (points, i, closed, red, opacity, dashed = false) => {
     lines.push({ points, closed, red, opacity, width: i % 8 === 0 ? 0.85 : 0.52, dashed });
+  };
   if (kind === "stars") {
     // 更密的星云；按四档淡墨合批绘制，不为每颗星单独发一笔画布命令。
     const count = 3200 + Math.floor(random() * 800),
@@ -84,17 +88,18 @@ function stageArtGeometry(seed, kind, w, h) {
           a = (narrow && echo ? 1 : tilt) + u * (echo ? 0.18 : 0.45),
           ca = Math.cos(a),
           sa = Math.sin(a),
-          f = 1 + rough * Math.cos(3 * t + phase + u) + 0.1 * Math.sin(2 * t + u * 1.5) + 0.045 * Math.sin(5 * t + u * 3),
-          x = echo
-            ? r * Math.cos(t) * (1 + 0.3 * Math.cos(2 * t + u * twist * 4))
-            : r * f * Math.cos(t) * 1.06 + 0.12 * r * Math.sin(2 * t),
-          y = echo
-            ? r * 0.49 * Math.sin(t + u * 0.9) + r * 0.13 * Math.sin(3 * t + phase)
-            : r * f * Math.sin(t) * 0.83 + 0.08 * r * Math.cos(3 * t + phase);
-        points.push(
-          cx + x * ca - y * sa - (echo ? 0 : size * 0.25 * u * u),
-          cy + x * sa + y * ca + (echo ? 0 : size * 0.06 * Math.sin(u * 3.4))
-        );
+          f = 1 + rough * Math.cos(3 * t + phase + u) + 0.1 * Math.sin(2 * t + u * 1.5) + 0.045 * Math.sin(5 * t + u * 3);
+        let x, y;
+        if (echo) {
+          x = r * Math.cos(t) * (1 + 0.3 * Math.cos(2 * t + u * twist * 4));
+          y = r * 0.49 * Math.sin(t + u * 0.9) + r * 0.13 * Math.sin(3 * t + phase);
+        } else {
+          x = r * f * Math.cos(t) * 1.06 + 0.12 * r * Math.sin(2 * t);
+          y = r * f * Math.sin(t) * 0.83 + 0.08 * r * Math.cos(3 * t + phase);
+        }
+        const driftX = echo ? 0 : size * 0.25 * u * u,
+          driftY = echo ? 0 : size * 0.06 * Math.sin(u * 3.4);
+        points.push(cx + x * ca - y * sa - driftX, cy + x * sa + y * ca + driftY);
       }
     }
     line(points, i, kind !== "flow", i === Math.floor(count * 0.57), kind === "flow" ? 0.39 : 0.25 + 0.32 * (1 - u));
@@ -222,8 +227,9 @@ function stageArtTrail(state, segment, w, h) {
     step = Math.max(9, Math.min(w, h) * 0.035),
     count = Math.min(12, Math.max(1, Math.ceil(distance / step))),
     amount = Math.min(1.1, 0.28 + distance / count / 24);
-  for (let i = 1; i <= count; i++)
+  for (let i = 1; i <= count; i++) {
     stageArtStamp(state, { x: from.x + (dx * i) / count, y: from.y + (dy * i) / count, amount }, w, h);
+  }
 }
 /** @param {number} w @param {number} h */
 function stageArtWaveRadius(w, h) {
