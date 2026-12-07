@@ -26,7 +26,11 @@ test("笔意：种子决定构图，笔画自然避开中央搜索区域", () =>
 });
 
 test("笔意：不同画幅的提按、偏锋与收锋均有限且可复现", () => {
-  const { stageArtComposition, stageArtBrushPoints, stageArtRandom } = load(["stageArtComposition", "stageArtBrushPoints", "stageArtRandom"]);
+  const { stageArtComposition, stageArtBrushPoints, stageArtRandom } = load([
+    "stageArtComposition",
+    "stageArtBrushPoints",
+    "stageArtRandom"
+  ]);
   for (const kind of ["sparse", "dry", "dot"]) {
     for (const [w, h] of [
       [320, 700],
