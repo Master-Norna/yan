@@ -253,11 +253,14 @@ module.exports = function createWork({
         ruled = sandbox.screenAutoReview(command, { workdir }),
         // 两条规则都命中时都写上：审查看到的是完整的一把尺
         why = [system, egress?.why, ruled].filter(Boolean).join("；");
+      const hard = !!sandbox.screenUnreviewable(command) || !!sandbox.screenStoreCommand(command, storeRoot(), workdir);
       return {
         why,
         kind: egress ? egress.kind : "",
         label: egress ? egress.label : "",
-        hard: !!sandbox.screenUnreviewable(command)
+        hard,
+        // 单纯越界只标疑，不把宽档本来准许的操作变成规则回绝；执行端照常筛查。
+        outside: body.sandbox === true && !hard && !system && !ruled ? sandbox.outsideWorkWriteWhy(command, { workdir }) : null
       };
     }
     return { why: sandbox.screenCommand(command, workdir) };

@@ -240,7 +240,11 @@ http
         const text = String(lastUser),
           quick = text.endsWith("只答一个字：准，或疑。");
         reviewAsks.push({ quick, tool: text.match(/［将要做的］\n(\w+)/)?.[1] || "" });
-        const answer = /Set-Alias|\balias\s+\w+=/.test(text) ? "准" : quick ? "疑" : "驳，用户没让把这串参数发出去";
+        const answer = /Set-Alias|\balias\s+\w+=|REVIEW-OUTSIDE-(?:ok|folder)/.test(text)
+          ? "准"
+          : quick
+            ? "疑"
+            : "驳，用户没让把这串参数发出去";
         return sse(res, [delta({ content: answer }), delta({}, { usage: { total_tokens: 3 } })]);
       }
       // IMAGE-FOUR：一轮画四幅（并行），正文前两幅同段换行、后两幅另起一段，再接一句话
@@ -302,6 +306,31 @@ http
             delta({}, { usage: { total_tokens: 5 } })
           ]);
         }
+      }
+      // REVIEW-OUTSIDE：目录外只读、拷入、经指令与文件工具往外写，各走一遍
+      if (typeof lastUser === "string" && /REVIEW-OUTSIDE-\w+/.test(lastUser)) {
+        const [, mode, root] = /REVIEW-OUTSIDE-(\w+) ([^\r\n]+)/.exec(lastUser);
+        const win = process.platform === "win32",
+          outside = name => `'${path.join(root, name).replaceAll("'", win ? "''" : "'\\''")}'`,
+          input = outside("input.txt"),
+          dest = outside(`${mode}-cmd.txt`),
+          calls = [
+            ["run_command", { command: win ? `Get-Content -LiteralPath ${input}` : `cat ${input}` }],
+            ["run_command", { command: win ? `Copy-Item -LiteralPath ${input} copy-${mode}.txt` : `cp ${input} copy-${mode}.txt` }],
+            ["run_command", { command: win ? `Set-Content -LiteralPath ${dest} ok` : `echo ok > ${dest}` }],
+            ["write_file", { path: path.join(root, `${mode}-file.txt`), content: "outside" }],
+            ["download_file", { url: "http://127.0.0.1:8798/calls", path: path.join(root, `${mode}-download.txt`) }]
+          ];
+        if (toolResults.length < calls.length) {
+          const index = toolResults.length,
+            [name, args] = calls[index];
+          return sse(res, [
+            delta({
+              tool_calls: [{ index: 0, id: `call_outside_${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } }]
+            })
+          ]);
+        }
+        return sse(res, [delta({ content: "目录外操作测试结束。" })]);
       }
       // REVIEW-HARD：审查也不放行的一条（藏字），收尾把结果报回去
       if (typeof lastUser === "string" && lastUser.includes("REVIEW-HARD")) {

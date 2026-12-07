@@ -6,7 +6,7 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const { jsonRoute, requestSignal } = require("../http.js");
 const { fetchPublicResponse, readLimitedBytes } = require("../web.js");
-const { describeFsError, clampNumber, canonicalPath } = require("./paths.js");
+const { describeFsError, clampNumber, canonicalPath, pathIsInside } = require("./paths.js");
 const { decodeText, encodeText, countLines, splitLines, changeHunks, nearestPassage } = require("./text.js");
 const writeTextAtomic = require("./atomic.js");
 const { readOffice, patchOffice } = require("./office.js");
@@ -288,16 +288,14 @@ module.exports = function createFiles(work) {
   // 内网按页面给的档位：问而后行不碰，审而后行审准了带 allowPrivate；见 server/web.js 的 assertPublicUrl）；path 给目录或省略时按网址里的文件名存，
   // 已有同名文件就加 (2)；最多 64 MB
   const DOWNLOAD_LIMIT = 64 * 1024 * 1024;
-  const handleWorkDownload = jsonRoute(async (body, req, res) => {
-    // 页面停了就别再动文件：排队等锁时停下，锁到手也不写（见 locks.js）
-    const signal = requestSignal(res);
-    const workdir = resolveWorkdir(body.workdir);
-    let url;
+  function downloadUrl(raw) {
     try {
-      url = new URL(String(body.url || "").trim());
+      return new URL(String(raw || "").trim());
     } catch {
       throw Error("网址无效");
     }
+  }
+  async function downloadTarget(workdir, body, url) {
     const given = String(body.path || "").trim(),
       fromUrl =
         (() => {
@@ -318,6 +316,25 @@ module.exports = function createFiles(work) {
       target = path.join(target, base && base !== "." && base !== ".." ? base : "下载文件");
       target = await targetOf(workdir, { ...body, path: target }, { write: true });
     }
+    return target;
+  }
+  // 只预检落点，不读正文、不发下载请求。走实际工具同一套路径门禁，不给被范围拦住的路径送审。
+  const handleFileScreen = jsonRoute(async body => {
+    if (body.permission !== "review" || body.sandbox !== true || body.roam !== true) return { outside: null };
+    const workdir = resolveWorkdir(body.workdir),
+      file =
+        body.download === true
+          ? await downloadTarget(workdir, body, downloadUrl(body.url))
+          : await targetOf(workdir, body, { write: true });
+    if (pathIsInside(workdir, file)) return { outside: null };
+    return { outside: file };
+  }, failed);
+  const handleWorkDownload = jsonRoute(async (body, req, res) => {
+    // 页面停了就别再动文件：排队等锁时停下，锁到手也不写（见 locks.js）
+    const signal = requestSignal(res),
+      workdir = resolveWorkdir(body.workdir),
+      url = downloadUrl(body.url),
+      target = await downloadTarget(workdir, body, url);
     const started = Date.now(),
       { response } = await fetchPublicResponse(url.href, {
         timeout: 120000,
@@ -366,6 +383,7 @@ module.exports = function createFiles(work) {
     }
   }, failed);
   return {
+    "POST /api/work/file-screen": handleFileScreen,
     "POST /api/work/write": handleWorkWrite,
     "POST /api/work/read": handleWorkRead,
     "POST /api/work/edit": handleWorkEdit,

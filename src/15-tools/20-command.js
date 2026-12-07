@@ -51,7 +51,8 @@ defineTool({
         workdir,
         sandbox: sandbox && !escalated,
         permission: policy,
-        reviewed: step.reviewed?.ok === true,
+        // 单纯越界获准只说明模型同意落点，不豁免桥接原来的阻断规则。
+        reviewed: step.reviewed?.ok === true && step.reviewed.kind !== OUTSIDE_WRITE,
         command: step.title,
         timeout: Number(args.timeout) || 120,
         background,
