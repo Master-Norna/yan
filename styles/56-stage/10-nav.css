@@ -1,4 +1,4 @@
-/* 共用栏顶丝栏下：前后、重载、「域名 › 页题」、执事、收藏。网址平时只写一句，点它才露出整串可改 */
+/* 共用栏顶丝栏下：前后、重载、「域名 › 页题」、览 / 源、收藏。网址平时只写一句，点它才露出整串可改 */
 .stage-nav {
   position: relative;
   flex: none;
@@ -102,84 +102,7 @@
     monospace;
   outline: none;
 }
-/* 执事：两字带一粒朱，在动时这一粒一明一暗；指着浮出近几步（方角浮签顶朱、丝栏相隔） */
-.stage-busy {
-  position: relative;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 4px 0 auto;
-  padding: 4px 6px 4px 14px;
-  color: var(--ink-2);
-  font: var(--fs-small) var(--title);
-  letter-spacing: 0.1em;
-  white-space: nowrap;
-  cursor: default;
-  outline: none;
-}
-.stage-busy::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.stage-busy.busy::before {
-  animation: stageBreath 1.6s ease-in-out infinite;
-}
-@keyframes stageBreath {
-  50% {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
-  }
-}
-.stage-steps {
-  position: absolute;
-  right: -6px;
-  top: calc(100% + 4px);
-  z-index: 4;
-  display: none;
-  width: 250px;
-  padding: 4px 12px 6px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-top: 2px solid var(--accent);
-  border-radius: var(--radius-s);
-  box-shadow: 0 6px 18px rgba(61, 49, 32, 0.12);
-  letter-spacing: 0.02em;
-}
-.stage-busy:hover .stage-steps,
-.stage-busy:focus-visible .stage-steps {
-  display: block;
-}
-.stage-steps-head {
-  display: block;
-  padding: 6px 0 5px;
-  color: var(--ink-3);
-  font-size: var(--fs-note);
-  letter-spacing: 0.14em;
-}
-.stage-step {
-  display: flex;
-  gap: 10px;
-  padding: 6px 0;
-  border-top: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--ink-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.stage-step small {
-  flex: none;
-  width: 34px;
-  color: color-mix(in srgb, var(--ink-3) 70%, transparent);
-  font-size: var(--fs-mark);
-}
-.stage-step.cur {
-  color: var(--ink);
-}
+/* 收藏落到右端：没有别的自动留白与它分，它自己就贴边；「览 / 源」挂出时改由那一对撑开（见 60-work.css） */
 .stage-nav > #stageMarks {
   margin-left: auto;
-}
-.stage-nav > .stage-busy:not(.hidden) ~ #stageMarks {
-  margin-left: 0;
 }

@@ -37,20 +37,6 @@ function stageKey(type, e, text = "") {
     stage.session
   ).catch(() => {});
 }
-// 「执事」浮出的近几步：几秒前、此刻
-function stageRenderSteps() {
-  const now = Date.now();
-  $("#stageSteps").innerHTML =
-    `<span class="stage-steps-head">${t(`执事近几步`)}</span>` +
-    [...stage.trail]
-      .reverse()
-      .map((step, i) => {
-        const ago = Math.round((now - step.at) / 1000),
-          when = i === 0 && stage.busy ? t("此刻") : ago < 60 ? t`${Math.max(1, ago)} 秒` : t`${Math.round(ago / 60)} 分`;
-        return `<span class="stage-step${i === 0 ? " cur" : ""}"><small>${when}</small>${escapeHtml(step.text)}</span>`;
-      })
-      .join("");
-}
 // 浏览器自己接的几个键（递进网页没人管）：Ctrl+L / Alt+D / F6 到地址栏，F5 / Ctrl+R 重载（加 Shift 不用缓存），Alt+← / → 前后。
 // Ctrl+T、Ctrl+W 外头的浏览器拦不住，不接
 /** @param {KeyboardEvent} e */
@@ -486,7 +472,6 @@ function bindStage() {
     $("#stageAddr").classList.remove("hidden");
     stageRender();
   });
-  for (const type of ["pointerenter", "focus"]) $("#stageBusy").addEventListener(type, stageRenderSteps);
 
   const frame = $("#stageFrame"),
     keys = /** @type {HTMLTextAreaElement} */ ($("#stageKeys"));

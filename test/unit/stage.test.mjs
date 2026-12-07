@@ -63,17 +63,6 @@ test("存下载的目录：参数里的 --output-dir，没写的是服务工作�
   assert.equal(browserOf(["cli.js"]).output, "");
 });
 
-test("执事的一步写成一句两字动词：照 playwright 的参数，认不得的只写工具名", () => {
-  const { stageActionText } = load(["stageActionText"]);
-  assert.equal(stageActionText("browser_navigate", { url: "https://github.com/pulls" }), "前往 github.com");
-  assert.equal(stageActionText("browser_click", { element: "Pull requests link", ref: "e12" }), "点击「Pull requests link」");
-  assert.equal(stageActionText("browser_click", { element: "行", doubleClick: true }), "双击「行」");
-  assert.equal(stageActionText("browser_type", { element: "搜索框", text: "is:open\nis:pr" }), "键入「is:open is:pr」");
-  assert.equal(stageActionText("browser_tabs", { action: "new" }), "新开一页");
-  assert.equal(stageActionText("browser_wait_for", { time: 2 }), "等候 2 秒");
-  assert.equal(stageActionText("browser_mouse_move_xy", { x: 1, y: 2 }), "mouse_move_xy");
-});
-
 test("接法由言补齐：在人写的 --config 上合并，人写了的照人的；别的服务原样起", () => {
   const root = mkdtempSync(path.join(tmpdir(), "yan-root-")),
     cwd = mkdtempSync(path.join(tmpdir(), "yan-mcp-")),
