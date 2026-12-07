@@ -304,16 +304,26 @@ defineLayer({ name: "pop", rank: 90, open: () => !!document.querySelector(".chip
 // 同风格的确认弹层，替代浏览器自带的 confirm()
 let confirmResolve = null;
 let confirmReturnFocus = null;
-function askConfirm({ title, body = "", ok = t("确定"), danger = true }) {
+// 左那一枚点下去回什么：寻常是「否」，也有「两边都不是」的场合（未存的稿：存 / 弃 / 点别处＝留下接着改）
+let confirmCancelValue = false;
+/**
+ * @param {{ title: string, body?: string, ok?: string, danger?: boolean, cancel?: string, cancelDanger?: boolean, cancelValue?: any }} options
+ *   cancelValue：点左边那一枚时 resolve 的值（默认 false）；点别处与 Esc 一律 resolve false，即什么也不做
+ */
+function askConfirm({ title, body = "", ok = t("确定"), danger = true, cancel = t("取消"), cancelDanger = false, cancelValue = false }) {
   return new Promise(resolve => {
     settleConfirm(false);
     confirmReturnFocus = document.activeElement;
     confirmResolve = resolve;
+    confirmCancelValue = cancelValue;
     $("#confirmTitle").textContent = title;
     $("#confirmBody").textContent = body;
     const button = $("#confirmOk");
     button.textContent = ok;
     button.className = danger ? "danger-btn solid" : "outline-btn";
+    const aside = $("#confirmCancel");
+    aside.textContent = cancel;
+    aside.className = cancelDanger ? "danger-btn" : "outline-btn";
     showNow($("#confirmModal"));
     setTimeout(() => {
       if (confirmResolve === resolve) button.focus();

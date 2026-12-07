@@ -150,7 +150,7 @@ function bindEvents() {
       })
   );
   $("#confirmOk").onclick = () => settleConfirm(true);
-  $("#confirmCancel").onclick = () => settleConfirm(false);
+  $("#confirmCancel").onclick = () => settleConfirm(confirmCancelValue);
   $("#confirmModal").addEventListener("click", e => {
     if (e.target === $("#confirmModal")) settleConfirm(false);
   });
