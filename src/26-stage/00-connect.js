@@ -64,12 +64,10 @@ const stage = {
   downloads: [],
   // 下载签打开后才算看过：纸签上「下载」后的数目是没看过的
   downloadsSeen: 0,
-  /** @type {{ text: string, at: number }[]} 执事在浏览器里新近的几步，写成人话 */
-  trail: [],
-  // 执事最近一步的时刻：地址行那两字「执事」在它歇手后再留一会儿
-  lastAct: 0,
   /** @type {Set<string>} 调过浏览器、这一答还没收尾的对话 */
   usedBy: new Set(),
+  // 执事最近一步的时刻：歇手八秒内仍算「在用」（入口的立轴轻摆、放开视口都要等它）
+  lastAct: 0,
   actTimer: 0,
   // 输入法：正在组字（组字当中不挪隐藏输入框）、量光标的计时
   composing: false,

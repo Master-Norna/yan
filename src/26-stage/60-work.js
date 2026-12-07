@@ -246,7 +246,10 @@ function workBindTableGrid(table, { selector = "", allowNewline = false } = {}) 
 }
 function workShowEditorFrame(tab, html, trigger, note = "") {
   showInFileViewer(tab.path.split("/").pop(), html, trigger, t("览"), "stage");
+  // 预览落在这一份上之后才画工具条：「览 / 源」与编辑那几枚按「所看的是不是这一页签」来定，
+  // 提前画（预览还没换过去时）会把这件当成借看别处，只剩一枚「编辑」（12-07 踩到）
   viewerSource = { file: tab.path };
+  workPaintTabs();
   $("#fileViewerOpen").classList.remove("hidden");
   $("#fileViewerNote").textContent = note;
   const stage = $("#fileViewerStage");
@@ -778,7 +781,7 @@ async function workToggleEditor(path = "") {
   const draft = workDrafts.get(tab.path);
   if (draft) {
     if (draft.saving) return;
-    if (workDirty(tab.path) && !(await askConfirm({ title: t("放弃未保存的修改？"), ok: t("放弃") }))) return;
+    if (!(await workLeaveDraft(tab))) return;
     if (work.tabs[work.active] !== tab || workDrafts.get(tab.path) !== draft || draft.saving) return;
     workRememberPosition();
     workDrafts.delete(tab.path);
@@ -819,6 +822,25 @@ async function workToggleEditor(path = "") {
   } catch (error) {
     toast(t`打开失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
   }
+}
+// 有未存的稿要离开（退出编辑、叉掉页签）：问「存还是弃」——点别处即留下接着改。
+// 存不成的（原件已被别人改过、桥接报错）就当没离开，稿仍在。
+/** @param {any} tab @returns {Promise<boolean>} 可以离开吗 */
+async function workLeaveDraft(tab) {
+  if (!tab || !workDirty(tab.path)) return true;
+  const answer = await askConfirm({
+    title: t("先存下改动？"),
+    body: t`「${tab.path.split("/").pop()}」有未保存的改动，弃了就没了。`,
+    ok: t("保存"),
+    danger: false,
+    cancel: t("放弃"),
+    cancelDanger: true,
+    cancelValue: "discard"
+  });
+  if (answer === "discard") return true;
+  if (answer !== true) return false;
+  await workSaveEditor(tab);
+  return !workDirty(tab.path);
 }
 async function workSaveEditor(tab) {
   const draft = tab && workDrafts.get(tab.path);
@@ -1525,11 +1547,17 @@ function workRowParts(rows, depth = 0) {
     };
   });
 }
+// 未存的改动挂在页签上：那一粒朱点自己就是保存（点它即存），不另立一枚「保存」钮——
+// 工具条上都是符号，忽然夹一枚写字的方框，既不合旁边几枚的分寸，也把「览 / 源」与「编辑」隔成了两截。
+/** @param {number} index */
+function workSaveDotHtml(index) {
+  return `<button type="button" class="work-dirty-dot" data-work-save="${index}" title="${t("保存")} · Ctrl/⌘+S" aria-label="${t("保存")}"></button>`;
+}
 /** @param {any} tab @param {number} index */
 function workTabHtml(tab, index) {
-  const title =
-    tab.path + (tab.pinned ? "" : " · " + t("双击或 Shift+Enter 固定页签")) + (!tab.diff && workDirty(tab.path) ? " · " + t("未保存") : "");
-  return `<div class="work-tab${tab.pinned ? "" : " work-tab-preview"}${index === work.active ? " on" : ""}"><button type="button" role="tab" data-work-tab="${index}" aria-selected="${index === work.active}" title="${escapeHtml(title)}">${tab.diff ? brushIcon("workdiff") : fileFigure(tab.path.split("/").pop())}<span>${escapeHtml(tab.path.split("/").pop())}</span>${!tab.diff && workDirty(tab.path) ? '<i class="work-dirty-dot" aria-hidden="true"></i>' : ""}</button><button type="button" data-work-tab-close="${index}" aria-label="${t("关闭")}">×</button></div>`;
+  const dirty = !tab.diff && workDirty(tab.path),
+    title = tab.path + (tab.pinned ? "" : " · " + t("双击或 Shift+Enter 固定页签")) + (dirty ? " · " + t("未保存") : "");
+  return `<div class="work-tab${tab.pinned ? "" : " work-tab-preview"}${index === work.active ? " on" : ""}"><button type="button" role="tab" data-work-tab="${index}" aria-selected="${index === work.active}" title="${escapeHtml(title)}">${tab.diff ? brushIcon("workdiff") : fileFigure(tab.path.split("/").pop())}<span>${escapeHtml(tab.path.split("/").pop())}</span></button>${dirty ? workSaveDotHtml(index) : ""}<button type="button" data-work-tab-close="${index}" aria-label="${t("关闭")}">×</button></div>`;
 }
 // 工作区此刻「所看的那一份」：活动页签自己，还是从文档引用借看的另一份。借看不加页签、× / Esc 可退回原页签；
 // 要编辑就由截出来的那枚按钮显式把这份开成页签再进编辑。「所看的是不是这一页签」只在这一处判——工具条、关闭、
@@ -1558,22 +1586,21 @@ function workPaintTabs() {
         paint: (el, created) => {
           if (created) return;
           const button = /** @type {HTMLElement|null} */ (el.children[0]),
-            close = /** @type {HTMLElement|null} */ (el.children[1]),
-            selected = index === work.active;
+            close = /** @type {HTMLElement|null} */ (el.querySelector("[data-work-tab-close]")),
+            selected = index === work.active,
+            dirty = !tab.diff && workDirty(tab.path);
           el.classList.toggle("work-tab-preview", !tab.pinned);
           el.classList.toggle("on", selected);
           if (button) {
             button.dataset.workTab = String(index);
             button.setAttribute("aria-selected", String(selected));
-            button.title =
-              tab.path +
-              (tab.pinned ? "" : " · " + t("双击或 Shift+Enter 固定页签")) +
-              (!tab.diff && workDirty(tab.path) ? " · " + t("未保存") : "");
-            const hasDot = !tab.diff && workDirty(tab.path),
-              dot = button.querySelector(".work-dirty-dot");
-            if (hasDot && !dot) button.insertAdjacentHTML("beforeend", '<i class="work-dirty-dot" aria-hidden="true"></i>');
-            else if (!hasDot && dot) dot.remove();
+            button.title = tab.path + (tab.pinned ? "" : " · " + t("双击或 Shift+Enter 固定页签")) + (dirty ? " · " + t("未保存") : "");
           }
+          // 那粒朱点随脏净来去：它在页签按钮之外另立一枚，点它即存（嵌套一枚按钮会坏掉页签那一下点按）
+          const dot = /** @type {HTMLElement|null} */ (el.querySelector("[data-work-save]"));
+          if (dirty && !dot) close?.insertAdjacentHTML("beforebegin", workSaveDotHtml(index));
+          else if (!dirty && dot) dot.remove();
+          else if (dot) dot.dataset.workSave = String(index);
           if (close) close.dataset.workTabClose = String(index);
         }
       };
@@ -1583,8 +1610,7 @@ function workPaintTabs() {
     borrowed = workViewingTarget().borrowed,
     kind = active && fileKind(active.path).view,
     ext = active && fileExtension(active.path),
-    editing = active && !active.diff && workDrafts.has(active.path),
-    dirty = active && !active.diff && workDirty(active.path);
+    editing = active && !active.diff && workDrafts.has(active.path);
   let views = "";
   // 借看的是另一份：不给原页签的「览 / 源」（那会切到别处的源码），只留它自己能做的
   if (!borrowed && active && !active.diff && (kind === "markdown" || kind === "html" || kind === "table" || (editing && ext === "ipynb"))) {
@@ -1598,11 +1624,8 @@ function workPaintTabs() {
     if (workCanEdit({ path: borrowed, diff: false }))
       edit = `<button type="button" data-work-edit-borrowed title="${t("编辑")}" aria-label="${t("编辑")}">${brushIcon("edit")}</button>`;
   } else if (workCanEdit(active)) {
-    const save =
-      editing && dirty
-        ? `<button type="button" class="work-save-btn" data-work-save title="${t("保存")} · Ctrl/⌘+S">${t("保存")}</button>`
-        : "";
-    edit = `${save}<button type="button" data-work-edit aria-pressed="${!!editing}" title="${t("编辑")} · Ctrl/⌘+S" aria-label="${t("编辑")}">${brushIcon("edit")}</button>`;
+    // 存不存看页签上那粒朱点，工具条只留进 / 出编辑这一枚
+    edit = `<button type="button" data-work-edit aria-pressed="${!!editing}" title="${editing ? t("退出编辑") : t("编辑")}" aria-label="${editing ? t("退出编辑") : t("编辑")}">${brushIcon("edit")}</button>`;
   }
   stageSetHtml(mode, views + edit);
 }
@@ -1709,7 +1732,8 @@ function workOpenPath(path, trigger = null, pin = false, diff = work.mode === "c
   const key = workPathKey(path);
   let index = work.tabs.findIndex(tab => tab.diff === diff && workPathKey(tab.path) === key);
   if (index < 0) {
-    index = pin ? -1 : work.tabs.findIndex(tab => !tab.pinned);
+    // 单击换文件只占那一张临时签，但绝不顶掉一份没存的稿：带着朱点的那张留着，另开一张（稿在，朱点就在，不必弹窗）
+    index = pin ? -1 : work.tabs.findIndex(tab => !tab.pinned && (tab.diff || !workDirty(tab.path)));
     const tab = { path, diff, raw: false, pinned: pin || (!diff && workDrafts.has(path)) };
     if (index < 0) {
       index = work.tabs.length;
@@ -1733,9 +1757,9 @@ function workCloseTab(index) {
   const draft = tab.diff ? null : workDrafts.get(tab.path);
   if (draft?.saving) return;
   if (draft && workDirty(tab.path)) {
-    void askConfirm({ title: t("放弃未保存的修改？"), ok: t("放弃") }).then(ok => {
+    void workLeaveDraft(tab).then(canLeave => {
       const current = work.tabs.indexOf(tab);
-      if (!ok || current < 0 || workDrafts.get(tab.path) !== draft || draft.saving) return;
+      if (!canLeave || current < 0 || workDrafts.get(tab.path) !== draft || draft.saving) return;
       workDrafts.delete(tab.path);
       workCloseTab(current);
     });
@@ -2325,7 +2349,9 @@ function bindWork() {
       if (active?.diff && work.changeEntries.get(active.path)?.kind === "file") workOpenPath(active.path, current, false, false);
       return;
     }
-    if (target.closest("[data-work-save]")) return void workSaveEditor(work.tabs[work.active]);
+    const save = /** @type {HTMLElement|null} */ (target.closest("[data-work-save]"));
+    // 页签上那粒点：存的是它自家的那一份，未必是眼前这份
+    if (save) return void workSaveEditor(work.tabs[Number(save.dataset.workSave)]);
     if (target.closest("[data-work-edit]")) return void workToggleEditor();
     const borrow = /** @type {HTMLElement|null} */ (target.closest("[data-work-edit-borrowed]"));
     if (borrow) {

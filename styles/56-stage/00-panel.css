@@ -132,6 +132,12 @@
 .stage-tab:first-child .stage-tab-under {
   left: calc(50% - 8px);
 }
+/* 题后那粒朱：在动时一明一暗（地址行原来那块「执事」也用它，12-07 撤了） */
+@keyframes stageBreath {
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+}
 .stage-tab-live {
   flex: none;
   width: 5px;

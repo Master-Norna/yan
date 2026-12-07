@@ -85,11 +85,8 @@ function stageSync() {
     visible = stageShown() && $("#stagePanel").clientWidth > 0 && !document.hidden;
   pin.classList.toggle("hidden", visible || (!stage.ws && !stageServer() && !archiveDir() && !currentConversation()?.workdir));
   pin.dataset.state = acting ? "act" : stage.ws ? "open" : "off";
-  // 地址行的「执事」：在用时挂着，指着浮出近几步
-  $("#stageBusy").classList.toggle("hidden", !acting);
-  $("#stageBusy").classList.toggle("busy", stage.busy > 0);
   clearTimeout(stage.actTimer);
-  // 这一答何时收尾这里不知道：在用而没有在途调用时隔一会儿再看一回
+  // 这一答何时收尾这里不知道：在用而没有在途调用时隔一会儿再看一回（立轴轻摆据此收势）
   if (acting && !stage.busy) stage.actTimer = window.setTimeout(stageSync, 1500);
   // 收藏：连上了就挂（收藏此页要它）；没连上时浏览器配置目录里有收藏也挂，点一条可开
   $("#stageMarks").classList.toggle("hidden", !stage.ws && !stage.marks);
@@ -707,7 +704,7 @@ function stageRender() {
   workPaint();
 }
 /**
- * 浏览器类的 MCP 调用（playwright 的 browser_*）进行时记一笔它在做什么，入口与地址行都据此报「在用」；调完去找一回浏览器——它多半是这一下起的
+ * 浏览器类的 MCP 调用（playwright 的 browser_*）进行时记一笔：入口的立轴据此轻摆，「放开」等它歇手；调完去找一回浏览器——它多半是这一下起的
  * @param {string} tool
  * @param {Record<string, any>} [args]
  * @param {string} [conversationId] 哪段对话调的：那一答没收尾之前都算在用
@@ -717,7 +714,6 @@ function stageWatch(tool, args = {}, conversationId = "", server = stageServer()
   if (!/^browser_/.test(tool) || server !== stageServer()) return () => {};
   stage.busy += 1;
   if (conversationId) stage.usedBy.add(conversationId);
-  stage.trail = [...stage.trail, { text: stageActionText(tool, args), at: Date.now() }].slice(-6);
   stage.lastAct = Date.now();
   stageSync();
   return () => {
@@ -729,40 +725,4 @@ function stageWatch(tool, args = {}, conversationId = "", server = stageServer()
   };
 }
 
-// 执事在浏览器里的一步，写成一句：前往 某站、点击「某处」、键入「某字」……两字动词；参数照 playwright MCP 的写法，认不得的只写工具名
-/** @param {string} tool @param {Record<string, any>} args */
-function stageActionText(tool, args) {
-  const quote = (/** @type {any} */ value) =>
-      `「${String(value ?? "")
-        .replace(/\s+/g, " ")
-        .slice(0, 24)}」`,
-    name = tool.replace(/^browser_/, "");
-  /** @type {Record<string, () => string>} */
-  const say = {
-    navigate: () => t`前往 ${stageHost(args.url) || args.url || ""}`,
-    navigate_back: () => t("返回上页"),
-    navigate_forward: () => t("前进一页"),
-    click: () => `${args.doubleClick ? t("双击") : t("点击")}${quote(args.element)}`,
-    hover: () => t`悬停${quote(args.element)}`,
-    type: () => t`键入${quote(args.text)}`,
-    fill_form: () => t("填写表单"),
-    select_option: () => t`选取${quote([].concat(args.values || []).join("、"))}`,
-    press_key: () => t`按键 ${args.key || ""}`,
-    drag: () => t`拖动${quote(args.startElement)}`,
-    snapshot: () => t("阅读此页"),
-    take_screenshot: () => t("截取画面"),
-    wait_for: () =>
-      args.text ? t`等候${quote(args.text)}` : args.textGone ? t`等候${quote(args.textGone)}消失` : t`等候 ${args.time || ""} 秒`,
-    tabs: () =>
-      ({ new: t("新开一页"), close: t("关闭一页"), select: t("切换标签"), list: t("查看各页") })[String(args.action)] || t("查看各页"),
-    evaluate: () => t("运行脚本"),
-    file_upload: () => t("上传文件"),
-    handle_dialog: () => (args.accept ? t("应允提示") : t("回绝提示")),
-    close: () => t("关闭浏览器"),
-    resize: () => t("调整窗口"),
-    console_messages: () => t("查看控制台"),
-    network_requests: () => t("查看网络请求")
-  };
-  return say[name]?.() || name;
-}
 defineLayer({ name: "stage-wide", rank: 75, open: () => $("#stagePanel").classList.contains("wide"), close: () => stageSetWide(false) });

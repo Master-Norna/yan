@@ -758,7 +758,12 @@ check(
   await evalJs(
     `(() => { const td = document.querySelector(".work-md-cell"); td.focus(); td.textContent = "新列"; td.dispatchEvent(new Event("input", { bubbles: true })); td.blur(); return true; })()`
   );
-  check("Markdown 未保存时旁显保存按钮", await evalJs(`!!document.querySelector("[data-work-save]")`));
+  check(
+    "未存的改动挂在页签那粒点上，点它即存（工具条不再另立保存钮）",
+    await evalJs(
+      `(() => { const dot = document.querySelector(".work-tab.on .work-dirty-dot"); return !!dot && dot.tagName === "BUTTON" && !!dot.closest(".work-tab.on") && !document.querySelector("#workDocMode [data-work-save]"); })()`
+    )
+  );
   await evalJs(`document.querySelector('[data-work-raw="true"]').click(); true`);
   await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`);
   check(
@@ -893,6 +898,68 @@ check(
     "Notebook 原地编辑保存保留原有结构与输出",
     nbSaved.cells[1].source.join("") === "print(2)\n" && nbSaved.cells[1].outputs[0].text[0] === "ok\n"
   );
+
+  // 进编辑：等预览落定、工具条挂出那一枚；Markdown 是块内就地改，切到源码才有一整块编辑框可打字
+  const enterEditing = async () => {
+    await waitFor(`!!document.querySelector("#workDocMode [data-work-edit]")`);
+    await evalJs(
+      `(() => { const button = document.querySelector("#workDocMode [data-work-edit]"); if (button.getAttribute("aria-pressed") !== "true") button.click(); return true; })()`
+    );
+    await waitFor(`document.querySelector("#workDocMode [data-work-edit]")?.getAttribute("aria-pressed") === "true"`);
+    await evalJs(`document.querySelector('[data-work-raw="true"]')?.click(); true`);
+    await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`);
+  };
+
+  // 单击换文件不顶掉带稿的那张临时签：稿在，朱点就在，不必弹窗
+  writeFileSync(`${ROOT}/新开.md`, "# 新开\n");
+  await evalJs(`document.querySelector("#stageWork [data-work-refresh]").click(); true`);
+  await waitFor(`!!document.querySelector('[data-work-file$="/新开.md"]')`);
+  await evalJs(`document.querySelector('[data-work-file$="/笔记.md"]').click(); true`);
+  await waitFor(`document.querySelector("#fileViewerName")?.textContent.includes("笔记.md")`);
+  await enterEditing();
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`);
+  await evalJs(
+    `(() => { const el = document.querySelector("#fileViewerStage .work-file-editor"); el.focus(); el.value += "\\n补一句。"; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  await waitFor(`!!document.querySelector(".work-tab.on .work-dirty-dot")`);
+  await evalJs(`document.querySelector('[data-work-file$="/新开.md"]').click(); true`);
+  await waitFor(`document.querySelector("#fileViewerName")?.textContent.includes("新开.md")`);
+  check(
+    "单击换文件另开一张，带稿的那张连着朱点留着",
+    await evalJs(
+      `!!document.querySelector("#workTabs .work-dirty-dot") && [...document.querySelectorAll("#workTabs [data-work-tab]")].some(button => button.title.includes("笔记.md"))`
+    )
+  );
+
+  // 有没存的稿要离开（关页签）：问的是「保存 / 放弃」，点别处即取消、稿留着
+  await evalJs(`document.querySelector('[data-work-file$="/文档编辑.md"]').click(); true`);
+  await waitFor(`document.querySelector("#fileViewerName")?.textContent.includes("文档编辑.md")`);
+  await enterEditing();
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`);
+  await evalJs(
+    `(() => { const el = document.querySelector("#fileViewerStage .work-file-editor"); el.focus(); el.value += "\\n再添一行。"; el.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  await waitFor(`!!document.querySelector(".work-tab.on .work-dirty-dot")`);
+  const closeActive = `document.querySelector(".work-tab.on [data-work-tab-close]").click()`;
+  await evalJs(`${closeActive}; true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  check(
+    "关掉有未存改动的页签：问「保存 / 放弃」，不问「取消 / 放弃」",
+    await evalJs(
+      `document.querySelector("#confirmOk").textContent === "保存" && document.querySelector("#confirmCancel").textContent === "放弃" && /文档编辑[.]md/.test(document.querySelector("#confirmBody").textContent)`
+    )
+  );
+  await evalJs(`document.querySelector("#confirmModal").click(); true`);
+  await waitFor(`document.querySelector("#confirmModal").classList.contains("hidden")`);
+  check(
+    "点别处即取消：页签与未存的稿都留着",
+    await evalJs(`!!document.querySelector(".work-tab.on") && !!document.querySelector(".work-tab.on .work-dirty-dot")`)
+  );
+  await evalJs(`${closeActive}; true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  await evalJs(`document.querySelector("#confirmOk").click(); true`);
+  await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
+  check("选「保存」先写盘再关页签", readFileSync(`${ROOT}/文档编辑.md`, "utf8").includes("再添一行。"));
 }
 
 // 目录树顶栏操作、右键纸签菜单与行内新建/改名/删除（含 .gitignore 一类点文件）
