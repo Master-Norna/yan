@@ -4,7 +4,7 @@ const STAGE_ART_GRID = 25;
 const STAGE_ART_TAU = Math.PI * 2;
 /** @param {number} seed */
 function stageArtRandom(seed) {
-  return () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
 }
 /** @param {number} pick */
 function stageArtKind(pick) {
@@ -86,8 +86,13 @@ function stageArtGeometry(seed, kind, w, h) {
           sa = Math.sin(a),
           f = 1 + rough * Math.cos(3 * t + phase + u) + 0.1 * Math.sin(2 * t + u * 1.5) + 0.045 * Math.sin(5 * t + u * 3),
           x = echo ? r * Math.cos(t) * (1 + 0.3 * Math.cos(2 * t + u * twist * 4)) : r * f * Math.cos(t) * 1.06 + 0.12 * r * Math.sin(2 * t),
-          y = echo ? r * 0.49 * Math.sin(t + u * 0.9) + r * 0.13 * Math.sin(3 * t + phase) : r * f * Math.sin(t) * 0.83 + 0.08 * r * Math.cos(3 * t + phase);
-        points.push(cx + x * ca - y * sa - (echo ? 0 : size * 0.25 * u * u), cy + x * sa + y * ca + (echo ? 0 : size * 0.06 * Math.sin(u * 3.4)));
+          y = echo
+            ? r * 0.49 * Math.sin(t + u * 0.9) + r * 0.13 * Math.sin(3 * t + phase)
+            : r * f * Math.sin(t) * 0.83 + 0.08 * r * Math.cos(3 * t + phase);
+        points.push(
+          cx + x * ca - y * sa - (echo ? 0 : size * 0.25 * u * u),
+          cy + x * sa + y * ca + (echo ? 0 : size * 0.06 * Math.sin(u * 3.4))
+        );
       }
     }
     line(points, i, kind !== "flow", i === Math.floor(count * 0.57), kind === "flow" ? 0.39 : 0.25 + 0.32 * (1 - u));
@@ -105,26 +110,34 @@ let stageArtTab = "",
   stageArtDpr = 1;
 /** @type {ReturnType<typeof stageArtGeometry> | null} */
 let stageArtScene = null;
-/** @type {{ x: number, y: number, amount: number } | null} */
-let stageArtPending = null;
-/** @type {{ x: number, y: number } | null} */
+/** @typedef {{ x: number, y: number }} StageArtPoint */
+/** @typedef {{ from: StageArtPoint, to: StageArtPoint }} StageArtSegment */
+/** @typedef {{ x: number, y: number, time: number }} StageArtPulse */
+/** @type {StageArtSegment[]} */
+const stageArtPending = [];
+/** @type {StageArtPoint | null} */
 let stageArtPointer = null;
-/** @type {{ x: number, y: number, time: number } | null} */
-let stageArtPulse = null;
+/** @type {StageArtPulse[]} */
+let stageArtPulses = [];
+const STAGE_ART_PULSE_MS = 950;
 function stageArtStop() {
   cancelAnimationFrame(stageArtFrame);
   stageArtFrame = 0;
-  stageArtPending = stageArtPointer = stageArtPulse = null;
+  stageArtPending.length = 0;
+  stageArtPointer = null;
+  stageArtPulses = [];
 }
 function stageArtWake() {
-  if (stageArtTab && !stageArtFrame && !document.hidden) stageArtFrame = requestAnimationFrame(stageArtDraw);
+  if (stageArtTab && !stageArtFrame && stageVisible()) stageArtFrame = requestAnimationFrame(stageArtDraw);
 }
 /** @param {string} id */
 function stageNewPageSync(id) {
   for (const key of stageArtPages.keys()) if (!stage.tabs.has(key)) stageArtPages.delete(key);
   if (id === stageArtTab) {
-    if (document.hidden) stageArtStop();
-    else if (id && !stageArtFrame && !stageArtScene) stageArtResize();
+    if (id && !stageVisible()) {
+      stageArtStop();
+      stageArtScene = null;
+    } else if (id && !stageArtScene) stageArtResize();
     return;
   }
   stageArtStop();
@@ -147,12 +160,12 @@ function stageNewPageSync(id) {
   stageArtResize();
 }
 function stageArtResize() {
-  if (!stageArtTab || document.hidden) return;
+  if (!stageArtTab || !stageVisible()) return;
   const canvas = /** @type {HTMLCanvasElement} */ ($("#stageNewArt")),
     state = stageArtPages.get(stageArtTab),
     w = canvas.clientWidth,
     h = canvas.clientHeight,
-    dpr = Math.min(devicePixelRatio || 1, 1.5);
+    dpr = Math.min(devicePixelRatio || 1, 1.5, Math.sqrt(2500000 / Math.max(1, w * h)));
   if (!state || !w || !h) return;
   if (stageArtScene && stageArtW === w && stageArtH === h && stageArtDpr === dpr) return;
   stageArtW = w;
@@ -161,6 +174,10 @@ function stageArtResize() {
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   stageArtScene = stageArtGeometry(state.seed, state.kind, w, h);
+  // 指针路径与涟漪都是旧画幅上的坐标；留痕本身按比例保留。
+  stageArtPending.length = 0;
+  stageArtPointer = null;
+  stageArtPulses = [];
   stageArtWake();
 }
 /** @param {StageArtState} state @param {{ x: number, y: number, amount: number }} p @param {number} w @param {number} h */
@@ -169,8 +186,12 @@ function stageArtStamp(state, p, w, h) {
     radius = Math.min(110, Math.min(w, h) * 0.27),
     limit = Math.min(32, Math.min(w, h) * 0.08),
     sign = state.kind === "stars" ? -1 : 1;
-  for (let y = 0; y < n; y++)
-    for (let x = 0; x < n; x++) {
+  const minX = Math.max(0, Math.floor(((p.x - radius * 2) / w) * (n - 1))),
+    maxX = Math.min(n - 1, Math.ceil(((p.x + radius * 2) / w) * (n - 1))),
+    minY = Math.max(0, Math.floor(((p.y - radius * 2) / h) * (n - 1))),
+    maxY = Math.min(n - 1, Math.ceil(((p.y + radius * 2) / h) * (n - 1)));
+  for (let y = minY; y <= maxY; y++)
+    for (let x = minX; x <= maxX; x++) {
       const i = y * n + x,
         ax = (x / (n - 1)) * w - p.x,
         ay = (y / (n - 1)) * h - p.y,
@@ -189,6 +210,52 @@ function stageArtStamp(state, p, w, h) {
       state.dy[i] = dy / h;
     }
 }
+// 快划过时，沿路径补几个采样点；慢移则轻轻留痕，避免一笔变成一串断开的坑。
+/** @param {StageArtState} state @param {StageArtSegment} segment @param {number} w @param {number} h */
+function stageArtTrail(state, segment, w, h) {
+  const { from, to } = segment,
+    dx = to.x - from.x,
+    dy = to.y - from.y,
+    distance = Math.hypot(dx, dy),
+    step = Math.max(9, Math.min(w, h) * 0.035),
+    count = Math.min(12, Math.max(1, Math.ceil(distance / step))),
+    amount = Math.min(1.1, 0.28 + distance / count / 24);
+  for (let i = 1; i <= count; i++)
+    stageArtStamp(state, { x: from.x + (dx * i) / count, y: from.y + (dy * i) / count, amount }, w, h);
+}
+/** @param {number} w @param {number} h */
+function stageArtWaveRadius(w, h) {
+  return Math.min(420, Math.max(180, Math.hypot(w, h) * 0.65));
+}
+// 涟漪在共享网格上算一次，不为每根线、每颗星重复算指数；与永久形变分开，衰尽不留波。
+/** @param {StageArtState} state @param {StageArtPulse[]} pulses @param {number} now @param {number} w @param {number} h */
+function stageArtWaveField(state, pulses, now, w, h) {
+  const dx = state.dx.slice(),
+    dy = state.dy.slice(),
+    n = STAGE_ART_GRID,
+    radius = stageArtWaveRadius(w, h);
+  for (const pulse of pulses) {
+    const t = Math.max(0, (now - pulse.time) / STAGE_ART_PULSE_MS);
+    if (t >= 1) continue;
+    const front = t * radius,
+      fade = Math.min(1, t * 12) * (1 - t),
+      strength = state.kind === "echo" ? 15 : 11;
+    // 波前一推一收，中心和尾部都渐隐。
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++) {
+        const i = y * n + x,
+          ax = (x / (n - 1)) * w - pulse.x,
+          ay = (y / (n - 1)) * h - pulse.y,
+          distance = Math.hypot(ax, ay),
+          u = (distance - front) / 25;
+        if (Math.abs(u) > 3) continue;
+        const force = (strength * fade * Math.exp(-(u ** 2)) * Math.cos(u * 2)) / (distance + 8);
+        dx[i] += (ax * force) / w;
+        dy[i] += (ay * force) / h;
+      }
+  }
+  return { dx, dy };
+}
 /** @param {number} now */
 function stageArtDraw(now) {
   stageArtFrame = 0;
@@ -206,12 +273,9 @@ function stageArtDraw(now) {
     canvas = /** @type {HTMLCanvasElement} */ ($("#stageNewArt")),
     ctx = canvas.getContext("2d");
   if (!ctx) return;
-  if (stageArtPending) {
-    stageArtStamp(state, stageArtPending, w, h);
-    stageArtPending = null;
-  }
-  if (stageArtPulse && now - stageArtPulse.time >= 950) stageArtPulse = null;
-  const pulse = stageArtPulse,
+  for (const segment of stageArtPending.splice(0)) stageArtTrail(state, segment, w, h);
+  stageArtPulses = stageArtPulses.filter(pulse => now - pulse.time < STAGE_ART_PULSE_MS);
+  const field = stageArtPulses.length ? stageArtWaveField(state, stageArtPulses, now, w, h) : state,
     css = getComputedStyle(canvas),
     ink = css.getPropertyValue("--ink-2").trim() || "#73786b",
     red = css.getPropertyValue("--accent").trim() || "#9b5540";
@@ -228,17 +292,8 @@ function stageArtDraw(now) {
       b = tx * (1 - ty),
       c = (1 - tx) * ty,
       d = tx * ty;
-    x += w * (a * state.dx[i] + b * state.dx[i + 1] + c * state.dx[i + n] + d * state.dx[i + n + 1]);
-    y += h * (a * state.dy[i] + b * state.dy[i + 1] + c * state.dy[i + n] + d * state.dy[i + n + 1]);
-    if (pulse) {
-      const t = (now - pulse.time) / 950,
-        dx = x - pulse.x,
-        dy = y - pulse.y,
-        distance = Math.hypot(dx, dy),
-        force = 7 * Math.exp(-(((distance - t * 210) / 23) ** 2)) * Math.max(0, 1 - t);
-      x += (dx / (distance + 8)) * force;
-      y += (dy / (distance + 8)) * force;
-    }
+    x += w * (a * field.dx[i] + b * field.dx[i + 1] + c * field.dx[i + n] + d * field.dx[i + n + 1]);
+    y += h * (a * field.dy[i] + b * field.dy[i + 1] + c * field.dy[i + n] + d * field.dy[i + n + 1]);
     return [x, y];
   };
   ctx.setTransform(stageArtDpr, 0, 0, stageArtDpr, 0, 0);
@@ -271,14 +326,19 @@ function stageArtDraw(now) {
     ctx.globalAlpha = opacity;
     ctx.fill();
   }
-  if (pulse) {
-    const t = (now - pulse.time) / 950;
-    ctx.beginPath();
-    ctx.arc(pulse.x, pulse.y, Math.max(0, t * 210), 0, STAGE_ART_TAU);
-    ctx.strokeStyle = red;
-    ctx.globalAlpha = 0.38 * Math.max(0, 1 - t) ** 2;
-    ctx.lineWidth = 0.7;
-    ctx.stroke();
+  for (const pulse of stageArtPulses) {
+    const t = Math.max(0, (now - pulse.time) / STAGE_ART_PULSE_MS),
+      radius = t * stageArtWaveRadius(w, h),
+      fade = Math.min(1, t * 12) * (1 - t) ** 2;
+    for (const offset of [0, 14]) {
+      if (radius <= offset) continue;
+      ctx.beginPath();
+      ctx.arc(pulse.x, pulse.y, radius - offset, 0, STAGE_ART_TAU);
+      ctx.strokeStyle = offset ? ink : red;
+      ctx.globalAlpha = (offset ? 0.13 : 0.3) * fade;
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+    }
   }
   // 中心留白不遮挡文字；画面合成只在重绘时做。
   ctx.globalAlpha = 1;
@@ -295,7 +355,7 @@ function stageArtDraw(now) {
   ctx.fillRect(-1, -1, 2, 2);
   ctx.restore();
   ctx.globalCompositeOperation = "source-over";
-  if (stageArtPulse) stageArtWake();
+  if (stageArtPulses.length) stageArtWake();
 }
 function bindStageNewPage() {
   const page = $("#stageNewPage"),
@@ -320,14 +380,17 @@ function bindStageNewPage() {
   page.addEventListener("pointermove", event => {
     const e = /** @type {PointerEvent} */ (event);
     if (reduced.matches || e.pointerType === "touch" || form.contains(/** @type {Node} */ (e.target))) {
-      stageArtPointer = stageArtPending = null;
+      stageArtPointer = null;
       return;
     }
     const p = point(e),
-      dist = stageArtPointer ? Math.hypot(p.x - stageArtPointer.x, p.y - stageArtPointer.y) : 10;
-    if (dist < 5) return;
+      from = stageArtPointer || p;
+    if (stageArtPointer && Math.hypot(p.x - from.x, p.y - from.y) < 5) return;
     stageArtPointer = p;
-    stageArtPending = { ...p, amount: Math.min(1.4, 0.38 + dist / 25) };
+    // 一帧最多积八段。极高采样率下只合并末段，保留其起点。
+    if (stageArtPending.length >= 8) {
+      if (stageArtPending[7].to === from) stageArtPending[7].to = p;
+    } else stageArtPending.push({ from, to: p });
     stageArtWake();
   });
   page.addEventListener("pointerleave", () => {
@@ -335,14 +398,17 @@ function bindStageNewPage() {
   });
   page.addEventListener("click", event => {
     if (reduced.matches || form.contains(/** @type {Node} */ (event.target))) return;
-    stageArtPulse = { ...point(/** @type {MouseEvent} */ (event)), time: performance.now() };
+    stageArtPulses.push({ ...point(/** @type {MouseEvent} */ (event)), time: performance.now() });
+    if (stageArtPulses.length > 3) stageArtPulses.shift();
     stageArtWake();
   });
   new ResizeObserver(stageArtResize).observe(page);
   new MutationObserver(stageArtWake).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) stageArtStop();
-    else if (stageArtTab) {
+    if (document.hidden) {
+      stageArtStop();
+      stageArtScene = null;
+    } else if (stageArtTab) {
       stageArtResize();
       stageArtWake();
     }
