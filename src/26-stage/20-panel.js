@@ -169,8 +169,11 @@ async function stageLaunchBrowser(server) {
 function stageNewTab() {
   workLeave();
   if (!stage.ws) return void stageLaunch();
-  // 真正的标签仍是空白页；游目在自己的画面上铺一张新页。
-  void stageSend("Target.createTarget", { url: "about:blank" }).catch(() => {});
+  // 真正的标签仍是空白页；游目在自己的画面上铺一张新页，画好就把光标交给它的搜索线
+  stageNewPageClaimFocus();
+  void stageSend("Target.createTarget", { url: "about:blank" }).catch(() => {
+    stageNewPageClaimFocus(false);
+  });
 }
 // ---------- 收藏 ----------
 // 看台只转网页，浏览器自己的收藏栏看不到。读：桥接读它配置目录里那份（每回现读）；改：借浏览器自己的收藏页——那一页里调得到 chrome.bookmarks，

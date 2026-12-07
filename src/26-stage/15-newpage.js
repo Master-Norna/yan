@@ -127,6 +127,11 @@ let stageArtPointer = null;
 /** @type {StageArtPulse[]} */
 let stageArtPulses = [];
 const STAGE_ART_PULSE_MS = 950;
+// ＋ 开出来的新页：画好之后把光标交给它的搜索线，像地址栏一样等着输入；模型开页不置这一笔，不抢人正在打的字
+let stageArtFocusNext = false;
+function stageNewPageClaimFocus(on = true) {
+  stageArtFocusNext = !!on;
+}
 function stageArtStop() {
   cancelAnimationFrame(stageArtFrame);
   stageArtFrame = 0;
@@ -165,6 +170,10 @@ function stageNewPageSync(id) {
   const input = /** @type {HTMLInputElement} */ ($("#stageNewQuery"));
   input.value = stageArtPages.get(id).query;
   stageArtResize();
+  if (stageArtFocusNext) {
+    stageArtFocusNext = false;
+    input.focus();
+  }
 }
 function stageArtResize() {
   if (!stageArtTab || !stageVisible()) return;
