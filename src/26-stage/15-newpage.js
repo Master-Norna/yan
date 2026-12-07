@@ -220,7 +220,11 @@ function stageArtResize() {
   stageArtScene = stageArtGeometry(state.seed, state.kind, w, h);
   stageArtStencils = {
     lines: stageArtScene.lines.map(line => stageArtStencil(line.points, w, h)),
-    dots: stageArtStencil(stageArtScene.dots.flatMap(dot => [dot.x, dot.y]), w, h)
+    dots: stageArtStencil(
+      stageArtScene.dots.flatMap(dot => [dot.x, dot.y]),
+      w,
+      h
+    )
   };
   // 指针路径与涟漪都是旧画幅上的坐标；留痕本身按比例保留。
   stageArtPending.length = 0;
