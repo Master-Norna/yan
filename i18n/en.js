@@ -677,11 +677,13 @@ var YAN_EN = {
   清空对话: "Clear chats",
   工具: "Tools",
   沙箱: "Sandbox",
-  "改动不出目录，不碰机密，不动系统": "Edits stay in the folder; secrets and system files are off limits",
+  "按对话档位筛查指令，过滤机密环境变量": "Screens commands by chat permission and filters secret environment variables",
+  指令权限仍生效: "Command permissions still apply",
   指令权限: "Command permissions",
   新对话的默认档位: "Default for new chats",
   文件工具可及范围: "File tool reach",
-  "沙箱下问而后行，恒限目录内": 'With the sandbox on and "Ask first", always limited to the folder',
+  "默认档位仅及目录内；审而后行与径行按此项": "Folder only at the default level; Auto-review and Full auto use this setting",
+  "仅限文件工具，不影响指令": "Applies to file tools, not commands",
   全盘: "Anywhere",
   目录内: "Folder only",
   Skill: "Skills",
@@ -1935,8 +1937,8 @@ var YAN_EN = {
     "With no folder bound it's a chat. When you need an output such as a spreadsheet, document or PDF, the model saves it to Files and lists “n outputs” at the end of its reply, ready to preview or download.",
   "欢迎页点「目录」签，择一工作目录，此段对话便是执事：检索、读懂、修改、运行、验证，每一步皆记于行迹。":
     "On the welcome page click the folder tag and pick a working folder, and the conversation becomes an agent: it searches, reads, edits, runs and verifies, and every step is recorded under Steps.",
-  "执事只在此目录内动手。若需触及目录之外，先于设置 → 工具看清沙箱与可及范围。":
-    "The agent works only inside this folder. If it needs to reach outside, first check the sandbox and file tool reach in Settings → Tools.",
+  "工作目录是指令与文件工具的落脚处。能否越出目录，由档位和设置 → 工具中的选项决定。":
+    "Commands and file tools start in the working folder. Whether they can go beyond it depends on the permission level and the options in Settings → Tools.",
   请示与计划: "Questions and plans",
   "下一步须你定夺时，模型自输入框上方浮出一张小表单请示，一页一题，可选可填，亦可跳过。执事做较长的事，先在行迹里列一份计划，随做随勾。":
     "When the next step is your call, the model asks with a small form above the input box: one question per page; pick an option, type your own, or skip. For longer jobs the agent first lists a plan under Steps and ticks items off as it goes.",
@@ -1954,8 +1956,8 @@ var YAN_EN = {
     "Ask first is strict: changes stay inside the working folder, secret files are off limits, and commands that touch the system or connect out directly are stopped and passed to you; secret environment variables aren't given to commands either. Auto-review and Full auto only protect the system itself. The master switch is in Settings → Tools.",
   "指令规则是静态筛查。macOS 的问而后行在沙箱开启、系统支持时另限写盘；MCP 服务不受这层指令沙箱约束。":
     "Command rules are static checks. On macOS, Ask first also restricts filesystem writes when the sandbox is enabled and the system supports it. MCP servers are not covered by this command sandbox.",
-  "未开沙箱时，文件工具能否越出目录由设置 → 工具的「可及范围」定：**全盘**可指向任何绝对路径，**目录内**一律不出；指令不受此限。":
-    "With the sandbox off, whether file tools may leave the folder is set by “File tool reach” in Settings → Tools: **Anywhere** allows any absolute path, **Folder only** never leaves it; commands aren't limited by this.",
+  "**全盘**允许文件工具以绝对路径访问目录外，**目录内**只及工作目录或卷宗。沙箱开启时，问而后行固定为目录内；其余情况沿用已选范围。这一项不限制指令。":
+    "**Anywhere** lets file tools use absolute paths outside their folder. **Folder only** limits them to the working folder or Files. With the sandbox on, Ask first always uses Folder only; otherwise the saved selection applies. This setting does not limit commands.",
   "作答时寄出键化为「止」：停下生成，桥接收束前台指令的进程树。已经挂上的后台指令与定时候照常。":
     "While the model answers, the send button becomes Stop. It stops generation and the bridge cleans up foreground command process trees. Already queued background commands and timers continue.",
   卷宗附件: "Files and attachments",

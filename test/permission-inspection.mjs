@@ -44,14 +44,29 @@ for (let i = 0; i < 3; i++) {
   await evalJs(`document.querySelector("#workAuto").click(); true`);
 }
 check("conversation policy cycles through review, auto and ask", labels.join("|") === "审而后行|径行|问而后行", labels.join("|"));
-await evalJs(`document.querySelector("#openSettings")?.click() || document.querySelector('[data-open-settings]')?.click(); true`);
-await sleep(250);
-await evalJs(`document.querySelector('.tab-btn[data-tab="tools"]')?.click(); true`);
-await sleep(150);
+await evalJs(`document.querySelector("#openSettings").click(); document.querySelector('.tab-btn[data-tab="tools"]').click(); true`);
 check(
   "settings offers all three permission modes",
   (await evalJs(`[...document.querySelectorAll('[data-setting="commandPolicyDefault"]')].map(b => b.textContent).join("|")`)) ===
     "问而后行|审而后行|径行"
+);
+
+const select = (key, value) => evalJs(`document.querySelector('[data-setting="${key}"][data-value="${value}"]').click(); true`);
+const hint = key => evalJs(`document.querySelector('[data-setting="${key}"]').closest('.setting-row').querySelector('small').textContent`);
+const reachHint = "仅限文件工具，不影响指令";
+await select("toolReach", "anywhere");
+await select("sandbox", "true");
+check("sandbox on describes command screening instead of promising folder isolation", /按对话档位筛查指令/.test(await hint("sandbox")));
+check("under the review default, the file tool setting applies", (await hint("toolReach")) === reachHint);
+await select("commandPolicyDefault", "ask");
+check("the strict default shows its effective reach", (await hint("toolReach")) === "默认档位仅及目录内；审而后行与径行按此项");
+await select("sandbox", "false");
+check(
+  "turning the sandbox off restores the saved file reach and keeps command permissions",
+  (await hint("toolReach")) === reachHint &&
+    (await hint("sandbox")) === "指令权限仍生效" &&
+    (await evalJs(`document.querySelector('[data-setting="toolReach"].active').dataset.value`)) === "anywhere" &&
+    (await evalJs(`__yanState().conversations[0].commandPolicy`)) === "review"
 );
 
 close();

@@ -55,16 +55,11 @@ function workVars(conversation) {
   return {
     workdir: workRoot(conversation),
     scratch: scratchRel(conversation),
-    // 沙箱两档：问而后行用严的（拦下的转请用户定夺），审而后行、径行用宽的（只守系统本身）
-    reach: prompt(
-      sandboxed()
-        ? commandPolicyOf(conversation) === "ask"
-          ? "work.reachSandbox"
-          : "work.reachSandboxLoose"
-        : roamAllowed()
-          ? "work.reachAnywhere"
-          : "work.reachInside"
-    ),
+    reach: strictSandbox(commandPolicyOf(conversation))
+      ? prompt("work.reachSandbox")
+      : [prompt(roamAllowed() ? "work.reachAnywhere" : "work.reachInside"), sandboxed() ? prompt("work.reachSandboxLoose") : ""]
+          .filter(Boolean)
+          .join(" "),
     platform: win ? "Windows" : bootstrap.work?.platform === "darwin" ? "macOS" : "类 Unix",
     shell,
     shellNote: win ? prompt(/5\.1/.test(shell) ? "work.windowsShellLegacy" : "work.windowsShell") : ""
