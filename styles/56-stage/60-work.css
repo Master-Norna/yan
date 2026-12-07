@@ -694,28 +694,34 @@
   opacity: 0.45;
 }
 
-/* 编辑只是文件内容的另一态；纸面与预览保持一致，改动未存时在模式栏显「保存」。 */
-.work-dirty-dot {
+/* 编辑只是文件内容的另一态；纸面与预览保持一致。未存的改动落在页签上那一粒朱点，点它即存（Ctrl/⌘+S 照旧）：
+   钮自己不描边、不铺底，与旁边几枚符号同一分寸，朱只给要人注意的那一处。 */
+.work-tab > .work-dirty-dot {
   flex: none;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: calc(var(--stage-row-height) - 1px);
+  padding: 0;
+  border-radius: var(--radius-s);
+}
+.work-tab > .work-dirty-dot::before {
+  content: "";
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--accent);
+  transition: transform var(--dur-quick);
 }
-#workDocMode .work-save-btn {
-  width: auto;
-  height: 26px;
-  padding: 0 9px;
-  margin-right: 3px;
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-  color: var(--accent);
-  font: var(--fs-note) var(--title);
-  letter-spacing: 0.06em;
-  white-space: nowrap;
+.work-tab > .work-dirty-dot:hover {
+  background: var(--paper-3);
 }
-#workDocMode .work-save-btn:hover {
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
+.work-tab > .work-dirty-dot:hover::before {
+  transform: scale(1.35);
+}
+.work-tab > .work-dirty-dot:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
 }
 #workContent .work-file-editor {
   box-sizing: border-box;
