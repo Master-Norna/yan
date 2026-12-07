@@ -169,10 +169,8 @@ async function stageLaunchBrowser(server) {
 function stageNewTab() {
   workLeave();
   if (!stage.ws) return void stageLaunch();
-  // 新开的一页由 targetCreated 报来，看台跟过去；地址栏等着输网址
-  void stageSend("Target.createTarget", { url: "about:blank" })
-    .then(stageEditUrl)
-    .catch(() => {});
+  // 真正的标签仍是空白页；游目在自己的画面上铺一张新页。
+  void stageSend("Target.createTarget", { url: "about:blank" }).catch(() => {});
 }
 // ---------- 收藏 ----------
 // 看台只转网页，浏览器自己的收藏栏看不到。读：桥接读它配置目录里那份（每回现读）；改：借浏览器自己的收藏页——那一页里调得到 chrome.bookmarks，
@@ -662,7 +660,10 @@ function stageSetHtml(node, html) {
   return setHtmlIfChanged(node, html);
 }
 function stageRender() {
-  if (!stageShown()) return;
+  if (!stageShown()) {
+    stageNewPageSync("");
+    return;
+  }
   // 标签是一行字、丝栏相隔；当前那张底下一笔朱，执事所在的那张题后一粒朱
   const under = brushStroke([1, 2.6, 9, 1.8, 17, 2.4], 2.2, { tone: "zhu", tail: 0 }),
     acting = stageActing();
@@ -698,6 +699,7 @@ function stageRender() {
   stageSetHtml(emptyBox, empty);
   emptyBox.classList.toggle("hidden", !empty);
   $("#stageView").classList.toggle("empty", !!empty);
+  stageNewPageSync(!empty && !work.open && tab?.url === "about:blank" ? stage.current : "");
   // 工作区是同级区域，绘制与网页互不接管
   workPaint();
 }
