@@ -1134,6 +1134,8 @@ var YAN_EN = {
   "{0} 小时前": "{0} h ago",
   "{0} 天前": "{0} d ago",
   空白页: "Blank page",
+  "欲往何处？": "Where to?",
+  网址或要搜的话: "URL or words to search",
   新标签页: "New tab",
   执事在这一页: "The agent is on this page",
   关闭此页: "Close this page",

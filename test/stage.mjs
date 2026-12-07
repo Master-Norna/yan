@@ -850,16 +850,44 @@ check(
   await evalJs(`__yanStage.state.session !== "" && document.querySelector("#stagePin").classList.contains("hidden")`)
 );
 
-// ＋：新开一页，看台跟过去，地址栏等着输网址。
+// ＋：新开一页，看台跟过去；那一页是游目自己画的，光标落在它的搜索线上，像地址栏一样等着输入。
 // 这段放在最后：它要在同一窗口里切换标签，切完不再让后续检查依赖看台的会话
 const before = await evalJs(`__yanStage.state.tabs.size`);
 await evalJs(`document.querySelector("#stageNewTab").click(); true`);
 await waitFor(`__yanStage.state.tabs.size === ${before + 1}`, 5000).catch(() => {});
 const fresh = await evalJs(`__yanStage.state.current`);
+const freshPage = () =>
+  evalJs(
+    `JSON.stringify({ open: !document.querySelector("#stageNewPage").classList.contains("hidden"), size: [document.querySelector("#stageNewArt").clientWidth, document.querySelector("#stageNewArt").clientHeight], focused: document.activeElement === document.querySelector("#stageNewQuery"), url: __yanStage.state.tabs.get(${JSON.stringify(fresh)})?.url })`
+  );
 check(
   "＋ opens a new tab and the stage follows it",
   (await evalJs(`__yanStage.state.tabs.size === ${before + 1} && __yanStage.state.current !== ${JSON.stringify(targetId)}`)) &&
-    (await evalJs(`document.activeElement === document.querySelector("#stageUrl")`))
+    (await evalJs(`!document.querySelector("#stageNewPage").classList.contains("hidden")`)),
+  await freshPage()
+);
+// 真标签仍是空白页，画的这张只在宿主里
+check(
+  "the new page is drawn by the stage, and the cursor waits in it",
+  (await evalJs(`__yanStage.state.tabs.get(${JSON.stringify(fresh)})?.url === "about:blank"`)) &&
+    (await evalJs(`document.activeElement === document.querySelector("#stageNewQuery")`)),
+  await freshPage()
+);
+// 在那一页上输一个网址回车：就在这一页开走，画收起
+await evalJs(
+  `(() => { const input = document.querySelector("#stageNewQuery"); input.value = "127.0.0.1:8799/preview.html"; document.querySelector("#stageNewSearch").requestSubmit(); return true; })()`
+);
+const arrived = await waitFor(
+  `(t => t && t.url === "http://127.0.0.1:8799/preview.html")(__yanStage.state.tabs.get(${JSON.stringify(fresh)}))`,
+  10000
+).then(
+  () => true,
+  () => false
+);
+check(
+  "a word typed in the new page opens right there",
+  arrived && (await evalJs(`document.querySelector("#stageNewPage").classList.contains("hidden")`)),
+  await freshPage()
 );
 // 前提：模型页与 fresh 同窗。跨窗口时浏览器对「前台」的排序在无头 macOS 上不可靠，断言也就无从谈起
 const windowOf = async id => (await browserSend("Browser.getWindowForTarget", { targetId: id })).windowId;

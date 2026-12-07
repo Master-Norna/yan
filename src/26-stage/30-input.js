@@ -125,13 +125,13 @@ function stageCaretSoon() {
       .catch(() => {});
   }, 80);
 }
-/** @param {string} raw */
-function stageGo(raw) {
+/** @param {string} raw @param {{ tab: string } | null} [from] */
+function stageGo(raw, from = null) {
   const url = stageUrlOf(raw);
   if (!url || !stage.ws) return;
   // 人开的 Office 文档浏览器只会当下载：先抽出正文摊成文档页，不直接把游目导航过去（见 stageShowDoc）
   if (stageDocName(url)) return void stageShowDoc(url);
-  stageNavigate(url);
+  stageNavigate(url, from);
 }
 // 页签上记一笔：这一页开到第几处了。摊文档要几秒，晚到的落页拿它比，对不上就作罢（见 stageShowDoc）
 /** @param {string} tab @returns {number} 记下的这一笔 */
@@ -162,7 +162,7 @@ function stageNavigate(url, from = null) {
 async function stageNavigateIn(tab, url, rev) {
   const current = () => stage.tabs.get(tab)?.nav === rev;
   if (!current()) return;
-  if (tab === stage.current && stage.session) return stageSend("Page.navigate", { url }, stage.session);
+  if (tab === stage.current && stage.attached === tab && stage.session) return stageSend("Page.navigate", { url }, stage.session);
   const { sessionId } = await stageSend("Target.attachToTarget", { targetId: tab, flatten: true });
   try {
     if (current()) return await stageSend("Page.navigate", { url }, sessionId);
@@ -414,6 +414,7 @@ function bindStage() {
     stage.downloadsSeen = Date.now();
   } catch {}
   bindStageFind();
+  bindStageNewPage();
   bindWork();
   $("#stageNewTab").addEventListener("click", stageNewTab);
   // 览 / 源：本机的 md、网页才有这一对（见 stageRenderDocMode）
