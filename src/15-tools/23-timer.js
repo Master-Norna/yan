@@ -55,8 +55,23 @@ function timerDue(args) {
   const full = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/),
     clock = text.match(/^(\d{1,2}):(\d{2})$/);
   let due = NaN;
-  if (full) due = new Date(+full[1], +full[2] - 1, +full[3], +full[4], +full[5], +(full[6] || 0)).getTime();
-  else if (clock) {
+  if (full) {
+    // Date 会把不存在的日子与越界的时分悄悄挪到别处（2027-02-29 变成 3 月 1 日、09:99 变成 10:39）：
+    // 照写下的字段拼，再逐项核对回去。挪过一格就不收——宁可回错，也不能约成另一个时刻。
+    const [year, month, date, hour, minute, second] = [+full[1], +full[2] - 1, +full[3], +full[4], +full[5], +(full[6] || 0)],
+      at = new Date(year, month, date, hour, minute, second);
+    if (
+      at.getFullYear() !== year ||
+      at.getMonth() !== month ||
+      at.getDate() !== date ||
+      at.getHours() !== hour ||
+      at.getMinutes() !== minute ||
+      at.getSeconds() !== second
+    )
+      return { error: t`没有这个时刻：${text}（查一下年月日与时分数）` };
+    due = at.getTime();
+  } else if (clock) {
+    if (+clock[1] > 23 || +clock[2] > 59) return { error: t`没有这个时刻：${text}（时 0–23，分 0–59）` };
     const day = new Date();
     day.setHours(+clock[1], +clock[2], 0, 0);
     if (day.getTime() <= Date.now()) day.setDate(day.getDate() + 1);
