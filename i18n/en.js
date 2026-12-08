@@ -22,6 +22,23 @@ var YAN_EN = {
   放弃: "Discard",
   "原文件已被修改，未覆盖；请保留编辑稿，确认原件后再改":
     "The original file has changed and was not overwritten. Keep your draft and check the original before editing again",
+  原文件已被修改: "The file has changed",
+  "未覆盖磁盘上的新版。可以对照两版，也可以把草稿复制走。":
+    "The newer file on disk was not overwritten. Compare the two versions, or copy your draft.",
+  对照两版: "Compare",
+  复制草稿: "Copy draft",
+  草稿已复制: "Draft copied",
+  "读取磁盘版本失败：{0}": "Could not read the version on disk: {0}",
+  磁盘上的新版: "On disk",
+  你的草稿: "Your draft",
+  回到编辑: "Back to editing",
+  "放弃草稿，载入新版": "Discard draft and load the new version",
+  与磁盘上的新版对照: "Compared with the version on disk",
+  "放弃草稿，载入新版？": "Discard the draft and load the new version?",
+  "磁盘上的新版将替换这一份编辑稿，草稿就没了。": "The file on disk will replace this draft; the draft will be lost.",
+  载入: "Load",
+  "原文件已被修改，未覆盖；草稿还在，关掉这一页签时选「放弃」再打开即载入新版":
+    "The original file has changed and was not overwritten. Your draft is kept; close this tab, choose Discard, and open it again to load the new version",
   保存失败: "Failed to save",
   未保存: "Unsaved",
   "保存失败：{0}": "Failed to save: {0}",

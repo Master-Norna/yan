@@ -51,6 +51,8 @@ writeFileSync(`${ROOT}/重复定义.md`, "[a]: /url\n[a]: /url2\n\n# 原标题\n
 writeFileSync(`${ROOT}/数据表.csv`, '"品名",数量,备注\n藜麦,2,"原备注"\n燕麦,5,普通\n换行,1,"hello\n"\n');
 // 列数不齐的 CSV：表格画面会把短行补齐到等宽，但那只是画面的事，写回时不能长出尾部的空列
 writeFileSync(`${ROOT}/不等宽.csv`, "品名,数量,备注\n香蕉,2\n苹果,1,\n");
+// 冲突用：编辑期间由外部改这份原件
+writeFileSync(`${ROOT}/冲突.csv`, "甲,乙\n1,2\n");
 writeFileSync(
   `${ROOT}/笔记本.ipynb`,
   JSON.stringify(
@@ -897,6 +899,70 @@ check(
   await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
   const raggedSaved = readFileSync(`${ROOT}/不等宽.csv`, "utf8");
   check("只改一格，不等宽的短行保持原样、不长出尾部空列", raggedSaved === "品名,数量,备注\n香蕉,2\n苹果9,1,\n", raggedSaved);
+
+  // 原件在编辑期间被外部改过：保存不覆盖，但不能只报一句就没下文——对照两版、复制草稿、弃稿载入新版
+  await evalJs(`document.querySelector('[data-work-file$="/冲突.csv"]').click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .file-viewer-table")`);
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-table-editor .work-table-cell")`);
+  await evalJs(
+    `(() => { const cell = document.querySelector('.work-table-cell[data-row="1"][data-col="0"]'); cell.focus(); cell.textContent = "一"; cell.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  writeFileSync(`${ROOT}/冲突.csv`, "甲,乙\n9,8\n外部,改过\n");
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  check(
+    "原件被外部改过时保存不覆盖",
+    readFileSync(`${ROOT}/冲突.csv`, "utf8") === "甲,乙\n9,8\n外部,改过\n",
+    readFileSync(`${ROOT}/冲突.csv`, "utf8")
+  );
+  check(
+    "冲突弹层给出对照与复制两条出路",
+    await evalJs(
+      `document.querySelector("#confirmOk").textContent === "对照两版" && document.querySelector("#confirmCancel").textContent === "复制草稿"`
+    )
+  );
+  await evalJs(`document.querySelector("#confirmOk").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-diff-head")`);
+  check(
+    "对照页左边是磁盘上的新版、右边是草稿",
+    await evalJs(
+      `(() => {
+        const stage = document.querySelector("#fileViewerStage");
+        const head = stage.querySelector(".work-diff-head")?.textContent || "";
+        return head.includes("磁盘上的新版") && head.includes("你的草稿") && stage.textContent.includes("外部") && !!stage.querySelector('[data-work-stale="edit"]') && !!stage.querySelector('[data-work-stale="load"]');
+      })()`
+    )
+  );
+  await evalJs(`document.querySelector('[data-work-stale="edit"]').click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-table-editor .work-table-cell")`);
+  check(
+    "从对照页回到编辑，草稿还在",
+    await evalJs(`document.querySelector('.work-table-cell[data-row="1"][data-col="0"]')?.textContent === "一"`)
+  );
+  // 保护没放宽：再存一次仍是同一个冲突
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  check("再存一次仍不放宽覆盖", readFileSync(`${ROOT}/冲突.csv`, "utf8") === "甲,乙\n9,8\n外部,改过\n");
+  // 复制草稿：字带走，稿仍留着
+  await evalJs(`document.querySelector("#confirmCancel").click(); true`);
+  await waitFor(`document.querySelector("#toast")?.textContent === "草稿已复制"`);
+  check("复制草稿后草稿仍在", await evalJs(`document.querySelector('.work-table-cell[data-row="1"][data-col="0"]')?.textContent === "一"`));
+  // 弃稿载入新版：磁盘上的新版进画面
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  await evalJs(`document.querySelector("#confirmOk").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-diff-head")`);
+  await evalJs(`document.querySelector('[data-work-stale="load"]').click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  await evalJs(`document.querySelector("#confirmOk").click(); true`);
+  await waitFor(`document.querySelector("#fileViewerStage").textContent.includes("外部")`);
+  check(
+    "弃稿后载入磁盘上的新版",
+    await evalJs(
+      `!document.querySelector("#fileViewerStage .work-table-editor") && !document.querySelector(".work-tab.on .work-dirty-dot")`
+    )
+  );
 
   await evalJs(`document.querySelector('[data-work-file$="/笔记本.ipynb"]').click(); true`);
   await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("print(1)")`);
