@@ -163,7 +163,10 @@ function deliverTimer({ id, to, timer }) {
     step.timer.due = Math.max(step.timer.due, timer.next);
     markDirty(conversation.id);
     renderClepsydra();
-  } else settleTimer(step, "done");
+  } else {
+    // 一次约到点已从约簿移走，开页可能先标未恢复；收到明确指向这一步的投递即可纠正。
+    settleTimer(step, "done", null, timer.step === step.id);
+  }
   // 迟了一分钟以上才说（桥接那时没开、电脑睡着）：差几秒是计时的常态
   const late = timer.late >= 60000 ? timer.late : 0;
   mailReport(conversation, {
