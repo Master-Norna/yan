@@ -7,7 +7,9 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { EventEmitter } from "node:events";
 
-const createTimers = createRequire(import.meta.url)("../../server/timers.js");
+const require = createRequire(import.meta.url),
+  createChats = require("../../server/chats.js"),
+  createTimers = require("../../server/timers.js");
 const start = 1_700_000_000_000;
 const retry = 5000;
 
@@ -17,10 +19,10 @@ function fixture(t) {
     bookFile = path.join(home, "约.json");
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const logs = t.mock.method(console, "warn", () => {});
-  const boot = (now = start) => {
+  const boot = (now = start, known = () => true) => {
     t.mock.timers.reset();
     t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
-    const { routes } = createTimers({ home: () => home, known: () => true, route: handle => handle });
+    const { routes } = createTimers({ home: () => home, known, route: handle => handle });
     // 这些路由都要看一眼没写完的响应（见 server/http.js 的 requestSignal）：给一个不会断的替身
     const response = () => {
       return Object.assign(new EventEmitter(), { destroyed: false, writableEnded: false, writableFinished: false });
@@ -44,7 +46,7 @@ function fixture(t) {
       .map(name => JSON.parse(fs.readFileSync(path.join(outbox, name), "utf8")));
   const book = () => JSON.parse(fs.readFileSync(bookFile, "utf8"));
   const tick = ms => t.mock.timers.tick(ms);
-  return { boot, names, pending, book, bookFile, outbox, logs, tick };
+  return { home, boot, names, pending, book, bookFile, outbox, logs, tick };
 }
 
 const fault = () => Object.assign(Error("模拟原子替换失败"), { code: "EIO" });
@@ -120,6 +122,60 @@ test("周期首次投递失败：不先推进；恢复时只补一回并排到�
   assert.equal(next.timer.due, first.timer.next);
   assert.notEqual(next.id, first.id);
 });
+
+for (const target of ["对话目录", "删除记录", "对话保存时间"])
+  test(`到点时${target}暂不可读：保留原约，恢复只补一回，真删后仍退约`, async t => {
+    const { home, boot, tick, pending, book } = fixture(t),
+      chatsHome = path.join(home, "对话"),
+      marker = path.join(chatsHome, "删除记录.json"),
+      { exists, routes } = createChats({ chatsHome: () => chatsHome, route: handle => handle }),
+      call = boot(start, exists),
+      timer = call("set", { to: "c", due: start + 100, every: 1000 }),
+      { file } = await routes["POST /api/chats/save"]({ conversation: { id: timer.to }, savedAt: start });
+    const chatFile = path.join(chatsHome, file),
+      original = fs.readFileSync(chatFile);
+    // 新保存已落盘、旧删除记录尚未撤去时，必须比较对话的保存时间。
+    if (target === "对话保存时间") fs.writeFileSync(marker, JSON.stringify({ deleted: { [timer.to]: start - 1 } }));
+    else fs.writeFileSync(marker, JSON.stringify({ deleted: { other: start } }));
+    const [method, failingPath] =
+      target === "对话目录" ? ["readdirSync", chatsHome] : target === "删除记录" ? ["readFileSync", marker] : ["openSync", chatFile];
+    const read = fs[method],
+      attempts = [];
+    t.mock.method(fs, method, (file, ...args) => {
+      if (file === failingPath) {
+        attempts.push(Date.now());
+        if (attempts.length === 1) throw Object.assign(Error("模拟读取失败"), { code: "EIO" });
+      }
+      return read(file, ...args);
+    });
+
+    tick(100);
+    assert.deepEqual(attempts, [timer.due]);
+    assert.deepEqual(book().timers, [timer], "读不到不等于已删除，约簿须保留原到点");
+    assert.deepEqual(call("list").timers, [timer]);
+    assert.deepEqual(pending(), []);
+    tick(retry - 1);
+    assert.deepEqual(attempts, [timer.due], "沿现有退避重试，不忙等");
+    tick(1);
+    assert.deepEqual(attempts, [timer.due, timer.due + retry]);
+    const notices = pending();
+    assert.equal(notices.length, 1);
+    const [notice] = notices;
+    assert.equal(notice.timer.due, timer.due);
+    assert.equal(notice.timer.late, retry);
+    assert.equal(notice.timer.next, timer.due + 6000);
+    assert.deepEqual(book().timers, [{ ...timer, due: notice.timer.next }]);
+    assert.deepEqual(call("take", { ids: [notice.id, notice.id] }).fired, [notice]);
+    call("ack", { ids: [notice.id] });
+    assert.deepEqual(pending(), []);
+
+    assert.deepEqual(await routes["POST /api/chats/delete"]({ id: timer.to }), { removed: 1 });
+    // 留一份早于删除的副本，模拟墓碑已提交、正文没能清干净。
+    if (target === "对话保存时间") fs.writeFileSync(chatFile, original);
+    tick(notice.timer.next - Date.now());
+    assert.deepEqual(book().timers, []);
+    assert.deepEqual(pending(), []);
+  });
 
 for (const claimed of [false, true])
   test(`投递成功但约簿保存失败：重启不重投${claimed ? "已经认领" : "尚未认领"}的那一回`, t => {
