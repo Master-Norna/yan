@@ -1,0 +1,132 @@
+// 目录外改动仅作可选审查信号，不改变任一沙箱档位。
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { outsideWorkWriteWhy, screenCommand, screenAutoReview, screenLoose } = require("../../server/sandbox.js");
+const mac = command => outsideWorkWriteWhy(command, { platform: "darwin", workdir: "/Users/a/work tree" });
+const win = command => outsideWorkWriteWhy(command, { platform: "win32", workdir: String.raw`E:\Projects\Work Tree` });
+
+function outside(check, command, target) {
+  const reason = check(command);
+  assert.equal(typeof reason, "string", command);
+  assert.ok(reason.includes(target), `${command}\n实际原因：${reason}`);
+}
+
+test("只看确会改动的参数：引用、读来源与另起一段的只读指令不算", () => {
+  for (const command of [
+    'cat "/tmp/report ; Q1.txt"',
+    'cp "/tmp/report ; Q1.txt" "/Users/a/work tree/result.txt"',
+    'cp /tmp/one "/tmp/two words" .',
+    "cp /tmp/a\\ b ./local",
+    'cp --target-directory="/Users/a/work tree" "/tmp/external file"',
+    'cat "/tmp/input file"; touch ./result',
+    'cat "/tmp/input file" | tee ./result',
+    'cat < "/tmp/input file" > ./result',
+    "printf '%s' 'somewhere; cd /tmp; touch escaped > /tmp/payload' > ./result",
+    'touch -r "/tmp/reference file" ./result',
+    "cat <<'EOF'\ncd /tmp; touch outside\nEOF\ntouch inside",
+    "printf ok # > /tmp/note\ntouch inside",
+    "cat < /tmp/input 2>&1 >/dev/null",
+    'sh -c "cd /tmp; touch outside"',
+    "(cd /tmp); touch after",
+    "cd /tmp | cat; touch after",
+    "cd /tmp || touch after",
+    "cd /tmp & touch after",
+    'cd "$OTHER"; touch uncertain',
+    "cd sub; touch ../result"
+  ])
+    assert.equal(mac(command), null, command);
+
+  for (const command of [
+    String.raw`Get-Content 'E:\Outside Path\report ; Q1.txt'`,
+    String.raw`Copy-Item -Destination 'e:\projects\work tree\result.txt' -LiteralPath 'E:\Outside Path\report ; Q1.txt'`,
+    String.raw`Copy-Item -LiteralPath:'E:\Outside Path\report Q1.txt' .\local`,
+    String.raw`Get-Content 'E:\Outside Path\report Q1.txt'; Set-Content .\local 'E:\Outside Path\not a target'`,
+    String.raw`Get-Content ..\in | Out-File -FilePath .\local`,
+    String.raw`Write-Output 'something; cd ..; New-Item x > ..\payload' > .\local`,
+    String.raw`Remove-Item ..\untouched -WhatIf`,
+    String.raw`Tee-Object -Variable 'not-a-path'`,
+    String.raw`Push-Location ..; Pop-Location; New-Item .\local`,
+    String.raw`cd sub; New-Item ..\local`
+  ])
+    assert.equal(win(command), null, command);
+});
+
+test("目录外的改、删、搬、重定向与工作目录变动", () => {
+  for (const [command, target] of [
+    ['touch "/tmp/outside file"', "/tmp/outside file"],
+    ['rm -f -- "../outside file"', "/Users/a/outside file"],
+    ['mkdir -p "/Users/a/work tree sibling/output"', "/Users/a/work tree sibling/output"],
+    ['mv "/tmp/old file" ./new', "/tmp/old file"],
+    ['mv ./old "/tmp/new file"', "/tmp/new file"],
+    ['cp ./source "/tmp/copied file"', "/tmp/copied file"],
+    ['echo ok 2>>"/tmp/err ; detail"', "/tmp/err ; detail"],
+    ['> "/tmp/outside file"', "/tmp/outside file"],
+    ['printf ok &> "/tmp/combined file"', "/tmp/combined file"],
+    ['cat <> "/tmp/input output"', "/tmp/input output"],
+    ["cat /tmp/read; touch ../sibling", "/Users/a/sibling"],
+    ['cd "/tmp/other tree" && touch relative', "/tmp/other tree/relative"],
+    ["cd ..; echo ok > ./out", "/Users/a/out"],
+    ['cd "$OTHER"; touch /tmp/known', "/tmp/known"]
+  ])
+    outside(mac, command, target);
+
+  for (const [command, target] of [
+    [String.raw`Set-Content -Value hello -LiteralPath:'E:\Outside Path\file ; detail'`, String.raw`E:\Outside Path\file ; detail`],
+    [String.raw`Remove-Item -LiteralPath '..\outside file'`, String.raw`E:\Projects\outside file`],
+    [String.raw`Move-Item -Destination .\inside -Path 'D:\Outside Path\old file'`, String.raw`D:\Outside Path\old file`],
+    [String.raw`Copy-Item .\inside -Destination 'D:\Outside Path\new file'`, String.raw`D:\Outside Path\new file`],
+    [String.raw`Write-Output ok 2>>'E:\Outside Path\err ; detail'`, String.raw`E:\Outside Path\err ; detail`],
+    [String.raw`Write-Output ok > '\\server\share\file name'`, String.raw`\\server\share\file name`],
+    [String.raw`Set-Location -LiteralPath 'D:\Outside Path'; New-Item -Path relative`, String.raw`D:\Outside Path\relative`],
+    [String.raw`cd ..; echo ok > .\out`, String.raw`E:\Projects\out`],
+    [String.raw`Remove-Item ..\actually-deleted -WhatIf:$false`, String.raw`E:\Projects\actually-deleted`]
+  ])
+    outside(win, command, target);
+});
+
+test("Git 分开判断查看与改动，并按顺序叠加换目录参数", () => {
+  for (const command of [
+    'git -C "/tmp/other tree" status --short',
+    'git -C "/tmp/other tree" log -1; git add ./inside',
+    "git -C sub -C .. commit -m ok",
+    'git clone "/tmp/read-only source" ./inside',
+    'cd /tmp; git clone "/tmp/read-only source" "/Users/a/work tree/clone"'
+  ])
+    assert.equal(mac(command), null, command);
+  assert.equal(win(String.raw`git -C 'D:\Other Tree' log -1; git add .\inside`), null);
+
+  for (const [command, target] of [
+    ['git -C "/tmp/other tree" commit -m ok', "/tmp/other tree"],
+    ['git --git-dir="/tmp/other .git" config core.filemode false', "/tmp/other .git"],
+    ["git --work-tree ../other checkout -- file", "/Users/a/other"],
+    ["cd ..; git branch topic", "/Users/a"],
+    ['git clone ./source "/tmp/cloned tree"', "/tmp/cloned tree"],
+    ['git worktree add "../new tree" -b topic', "/Users/a/new tree"]
+  ])
+    outside(mac, command, target);
+  outside(win, String.raw`Set-Location -Path 'D:\Other Tree'; git add .\file`, String.raw`D:\Other Tree`);
+  outside(win, String.raw`git.exe -C'D:\Other Tree' branch -d topic`, String.raw`D:\Other Tree`);
+});
+
+test("包管理器复用已登记的落点，只认明确会写的子命令", () => {
+  assert.equal(mac('npm --prefix "/tmp/other tree" list'), null);
+  assert.equal(mac('npm --prefix "/tmp/other tree" run test'), null);
+  assert.equal(mac('python -m pip install --target ./vendor "/tmp/external source.whl"'), null);
+  outside(mac, 'npm --prefix "/tmp/other tree" install ./package', "/tmp/other tree");
+  outside(mac, 'python -m pip install --target="/tmp/other tree" ./source', "/tmp/other tree");
+  outside(win, String.raw`npm.cmd ci --cache '..\npm cache'`, String.raw`E:\Projects\npm cache`);
+});
+
+test("没有可用的工作根就不作判断；信号不接入旧档位", () => {
+  assert.equal(outsideWorkWriteWhy("touch /tmp/outside"), null);
+  assert.equal(outsideWorkWriteWhy("touch /tmp/outside", { workdir: "relative", platform: "darwin" }), null);
+  const command = "touch /tmp/outside",
+    options = { workdir: "/Users/a/work tree", platform: "darwin" };
+  outside(mac, command, "/tmp/outside");
+  assert.match(screenCommand(command, options.workdir, options), /^沙箱拒绝/);
+  assert.equal(screenAutoReview(command, options), null);
+  assert.equal(screenLoose(command, options), null);
+});

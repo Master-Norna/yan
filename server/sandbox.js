@@ -3061,6 +3061,237 @@ function gitEscapeWhy(text, workdir, win) {
   }
   return null;
 }
+// ── 可选的目录外改动审查 ──
+// 严档有意把整条指令当作写入来筛；这里相反，只取当前调用确知会改动的操作数。
+// 复用扫描器的引号、注释、here 文档和转义视图；只走外层简单语句，不展开脚本或表达式。
+/** @param {ReturnType<typeof shellText>} scanned */
+function* boundaryStatements(scanned) {
+  const { syntax, quotes, shell } = scanned;
+  const posix = shell === "posix";
+  let start = 0,
+    depth = 0,
+    before = "",
+    redirects = [];
+  for (let i = 0; i <= syntax.length; ) {
+    if (quotes.has(i)) {
+      i = quotes.get(i) + 1;
+      continue;
+    }
+    const ch = syntax[i];
+    if (ch === "(" || ch === "{") depth++;
+    if ((ch === ")" || ch === "}") && depth > 0) depth--;
+    if (i < syntax.length && depth) {
+      i++;
+      continue;
+    }
+    const opAt = ch === "&" && posix && syntax[i + 1] === ">" ? i + 1 : i;
+    if (syntax[opAt] === "<" || syntax[opAt] === ">") {
+      const next = redirEnd(scanned, opAt, syntax.length);
+      const both = posix && syntax[opAt] === "<" && syntax[opAt + 1] === ">";
+      let target = opAt + 1;
+      if (both || syntax[target] === ">" || (posix && syntax[target] === "|")) target++;
+      // > / >> / >|，以及 POSIX 的 &> / <>；>&1 只复制描述符，< 只读。
+      if ((syntax[opAt] === ">" || both) && syntax[target] !== "&") {
+        while (target < next && /[^\S\r\n]/.test(syntax[target])) target++;
+        if (target < next) redirects.push(shellWord(scanned, target, next));
+      }
+      i = next;
+      continue;
+    }
+    if (ch !== undefined && !";|&\n".includes(ch)) {
+      i++;
+      continue;
+    }
+    const after = (ch === "|" || ch === "&") && syntax[i + 1] === ch ? ch + ch : (ch ?? "");
+    if (after === "\n" && /^(?:\||\|\||&&)$/.test(before) && !syntax.slice(start, i).trim()) {
+      start = ++i;
+      continue;
+    }
+    if (start < i) yield { start, end: i, before, after, redirects };
+    i += after.length || 1;
+    start = i;
+    before = after;
+    redirects = [];
+  }
+}
+
+// 只给这些简单程序取位置操作数。带值选项必须吃掉其值，例如 touch -r 的参考文件不是改动目标。
+function boundaryOperands(args, takesValue = null) {
+  const words = [];
+  let options = true;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (options && arg === "--") options = false;
+    else if (!options || !arg.startsWith("-") || arg === "-") words.push(arg);
+    else if (takesValue instanceof Set ? takesValue.has(arg) : takesValue?.test(arg)) i++;
+  }
+  return words;
+}
+
+// 查带值选项，保留 -- 后的文件名，分离、等号和短选项紧贴三种写法共用。
+function boundaryOption(args, short, long) {
+  for (let i = 0; i < args.length && args[i] !== "--"; i++) {
+    const arg = args[i];
+    if (arg === short || arg === long) return args[i + 1];
+    if (arg.startsWith(`${long}=`)) return arg.slice(long.length + 1);
+    if (short && arg.startsWith(short)) return arg.slice(short.length);
+  }
+}
+
+const PS_BOUNDARY_WRITER = new RegExp(
+  `^(?:${ITEM_WRITERS}|(?:set|add|clear)-content|sc|ac|clc|out-file|tee(?:-object)?|mkdir|md|cp|mv|copy|move|ren|set-acl|export-csv|epcsv|export-clixml|start-transcript|compress-archive|expand-archive)$`,
+  "i"
+);
+const PS_BOUNDARY_COPY = /^(?:copy(?:-item(?:property)?)?|cpi|cp|compress-archive|expand-archive)$/i;
+const PS_BOUNDARY_MOVE = /^(?:move(?:-item(?:property)?)?|mi|mv|mp)$/i;
+// PowerShell 的 -Path 与 -Destination 可以换序，-Value / -NewName 等则不是写入路径。
+function boundaryPsOperands(args) {
+  const positional = [],
+    paths = [],
+    destinations = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg.startsWith("-")) {
+      positional.push(arg);
+      continue;
+    }
+    const colon = arg.indexOf(":"),
+      name = (colon < 0 ? arg.slice(1) : arg.slice(1, colon)).toLowerCase();
+    if (name === "whatif" && !/^\$?false$/i.test(arg.slice(colon + 1))) return null;
+    const target = /^(?:path|literalpath|pspath|lp|filepath)$/.test(name)
+      ? paths
+      : /^(?:destination|destinationpath)$/.test(name)
+        ? destinations
+        : null;
+    if (
+      target ||
+      /^(?:value|newname|name|itemtype|type|target|encoding|filter|include|exclude|credential|stream|width|variable|inputobject|delimiter|compressionlevel|erroraction|warningaction|informationaction|outvariable|errorvariable|outbuffer|pipelinevariable)$/.test(
+        name
+      )
+    ) {
+      const value = colon < 0 ? args[++i] : arg.slice(colon + 1);
+      if (target && value) target.push(value);
+    }
+  }
+  return { positional, paths, destinations };
+}
+
+function boundaryFileTargets(name, args, ps) {
+  if (ps && (DELETE_PROGRAM.test(name) || PS_BOUNDARY_WRITER.test(name))) {
+    const operands = boundaryPsOperands(args);
+    if (!operands) return [];
+    const { positional, paths, destinations } = operands;
+    if (PS_BOUNDARY_COPY.test(name) || PS_BOUNDARY_MOVE.test(name)) {
+      const source = paths.length ? paths : positional.slice(0, 1);
+      const dest = destinations.length ? destinations : positional.slice(paths.length ? 0 : 1, paths.length ? 1 : 2);
+      return PS_BOUNDARY_MOVE.test(name) ? [...source, ...dest] : dest;
+    }
+    return paths.length ? paths : DELETE_PROGRAM.test(name) ? positional : positional.slice(0, 1);
+  }
+  if (DELETE_PROGRAM.test(name) || /^(?:mkdir|tee)$/.test(name)) return boundaryOperands(args);
+  if (name === "touch") return boundaryOperands(args, /^(?:-r|-t|-d|--reference|--date)$/);
+  if (/^(?:chmod|chown|chgrp|chflags)$/.test(name)) {
+    const words = boundaryOperands(args, /^--reference$/);
+    return boundaryOption(args, "", "--reference") ? words : words.slice(1);
+  }
+  if (/^(?:cp|mv|ln|copy|move|xcopy|robocopy)$/.test(name)) {
+    const deleting = /^(?:mv|move)$/.test(name) || (name === "robocopy" && args.some(arg => /^\/mov[e]?$/i.test(arg)));
+    const words = boundaryOperands(
+      /^(?:xcopy|robocopy)$/.test(name) ? args.filter(arg => !/^\/[a-z]+(?::.*)?$/i.test(arg)) : args,
+      /^(?:-t|--target-directory|-S|--suffix)$/
+    );
+    const dir = boundaryOption(args, "-t", "--target-directory");
+    if (dir) return deleting ? [...words, dir] : [dir];
+    if (words.length < 2) return name === "ln" && words.length === 1 ? ["."] : [];
+    return deleting ? words : [name === "robocopy" ? words[1] : words.at(-1)];
+  }
+  // 复用已登记的包管理器落点，只认会写的子命令；带 --prefix 的 list / run 不据此猜写入。
+  if (/^(?:npm|pnpm|yarn|pip)$/.test(name) || PYTHON_TOOL.test(name)) {
+    const params = outputArgsOf({ name, args: args.map(value => ({ value })) });
+    if (params) {
+      const [verb] = boundaryOperands(args, new Set([...params, "-m"]));
+      if (/^(?:install|i|ci|add|update|upgrade|uninstall|remove|prune|rebuild|link|dedupe)$/.test(verb))
+        return params.map(flag => boundaryOption(args, flag.startsWith("--") ? "" : flag, flag));
+    }
+  }
+  return [];
+}
+
+/** @param {string} command @param {{ workdir?: string, platform?: NodeJS.Platform }} options */
+function outsideWorkWriteWhy(command, { workdir, platform = process.platform } = {}) {
+  const win = platform === "win32",
+    P = win ? path.win32 : path.posix;
+  if (!workdir || !P.isAbsolute(workdir) || (win && !/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(workdir))) return null;
+  const root = P.normalize(win ? withoutExtendedPrefix(workdir) : workdir),
+    scanned = shellText(String(command || ""), win ? "powershell" : "posix");
+  // 这里不把未知路径当作越界；即使前一次 cd 看不准，完整的绝对路径仍能单独判定。
+  const resolve = (cwd, raw) => {
+    if (!raw || raw === "-" || dynamicPath(raw)) return null;
+    const value = win ? withoutExtendedPrefix(raw) : raw;
+    if (win && /^(?:[a-z]:(?![\\/])|[^\\/:]+(?<!^[a-z]):)/i.test(value)) return null;
+    return cwd ? P.resolve(cwd, value) : P.isAbsolute(value) && (!win || /^[a-z]:|^[\\/]{2}/i.test(value)) ? P.normalize(value) : null;
+  };
+  const why = (target, name) => (target && !insideUnder(P, root, target) ? `可能改动工作目录之外的路径（${name}：${target}）` : null);
+  const saved = [];
+  let cwd = root;
+  for (const { start, end, before, after, redirects } of boundaryStatements(scanned)) {
+    for (const raw of redirects) {
+      if (win ? /^(?:nul|con)(?:\.[^\\/]*)?$/i.test(raw) : raw === "/dev/null") continue;
+      const outside = why(resolve(cwd, raw), "重定向");
+      if (outside) return outside;
+    }
+    const at = resolveNameStart(scanned, start, end, false),
+      [program, ...args] = argumentsAt(scanned, at, end, scanned.shell).map(word => shellWord(scanned, word.start, word.end));
+    if (!program) continue;
+    const name = program
+      .split(win ? /[\\/]/ : "/")
+      .pop()
+      .replace(/\.(?:exe|cmd)$/i, "")
+      .toLowerCase();
+    if (CD_COMMAND.test(name) || /^(?:popd|pop-location)$/.test(name)) {
+      // 管道、后台任务不会可靠地改变外层目录；|| 右侧也不能用左侧成功后的目录。
+      if (before === "|" || before === "||" || /^(?:\||\|\||&)$/.test(after)) continue;
+      if (/^(?:pushd|push-location)$/.test(name)) saved.push(cwd);
+      if (/^(?:popd|pop-location)$/.test(name)) {
+        if (saved.length) cwd = saved.pop();
+      } else if (win) {
+        const location = boundaryPsOperands(args);
+        if (location) cwd = resolve(cwd, location.paths[0] ?? location.positional[0]);
+      } else cwd = resolve(cwd, boundaryOperands(args)[0]);
+      continue;
+    }
+    if (name === "git") {
+      const git = gitInvocation([name, ...args]);
+      const sub = git.sub.toLowerCase();
+      if (gitReadOnly(sub, git.args)) continue;
+      let repoCwd = cwd;
+      for (const dir of git.dirs) if (dir) repoCwd = resolve(repoCwd, dir);
+      const operands = boundaryOperands(
+        git.args,
+        /^(?:-b|--branch|-o|--origin|--depth|--filter|--reference(?:-if-able)?|--template|--separate-git-dir|-c|--config|-j|--jobs|--upload-pack|--track)$/
+      );
+      if (sub === "clone" || sub === "init") {
+        const dest = operands[sub === "clone" ? 1 : 0];
+        const outside = why(dest ? resolve(repoCwd, dest) : repoCwd, name);
+        if (outside) return outside;
+      } else {
+        const outside =
+          why(repoCwd, name) ||
+          why(resolve(repoCwd, git.gitDir), name) ||
+          why(resolve(repoCwd, git.workTree), name) ||
+          (sub === "worktree" && operands[0] === "add" ? why(resolve(repoCwd, operands[1]), name) : null);
+        if (outside) return outside;
+      }
+      continue;
+    }
+    for (const raw of boundaryFileTargets(name, args, win)) {
+      const outside = why(resolve(cwd, raw), name);
+      if (outside) return outside;
+    }
+  }
+  return null;
+}
+
 // ── 往外发 ──
 // 「审而后行」里问档与径行都不用它：问档本就每条都问，径行不问。这一档不请示，于是把「本地的东西送出去」
 // 也交审查判。只认写得明白的几种形状：HTTP 上传、推远端、gh 的写、远程复制、发布包、写网络共享。
@@ -3761,6 +3992,7 @@ module.exports = {
   screenCommand,
   screenLoose,
   screenAutoReview,
+  outsideWorkWriteWhy,
   egressOf,
   screenUnreviewable,
   sandboxEnv,

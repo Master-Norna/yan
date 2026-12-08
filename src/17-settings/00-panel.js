@@ -220,7 +220,31 @@ function generalSettingsHtml() {
 // 工具：沙箱、三档指令权限、可及范围——模型能动手的边界都在这一栏
 function toolsSettingsHtml() {
   const policy = normalizeCommandPolicy(store.settings.commandPolicyDefault);
-  return `<h2>${t(`工具`)}</h2><div class="setting-row"><div class="setting-copy"><strong>${t(`沙箱`)}</strong><small>${t(`改动不出目录，不碰机密，不动系统`)}</small></div><div class="segmented"><button data-setting="sandbox" data-value="true" class="${store.settings.sandbox !== false ? "active" : ""}">${t(`开`)}</button><button data-setting="sandbox" data-value="false" class="${store.settings.sandbox === false ? "active" : ""}">${t(`关`)}</button></div></div><div class="setting-row"><div class="setting-copy"><strong>${t(`指令权限`)}</strong><small>${t(`新对话的默认档位`)}</small></div><div class="segmented"><button data-setting="commandPolicyDefault" data-value="ask" class="${policy === "ask" ? "active" : ""}">${t(`问而后行`)}</button><button data-setting="commandPolicyDefault" data-value="review" class="${policy === "review" ? "active" : ""}">${t(`审而后行`)}</button><button data-setting="commandPolicyDefault" data-value="auto" class="${policy === "auto" ? "active" : ""}">${t(`径行`)}</button></div></div><div class="setting-row"><div class="setting-copy"><strong>${t(`文件工具可及范围`)}</strong><small>${t(`沙箱下问而后行，恒限目录内`)}</small></div><div class="segmented"><button data-setting="toolReach" data-value="anywhere" class="${store.settings.toolReach !== "inside" ? "active" : ""}">${t(`全盘`)}</button><button data-setting="toolReach" data-value="inside" class="${store.settings.toolReach === "inside" ? "active" : ""}">${t(`目录内`)}</button></div></div><div class="setting-row"><div class="setting-copy"><strong>${t(`联网检索`)}</strong><small id="searchStatus">${t(`经本机桥接`)}</small></div><button id="testSearch" class="outline-btn" type="button">${t(`测试联网`)}</button></div>`;
+  return `<h2>${t(`工具`)}</h2>${segmentRow(
+    t("沙箱"),
+    sandboxed() ? t("按对话档位筛查指令，过滤机密环境变量") : t("指令权限仍生效"),
+    "sandbox",
+    [
+      [true, t("开")],
+      [false, t("关")]
+    ],
+    sandboxed()
+  )}${segmentRow(
+    t("指令权限"),
+    t("新对话的默认档位"),
+    "commandPolicyDefault",
+    Object.entries(COMMAND_POLICY_META).map(([value, [label]]) => [value, label]),
+    policy
+  )}${segmentRow(
+    t("文件工具可及范围"),
+    strictSandbox(policy) ? t("默认档位仅及目录内；审而后行与径行按此项") : t("仅限文件工具，不影响指令"),
+    "toolReach",
+    [
+      ["anywhere", t("全盘")],
+      ["inside", t("目录内")]
+    ],
+    roamAllowed() ? "anywhere" : "inside"
+  )}<div class="setting-row"><div class="setting-copy"><strong>${t(`联网检索`)}</strong><small id="searchStatus">${t(`经本机桥接`)}</small></div><button id="testSearch" class="outline-btn" type="button">${t(`测试联网`)}</button></div>`;
 }
 function appearanceSettingsHtml() {
   const s = store.settings;

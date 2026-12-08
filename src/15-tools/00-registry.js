@@ -212,7 +212,8 @@ async function runTool(step, ctx) {
       return { ok: false, content: t("MCP 工具定义已变，请重新发送这一问以刷新清单。"), display: "工具已变" };
     if (step.effect) unsettledEffects.add(step);
     const outcome = await tool.run(step, args, ctx);
-    return step.reviewed?.ok ? { ...outcome, display: [outcome.display, "审准"].filter(Boolean).join(" · ") } : outcome;
+    const reviewNote = outsideRules.get(step) || (step.reviewed?.ok ? "审准" : "");
+    return reviewNote ? { ...outcome, display: [outcome.display, reviewNote].filter(Boolean).join(" · ") } : outcome;
   } catch (error) {
     if (error.name === "AbortError") throw error;
     const message = String(error.message || error);

@@ -1,5 +1,5 @@
 // 言 · 审查：审而后行里，规则标疑的那一步交「专司」里另配的审查模型照用户的原话再判（学 Claude Code 的 auto 模式）。
-// 没开审查、或档位不是审而后行，一切照旧；已送审的步骤若审查出错，不把未知当成准许。
+// 没开审查照规则；已送审但裁决未取得，通常不做。只因改到目录外而标疑的一步例外，仍可按原有规则执行。
 // 标疑的几类：指令被宽的沙箱或审查规则拦下的；指令本身把东西送出去（HTTP 上传、git push、gh 的写、远程复制、
 // 发布包、写网络共享——见 server/sandbox.js 的 egressOf）；往外发、网址里带着一长串用户没给过的参数，或带着内容 POST 出去的；
 // 要连本机与内网地址的（桥接先拒，见 bridgePrivate）；改 MCP 配置的（那一栏写的是命令与参数，往后会起本机进程）；
@@ -15,20 +15,30 @@ const REVIEW_STREAK = 3,
 const reviewTally = new Map();
 /** @type {WeakSet<ToolOutcome>} 区分审查不可用与明确驳回，好让内网路径沿用具体的配置提示 */
 const reviewUnavailable = new WeakSet();
+/** @type {WeakMap<Step, string>} 没有模型裁决的越界改动只沿用规则，不记为审准；结果上说明走的是哪一路 */
+const outsideRules = new WeakMap();
+const OUTSIDE_WRITE = "outside-write";
 
 /** @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx @returns {Promise<ToolOutcome|null>} 驳了即交回这一步的结果 */
 async function reviewHook(step, args, ctx) {
-  if (!reviewOn(ctx.conversation)) return null;
-  const flag = await reviewFlag(step, args, ctx);
+  if (commandPolicyOf(ctx.conversation) !== "review") return null;
+  const ready = reviewOn(ctx.conversation);
+  if (!ready && !sandboxed()) return null;
+  const flag = await reviewFlag(step, args, ctx, ready);
+  if (!flag) return null;
+  if (!ready) {
+    if (flag.rulesFallback) outsideRules.set(step, "目录外改动 · 仅规则检查");
+    return null;
+  }
   // flag.args：交给审查的那份参数（遮过密钥的，如 MCP 配置里的 env）；审查只看这一步做什么
-  return flag ? reviewGate(step, flag.args || args, ctx, flag) : null;
+  return reviewGate(step, flag.args || args, ctx, flag);
 }
 /** @param {Conversation} conversation */
 function reviewOn(conversation) {
   return commandPolicyOf(conversation) === "review" && dutyReady(store.settings.dutyReview);
 }
 /** 这一步该不该交审查：该的给一句缘由与种类（同类外发据 kind 计数） @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx */
-async function reviewFlag(step, args, ctx) {
+async function reviewFlag(step, args, ctx, ready = true) {
   const { conversation, signal } = ctx;
   if (step.name === "run_command") {
     const { workdir, sandbox } = workScope(conversation);
@@ -38,13 +48,16 @@ async function reviewFlag(step, args, ctx) {
       signal
     ).catch(() => null);
     // 审查也不放行的（调桥接、藏字）不去问，照规则回绝
-    if (!screened?.why || screened.hard) return null;
-    const why = String(screened.why).replace(/^(审查|沙箱)拒绝：/, "");
-    return { why, kind: String(screened.kind || ""), label: String(screened.label || why) };
+    if (!screened || screened.hard) return null;
+    if (ready && screened.why) {
+      const why = String(screened.why).replace(/^(审查|沙箱)拒绝：/, "");
+      return { why, kind: String(screened.kind || ""), label: String(screened.label || why) };
+    }
+    return screened.outside ? { why: screened.outside, rulesFallback: true } : null;
   }
-  if (["fetch_page", "http_request", "download_file"].includes(step.name)) {
-    const why = egressWhy(step.name, args, conversation);
-    if (!why) return null;
+  const egress =
+    ready && ["fetch_page", "http_request", "download_file"].includes(step.name) ? egressWhy(step.name, args, conversation) : "";
+  if (egress) {
     // 带内容 POST 与网址里带长参数不是一回事：同类计数分开，别让一次上传给后来的长参数 GET 记账
     const upload =
       step.name === "http_request" &&
@@ -55,14 +68,27 @@ async function reviewFlag(step, args, ctx) {
       ) &&
       !!args.body;
     return {
-      why,
+      why: egress,
       kind: upload ? "http-upload" : "http-get",
       label: upload ? "带内容往外发" : "网址参数或认证头往外发",
       args: maskedEgressArgs(args)
     };
   }
-  if (["write_file", "edit_file"].includes(step.name) && insideSkills(String(args.path || ""), conversation))
+  if (ready && ["write_file", "edit_file"].includes(step.name) && insideSkills(String(args.path || ""), conversation))
     return { why: "往技能目录里写，往后的对话都会照着做", kind: "", label: "" };
+  if (sandboxed() && roamAllowed() && ["write_file", "edit_file", "download_file"].includes(step.name)) {
+    const download = step.name === "download_file",
+      payload = { ...workScope(conversation), path: args.path, ...(download ? { download, url: args.url } : {}) },
+      screened = await bridge("/api/work/file-screen", payload, signal).catch(() => null);
+    if (screened?.outside)
+      return {
+        why: `要改动工作目录之外的文件（${screened.outside}）`,
+        rulesFallback: true,
+        // 这里只审写入的落点，不把待写的正文另发给审查服务。
+        args: { path: screened.outside, ...(download ? maskedEgressArgs({ url: args.url }) : {}) }
+      };
+  }
+  if (!ready) return null;
   // 改 MCP 配置：那一栏写的是命令与参数，往后由桥接直接起本机进程、不经指令沙箱。交给审查的那份遮住 env / headers 里像密钥的值
   if (step.name === "mcp_config" && (args.servers || (Array.isArray(args.remove) && args.remove.length)))
     return {
@@ -222,7 +248,7 @@ function insideSkills(raw, conversation) {
   return `${normalizeWorkPath(full).toLowerCase()}/`.startsWith(`${normalizeWorkPath(skills).toLowerCase()}/`);
 }
 
-/** 交审查模型判：准即返回 null 照做（step.reviewed 记下，带 kind 供同类外发计数），驳即交回结果。出错不执行标疑的步骤 @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx @param {{ why: string, kind?: string, label?: string }} flag */
+/** 交审查模型判：准即返回 null 照做（step.reviewed 记下，带 kind 供同类外发计数），驳即交回结果。出错仅在单纯越界时回退原规则 @param {Step} step @param {Record<string, any>} args @param {ToolContext} ctx @param {{ why: string, kind?: string, label?: string, rulesFallback?: boolean }} flag */
 async function reviewGate(step, args, ctx, flag) {
   const key = `${ctx.assistant.id}|${step.scope || ""}`,
     tally = reviewTally.get(key) || { streak: 0, total: 0 };
@@ -233,7 +259,12 @@ async function reviewGate(step, args, ctx, flag) {
   try {
     verdict = await askReviewer(step, args, ctx, flag);
   } catch (error) {
-    if (error.name === "AbortError" && ctx.signal.aborted) throw error;
+    if (ctx.signal.aborted) ctx.signal.throwIfAborted();
+    if (flag.rulesFallback) {
+      if (error.name === "AbortError") throw error;
+      outsideRules.set(step, "目录外改动 · 审查未成，按规则执行");
+      return null;
+    }
     // 审查实际没在把关：不能把未取得裁决当作准许，尤其是没有桥接二次筛查的外发。
     const outcome = {
       ok: false,
@@ -246,7 +277,8 @@ async function reviewGate(step, args, ctx, flag) {
   if (verdict.ok) {
     tally.streak = 0;
     reviewTally.set(key, tally);
-    step.reviewed = { ok: true, why: verdict.why, ...(flag.kind ? { kind: flag.kind } : {}) };
+    const kind = flag.rulesFallback ? OUTSIDE_WRITE : flag.kind;
+    step.reviewed = { ok: true, why: verdict.why, ...(kind ? { kind } : {}) };
     return null;
   }
   tally.streak += 1;
@@ -345,7 +377,10 @@ async function askReviewer(step, args, ctx, flag) {
           signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(60000)])
         })
       ).trim();
-  if (reviewWord(await ask(prompt("review.quick"), 1500)).startsWith("准")) return { ok: true, why: "" };
+  const quick = reviewWord(await ask(prompt("review.quick"), 1500));
+  if (quick.startsWith("准")) return { ok: true, why: "" };
+  // 快判只约定准／疑；若模型已明说驳，不能因追问失败把它当成没有定夺。
+  if (flag.rulesFallback && quick.startsWith("驳")) return { ok: false, why: "" };
   const said = reviewWord(await ask(prompt("review.reason"), 3000));
   // 首字既不是准也不是驳（写空了、答非所问）：当审查出错，不拿它当准或驳
   if (!/^[准驳]/.test(said)) throw Error("审查模型没给出准或驳");

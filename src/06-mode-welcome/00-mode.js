@@ -6,9 +6,14 @@
 function isWork(c) {
   return !!c?.workdir;
 }
-// 沙箱：言与行都套着——桥接那头筛指令、锁目录、去机密环境变量。只有设置 → 工具里一个总开关，默认开
+// 言与行共用沙箱总开关，默认开；生效规则由桥接执行。
 function sandboxed() {
   return store.settings.sandbox !== false;
+}
+// 设置与提示词用同一口径描述严档；文件与指令的实际裁定仍在桥接。
+/** @param {CommandPolicy} policy */
+function strictSandbox(policy) {
+  return sandboxed() && policy === "ask";
 }
 // 欢迎页这一张新纸将落在哪：目录签待绑的目录，其次是待归组自带的默认目录；都没有为空。
 // 与发送时同一口径（见 14-chat-engine/10-send.js），工作区也认这一处，别各写一套。
