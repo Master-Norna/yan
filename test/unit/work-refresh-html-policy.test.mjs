@@ -23,7 +23,9 @@ function setup(t, nested = false, raw = false) {
     work.branches.set(dir, { ready: true, entries: [{ path: "demo.html", size: 2, modifiedAt: "before" }], dirs: [] });
   }
   workSyncChangeReply = workPaint = workPaintOpenDiff = () => {};
-  workViewingTarget = () => ({ same: true, own: tab.path, tab });
+  workViewingTarget = () => ({ same: true, own: tab.path, tab, version: raw ? { revision: viewerRevision, stamp: "before" } : null });
+  stampOf = async () => get().length ? "after" : "";
+  localFileUrl = file => file;
   const query = document.querySelector;
   document.querySelector = selector => selector === "#fileViewerStage [data-work-html-preview]" ? (raw ? null : frame) : selector === "#fileViewerNote" ? note : query(selector);
   bridge = async (_route, body) => ({ entries: body.root === dir ? get() : [] });
