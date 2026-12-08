@@ -53,7 +53,8 @@ async function compactContext(c, { auto = false, before = null, profile = active
         await Promise.all(
           source.map(async m =>
             m.role === "user"
-              ? [t`用户：${clip(quotedText(m))}${attached(m)}`]
+              ? // 回报（帮手、后台指令、定时）也是 user 消息，说的不是用户的话：照它各自的身份写，撮要才不把它当命
+                [t`${transcriptRoleName(m)}：${clip(m.relay?.length ? m.content : quotedText(m))}${attached(m)}`]
               : [
                   ...(await answerForApi(m)).map(entry =>
                     entry.role === "user" ? t`途中递来：${clip(entryText(entry))}` : t`助手：${clip(entry.content)}`

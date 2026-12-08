@@ -275,6 +275,9 @@ var YAN_EN = {
   "后台「{0}」随桥接重启而止": "Background “{0}” stopped when the bridge restarted",
   "后台 {0} 随桥接重启而止": "Background {0} stopped when the bridge restarted",
   "候「{0}」到点": "Timer “{0}” is due",
+  候到点: "Timer due",
+  后台回报: "Background report",
+  帮手回报: "Subagent report",
   "迟 {0}": "{0} late",
   "每 {0}": "every {0}",
   "明 {0}": "tomorrow {0}",
@@ -1008,7 +1011,7 @@ var YAN_EN = {
   "已有名为「{0}」的服务": 'A server named "{0}" already exists',
 
   // ---- 导出 ----
-  "行迹：\n\n{0}text\n{1}\n{2}": "Steps:\n\n{0}text\n{1}\n{2}",
+  "行迹：\n\n{0}": "Steps:\n\n{0}",
   " · 工作目录 {0}": " · working folder {0}",
   "> **前文撮要**\n>\n> {0}": "> **Summary of earlier messages**\n>\n> {0}",
   "*（上下文由此重新开始）*": "*(Context restarts here)*",
