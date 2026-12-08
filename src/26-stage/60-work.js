@@ -908,9 +908,24 @@ async function workStaleAction(action) {
     danger: true
   });
   if (answer !== true) return;
-  if (work.tabs[work.active] !== tab || workDrafts.get(tab.path) !== draft) return;
-  workDrafts.delete(tab.path);
-  await workActivate(work.active);
+  const path = tab.path,
+    text = draft.text,
+    sig = draft.sig,
+    live = () => work.open && work.tabs[work.active] === tab && tab.path === path && workDrafts.get(path) === draft;
+  if (!live() || draft.saving) return;
+  workRememberPosition();
+  // 读不出新版就回到编辑；预览真正换成新版之后才弃稿，不再额外读第二次。
+  const revision = viewerRevision + 1;
+  const loaded = await openFileViewer({ file: path }, "", null, "stage", tab.raw);
+  if (!live() || viewerRevision !== revision || draft.text !== text || draft.sig !== sig || draft.saving) return;
+  if (!loaded) {
+    workRenderEditor(tab);
+    toast(t("取回失败"));
+    return;
+  }
+  workDrafts.delete(path);
+  workPaintTabs();
+  if (workViewingTarget().same) workRestorePosition(workPositions.get(path));
 }
 async function workSaveEditor(tab) {
   const draft = tab && workDrafts.get(tab.path);

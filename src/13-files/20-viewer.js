@@ -236,6 +236,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
       if (draftText == null && diskStamp) viewerDiskVersion = { revision, stamp: diskStamp };
       workSyncViewerText(source.file, stage);
     }
+    return !stage.querySelector("[data-viewer-unavailable]");
   } catch (error) {
     if (revision !== viewerRevision) return;
     // 正文没取到时下一次刷新可重试；本机交互网页仍由它自己的刷新策略处理。
@@ -821,9 +822,9 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
   // 扩展名认不出、其实是文字的（Dockerfile、Makefile、.env…）：取开头一段闻一下，是字就照文字看，不给「无法预览」。
   // 闻中了不在这儿画：落下去走下面那条通用的文字路——这里只读了 64 KB，几百 MB 的日志照它画就少了「仅显示前 20 万字」那句
   if (kind === "none") {
-    const head = await reader.text(65536).catch(() => "");
+    const head = await reader.text(65536);
     if (!looksLikeText(head))
-      return `<div class="file-viewer-empty">${t(`此类文件无法在此预览`)}<br>${VIEWER_OPEN_BUTTON}<button type="button" class="outline-btn" data-viewer-download>${t(`下载`)}</button></div>`;
+      return `<div class="file-viewer-empty" data-viewer-unavailable>${t(`此类文件无法在此预览`)}<br>${VIEWER_OPEN_BUTTON}<button type="button" class="outline-btn" data-viewer-download>${t(`下载`)}</button></div>`;
   }
   // 没有磁盘路径的网页（附件里的 HTML）放进与页内 ```html 同一个隔离沙箱：不能读本站的存储，也不能联网。
   // 有磁盘路径的本机网页不进这里：它们由浏览器照原件加载（见 openFileViewer），相对资源由那一份临时地址取。
