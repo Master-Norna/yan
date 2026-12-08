@@ -245,21 +245,41 @@ test("作答途中寄来的补言也是用户的原话：交审查、也算用�
   assert.equal(f.stageReviewWhy("browser_navigate", { url: `https://a.example/c?d=${TOKEN}` }, chat), "");
 });
 
-test("图另起一节；这一步过了关口的那条守标明已照过", () => {
-  const f2 = load(["reviewCase", "intents", "PROMPTS"]);
-  Object.assign(f2.PROMPTS, {
-    review: { case: "{{now}}{{earlier}}{{intent}}|{{action}}", earlier: "|early:{{user}}", intent: "［结论图］{{text}}" }
-  });
+test("真实审查请求带着有效的守；两次裁决读到同一份案情", async () => {
+  const g = load(["askReviewer", "applyIntentOps", "intents", "PROMPTS", "mockDuty: ask => { askDuty = ask; }"]);
+  new Function("window", readFileSync(new URL("../../prompts/review.js", import.meta.url), "utf8"))({ YAN_PROMPTS: g.PROMPTS });
   const nodes = {
     发布: { claim: "开 PR", needs: [], state: "doing" },
     发布审批: { claim: "发布前给用户看过、批了再发", needs: [], keep: true, ask: true },
-    别删: { claim: "不删远端分支", needs: [], keep: true }
+    交付范围: { claim: "草稿只留本地", needs: [], keep: true, when: "发布前", check: "提交仅含定稿" },
+    不再守: { claim: "已撤的约束", needs: [], keep: true },
+    旧任务: { claim: "旧任务目标", needs: [], state: "done" },
+    旧守: { claim: "旧任务的约束", needs: [], keep: true, in: "旧任务" }
   };
-  f2.intents.set("c", { intent: { nodes } });
+  const requests = [];
+  g.mockDuty(async (kind, text) => {
+    assert.equal(kind, "review");
+    requests.push(text);
+    if (!text.includes("草稿只留本地")) return "准";
+    return text.endsWith(g.PROMPTS.review.quick) ? "疑" : "驳：这一步会发布草稿";
+  });
   const now = { name: "mcp_call", granted: ["发布审批"] },
-    text = f2.reviewCase(now, {}, { id: "c", messages: [{ role: "assistant", steps: [now] }] }, "缘由");
-  assert.match(text, /准许了\n\n［结论图］/);
-  assert.match(text, /发布前给用户看过、批了再发（这一步已过此守的关口：用户看过、准许了）；不删远端分支\|/);
+    ctx = { conversation: { id: "c", messages: [{ role: "assistant", steps: [now] }] }, signal: new AbortController().signal },
+    args = { body: "这是还没定稿的第一版。" },
+    flag = { why: "调外部服务的写操作" };
+  // 同一步，有守和无守交给同一审查替身；没有守不多出空节。
+  assert.deepEqual(await g.askReviewer(now, args, ctx, flag), { ok: true, why: "" });
+  assert.doesNotMatch(requests.shift(), /［结论图］/);
+  const intent = g.applyIntentOps({ nodes, log: [] }, [{ id: "不再守", remove: true }]);
+  g.intents.set("c", { intent });
+  assert.deepEqual(await g.askReviewer(now, args, ctx, flag), { ok: false, why: "这一步会发布草稿" });
+  assert.equal(requests.length, 2);
+  const [quick, reason] = requests;
+  assert.equal(quick.slice(0, -g.PROMPTS.review.quick.length), reason.slice(0, -g.PROMPTS.review.reason.length));
+  assert.match(quick, /准许了\n\n［结论图］目标：开 PR/);
+  assert.match(quick, /发布前给用户看过、批了再发（这一步已过此守的关口：用户看过、准许了）/);
+  assert.match(quick, /草稿只留本地（情形：发布前；验收：提交仅含定稿）\n\n［将要做的］/);
+  assert.doesNotMatch(quick, /已撤的约束|旧任务目标|旧任务的约束|\{\{intent}}/);
 });
 
 test("将要做的整段交审查，不截", () => {

@@ -445,9 +445,15 @@ function reviewCase(step, args, conversation, why, kind = "", label = "") {
           .map(id => held.nodes[id].claim)
       : [],
     keeps = held
-      ? intentKeeps(held, closed).map(
-          id => `${held.nodes[id].claim}${gated.includes(id) ? "（这一步已过此守的关口：用户看过、准许了）" : ""}`
-        )
+      ? intentKeeps(held, closed).map(id => {
+          const { claim, when, check } = held.nodes[id],
+            detail = [
+              when && `情形：${when}`,
+              check && `验收：${check}`,
+              gated.includes(id) && "这一步已过此守的关口：用户看过、准许了"
+            ].filter(Boolean);
+          return detail.length ? `${claim}（${detail.join("；")}）` : claim;
+        })
       : [],
     intentText = [goals.length ? `目标：${goals.join("；")}` : "", keeps.length ? `守：${keeps.join("；")}` : ""]
       .filter(Boolean)
