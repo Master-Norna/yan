@@ -6,6 +6,7 @@
 // viewerSource 记着当前看的是哪一件：{ file } 是本机的一件（卷宗或别处目录里的），{ attachmentId } 是附件，{ skillDir, skillPath } 是技能带的一件（设置 → 技能里点开）
 let viewerRevision = 0,
   viewerSource = null,
+  viewerDiskVersion = null,
   viewerReturnFocus = null,
   viewerObjectUrls = [],
   viewerHtmlPreview = "";
@@ -65,9 +66,12 @@ function trimIncomplete(bytes) {
 }
 /** @param {string} url @param {{ extracted?: string | (() => Promise<string>), stamp?: string }} [options] extracted：原件取不到时能退回的那份抽出来的正文；stamp：原件的修改时刻与大小 */
 function urlReader(url, { extracted = "", stamp = "" } = {}) {
-  const fetched = async () => {
-    const response = await fetch(url, { signal: AbortSignal.timeout(60000) });
+  let viewedStamp = stamp;
+  const fetched = async (options = {}) => {
+    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(60000) });
     if (!response.ok) throw Error(t("取回失败"));
+    // 盘上可能在 HEAD 与正文 GET 之间再写过。正文以自己收到的版本为准，Range 回包同样带 ETag。
+    viewedStamp = response.headers.get("etag") || stamp;
     return response;
   };
   return {
@@ -75,11 +79,7 @@ function urlReader(url, { extracted = "", stamp = "" } = {}) {
     // limit 给了就只取一段（多一个字，用来判断后面还有没有）
     text: async (limit = 0) => {
       if (!limit) return decodeTextBytes(await (await fetched()).arrayBuffer());
-      const response = await fetch(url, {
-        headers: { Range: `bytes=0-${limit * 4 + 3}` },
-        signal: AbortSignal.timeout(60000)
-      });
-      if (!response.ok) throw Error(t("取回失败"));
+      const response = await fetched({ headers: { Range: `bytes=0-${limit * 4 + 3}` } });
       const bytes = new Uint8Array(await response.arrayBuffer()),
         // Content-Range 报的整份有多大；没这道头（服务器不认 Range）、或这一截已到末尾，就是取全了
         total = Number(/\/(\d+)\s*$/.exec(response.headers.get("content-range") || "")?.[1] || 0);
@@ -90,7 +90,10 @@ function urlReader(url, { extracted = "", stamp = "" } = {}) {
     },
     blob: async () => (await fetched()).blob(),
     extracted,
-    stamp
+    stamp,
+    get viewedStamp() {
+      return viewedStamp;
+    }
   };
 }
 // 技能带的一件：桥接直取原件
@@ -121,10 +124,7 @@ async function viewerReader(source, draftText = null) {
   if (source.file) {
     const url = localFileUrl(source.file),
       reader = urlReader(url, { stamp: draftText == null ? await stampOf(url) : "" });
-    return {
-      ...reader,
-      ...(draftText == null ? {} : { text: async () => draftText })
-    };
+    return draftText == null ? reader : { ...reader, text: async () => draftText };
   }
   if (source.skillDir) {
     const url = skillFileUrl(source);
@@ -198,7 +198,8 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
   if (host !== "stage") $("#fileViewerClose").focus();
   else if (fromViewer) stage.focus({ preventScroll: true });
   try {
-    let html;
+    let html,
+      diskStamp = "";
     // 有磁盘路径的本机网页都走这一条：浏览器以原件所在目录为基址取相对资源（图、样式、脚本、字体），
     // 不先把 HTML 取出、解析或截断，也不给网页桥接权限。根取这段对话的落脚处（工作区 / 卷宗）或文件所在的那一层；
     // 聊天里内嵌的交互 HTML、附件里的网页没有磁盘路径，仍交给页内的隔离运行时（见 fileViewerBody）。
@@ -217,6 +218,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
       const reader = await viewerReader(source, draftText);
       if (revision !== viewerRevision) return;
       html = await fileViewerBody(reader, title, raw && (kind === "markdown" || kind === "html") ? "code" : kind, revision);
+      if ("viewedStamp" in reader) diskStamp = reader.viewedStamp;
     }
     if (revision !== viewerRevision) return;
     delete stage._workDiffHtml;
@@ -230,9 +232,14 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
       note.classList.add("moved");
     }
     renderEnhancements(stage);
-    if (host === "stage" && source.file) workSyncViewerText(source.file, stage);
+    if (host === "stage" && source.file) {
+      if (draftText == null && diskStamp) viewerDiskVersion = { revision, stamp: diskStamp };
+      workSyncViewerText(source.file, stage);
+    }
   } catch (error) {
     if (revision !== viewerRevision) return;
+    // 正文没取到时下一次刷新可重试；本机交互网页仍由它自己的刷新策略处理。
+    if (host === "stage" && source.file && draftText == null && (raw || kind !== "html")) viewerDiskVersion = { revision, stamp: "" };
     delete stage._workDiffHtml;
     stage.innerHTML = `<div class="file-viewer-empty">${t`未能预览：${escapeHtml(String(error.message || error).slice(0, 120))}`}<br><button type="button" class="outline-btn" data-viewer-download>${t(`下载查看`)}</button></div>`;
   }

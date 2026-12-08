@@ -1115,7 +1115,8 @@ function workResetWorkspace() {
 async function workLoadBranch(path, animate = false) {
   // 刷新时保留上一趟成功的目录快照，直到新结果到齐，避免切面或工具刷新时文件行突然消失。
   const previous = work.branches.get(path),
-    // 这一夹里正看着的那一份：新结果到齐后盘上变了就重读（判据同 workReloadWanted）
+    // 本机交互网页仍按新旧目录快照判断；正文另按实际预览版本核对。
+    viewing = animate && work.mode === "list" && workViewingTarget(),
     before = previous?.ready ? new Map(previous.entries.map(entry => [workPathKey(joinFile(path, entry.path)), entry])) : null,
     request = { loading: true, entries: [], dirs: [], truncated: false, error: "", ready: false };
   if (previous?.ready) {
@@ -1136,7 +1137,7 @@ async function workLoadBranch(path, animate = false) {
     if (before && work.mode === "list") {
       const now = workViewingTarget(),
         after = new Map((data.entries || []).map(entry => [workPathKey(joinFile(path, entry.path)), entry]));
-      if (now.same && workReloadWanted(now, before, after, item => workDrafts.has(item))) reload = work.active;
+      if (workNativePreview(now) && workReloadWanted(now, before, after, item => workDrafts.has(item))) reload = work.active;
     }
   } catch (error) {
     if (work.branches.get(path) !== request) return;
@@ -1151,6 +1152,8 @@ async function workLoadBranch(path, animate = false) {
   else workPaint();
   if (reload !== null && work.mode === "list" && work.tabs[reload]) void workActivate(reload);
   if (work.creating?.dir === path) workFocusRename();
+  if (viewing && workPathKey(parentDir(viewing.own)) === workPathKey(path))
+    await workRefreshDiskPreview(viewing, () => work.branches.get(path) === request);
 }
 // 仅点开的这一夹开合；后台刷新仍直接画，不让整棵树跟着动。
 function workPaintBranch(path) {
@@ -1310,8 +1313,12 @@ function workPaintOpenDiff() {
   stage.scrollTop = scrollTop;
   if (typeof scrollLeft === "number") stage.scrollLeft = scrollLeft;
 }
+// 本机交互网页在自己的框内读文件，父页拿不到正文版本，仍用目录条目比对。
+function workNativePreview(viewing) {
+  return viewing?.same && !viewing.tab.raw && fileKind(viewing.own).view === "html";
+}
 // 盘上那份变了、又没在编辑：正看着的预览要跟着换，不必重新点一遍文件。
-// 判据只看「这一层列表里，刷新前后的大小或修改时刻变了」——没变的不重读（重读会丢滚动位置）；
+// 没变的不重读（重读会丢滚动位置）；
 // 有草稿的不动（重读会把光标与就地编辑态一并抹掉）；借看的另一份不在这一层，管不着；
 // diff 页签看的是这一答的改动，与磁盘无关；文件已删的保守留着，预览里留住最后一份。
 /** @param {{ same: boolean, own: string, tab: any } | null} viewing @param {Map<string, any>} before @param {Map<string, any>} after @param {(path: string) => boolean} hasDraft */
@@ -1323,15 +1330,31 @@ function workReloadWanted(viewing, before, after, hasDraft) {
   if (!was || !now || (was.size === now.size && was.modifiedAt === now.modifiedAt)) return false;
   return !hasDraft(viewing.own);
 }
+// 正文版本随真正摊开的预览走，不随目录换面、折叠或读取失败丢掉。
+async function workRefreshDiskPreview(viewing, current) {
+  const { tab, own, version } = viewing;
+  if (!viewing.same || !version || !relInside(work.root, own)) return;
+  const same = () =>
+    current() &&
+    work.open &&
+    work.mode === "list" &&
+    version.revision === viewerRevision &&
+    work.tabs[work.active] === tab &&
+    workViewingTarget().same &&
+    !workDrafts.has(own);
+  if (!same()) return;
+  const latest = await stampOf(localFileUrl(own));
+  if (latest && latest !== version.stamp && same()) void workActivate(work.active);
+}
 // 一层只要一层（depth: 1）；改动直接查这一答碰过的件。
 async function workRefresh() {
   workSyncChangeReply();
   if (work.mode === "search") return;
   if (!work.root && work.mode !== "changes") return;
   const rev = ++work.rev,
-    // 刷新前正看着的那一份与这一层的旧快照：刷新完盘上要是变了，顺手重读
+    // 捕捉刷新发起时的预览。目录旧快照只给本机交互网页用。
     viewing = work.mode === "list" ? workViewingTarget() : null,
-    before = new Map(work.entries.map(entry => [workPathKey(joinFile(work.root, entry.path)), entry]));
+    before = workNativePreview(viewing) ? new Map(work.entries.map(entry => [workPathKey(joinFile(work.root, entry.path)), entry])) : null;
   try {
     if (work.mode === "changes") {
       const files = workChangedFiles(),
@@ -1380,11 +1403,14 @@ async function workRefresh() {
   }
   workPaint();
   workPaintOpenDiff();
+  let checking;
   if (viewing && rev === work.rev) {
-    const now = workViewingTarget(),
-      after = new Map(work.entries.map(entry => [workPathKey(joinFile(work.root, entry.path)), entry]));
-    if (now.same && now.own === viewing.own && workReloadWanted(viewing, before, after, path => workDrafts.has(path)))
-      void workActivate(work.active);
+    if (before) {
+      const now = workViewingTarget(),
+        after = new Map(work.entries.map(entry => [workPathKey(joinFile(work.root, entry.path)), entry]));
+      if (now.same && now.own === viewing.own && workReloadWanted(viewing, before, after, path => workDrafts.has(path)))
+        void workActivate(work.active);
+    } else checking = workRefreshDiskPreview(viewing, () => rev === work.rev);
   }
   if (work.mode === "list" && rev === work.rev) {
     const paths = [...work.expanded].filter(path => {
@@ -1397,6 +1423,7 @@ async function workRefresh() {
     for (let i = 0; i < paths.length && rev === work.rev; i += 4)
       await Promise.all(paths.slice(i, i + 4).map(path => workLoadBranch(path)));
   }
+  await checking;
 }
 // 工具完成是现成的刷新信号：合并短时间内的通知，不起轮询，也不扫未打开的工作区。
 let workRefreshTimer = 0;
@@ -1672,7 +1699,8 @@ function workViewingTarget() {
     // diff 页签看的是这一答的改动，没有「本份文件」；此时若从预览里又点开一份，照样算借看
     own = tab && !tab.diff ? slashed(tab.path) : "",
     same = !!file && !!own && workPathKey(file) === workPathKey(own);
-  return { tab, file, own, same, borrowed: file && !same ? file : "" };
+  const version = same && viewerDiskVersion?.revision === viewerRevision ? viewerDiskVersion : null;
+  return { tab, file, own, same, version, borrowed: file && !same ? file : "" };
 }
 function workPaintTabs() {
   const tabs = $("#workTabs"),
