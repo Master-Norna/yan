@@ -126,11 +126,11 @@ function timerStepOf(conversation, id) {
   );
 }
 // 签上写它此刻的样子：叫过了（不再叫）、取消了、桥接那头已没有它
-/** @param {Step} step @param {"done"|"stopped"} state */
+/** @param {Step} step @param {"done"|"stopped"|"missing"} state @param {any} assistant */
 function settleTimer(step, state, assistant = null) {
   if (!step.timer || step.timer.state !== "waiting") return;
   step.timer.state = state;
-  step.result = `${step.timer.id} · ${state === "done" ? "已叫过" : "已取消"}`;
+  step.result = `${step.timer.id} · ${state === "missing" ? "未恢复" : state === "done" ? "已叫过" : "已取消"}`;
   const owner = assistant || store.conversations.flatMap(c => c.messages).find(m => (m.steps || []).includes(step));
   const conversation = owner && store.conversations.find(c => c.messages.includes(owner));
   if (conversation) markDirty(conversation.id);
@@ -153,7 +153,14 @@ async function checkTimer(step, id, stop, conversation, signal) {
   }
   const { timers } = await storeBridge("/api/timer/list", {}, signal),
     timer = timers.find(item => item.id === id && item.to === conversation.id);
-  if (!timer) return { ok: true, content: t`没有在等的 ${id}（已叫过或已取消）`, display: "不在等" };
+  if (!timer) {
+    const backupOnly = started?.timer?.state === "missing";
+    return {
+      ok: true,
+      content: backupOnly ? t`${id} 来自备份，桥接那头没有这条约（不会叫醒）` : t`没有在等的 ${id}（已叫过或已取消）`,
+      display: backupOnly ? "未恢复" : "不在等"
+    };
+  }
   return {
     ok: true,
     content: t`${id}「${timer.note}」定于 ${clockText(timer.due)}（还有 ${spanText(timer.due - Date.now())}）${timer.every ? t`，此后每 ${spanText(timer.every)} 再叫` : ""}`,
@@ -162,15 +169,30 @@ async function checkTimer(step, id, stop, conversation, signal) {
 }
 // 开页时对一遍桥接那头的候：隔一阵再叫的取它眼下的下一回；桥接那头已没有的，是叫过了（信若还没递，稍后照常送到）或取消了
 async function reconcileTimers() {
-  const steps = store.conversations.flatMap(c => c.messages.flatMap(m => (m.steps || []).filter(step => step.timer?.state === "waiting")));
+  const steps = store.conversations.flatMap(c =>
+    c.messages.flatMap(m => (m.steps || []).filter(step => step.timer?.state === "waiting").map(step => ({ c, m, step })))
+  );
   if (!steps.length) return;
-  const { timers } = await storeBridge("/api/timer/list", {}).catch(() => ({ timers: null }));
+  const { timers, seq } = await storeBridge("/api/timer/list", {}).catch(() => ({ timers: null, seq: NaN }));
   if (!timers) return;
-  const live = new Map(timers.map(timer => [timer.id, timer]));
-  for (const step of steps) {
-    const timer = live.get(step.timer.id);
-    if (!timer) settleTimer(step, "done");
-    else if (timer.due !== step.timer.due) step.timer.due = timer.due;
+  // 编号只在约簿里唯一：另一段对话里同号的 t1（备份带来的旧账）不能挂到本机的这一条上。
+  // 桥接记的是对话、步骤、编号三样，核对也按这三样认；早先的约没记步骤，按对话与编号认那一档。
+  const key = (/** @type {string} */ to, /** @type {string} */ step, /** @type {string} */ id) => `${to}\n${step}\n${id}`,
+    live = new Map(timers.map(timer => [key(timer.to, timer.step || "", timer.id), timer])),
+    // 簿上正挂着的号：一个号只属于一段对话。别处有、这里取不到，就说明本段这条从没发过这个号。
+    taken = new Set(timers.map(timer => timer.id));
+  for (const { c, m, step } of steps) {
+    const timer = live.get(key(c.id, step.id, step.timer.id)) || live.get(key(c.id, "", step.timer.id));
+    if (timer) {
+      if (timer.due !== step.timer.due) step.timer.due = timer.due;
+      continue;
+    }
+    // 簿里没有这一段的对子，两种情形：号被别段对话占着（备份带来、或只拷了对话没带约簿的旧账里同号），
+    // 本段这条从没发过；号是本簿发过的、如今不在簿上，那是叫过了或取消了。前者标「未恢复」——
+    // 「已叫过」是写死的终局，之后再也回不来；编号发过不等于这条例约过，拿不准时宁可按「未恢复」。
+    const num = Number(String(step.timer.id || "").replace(/^t/, ""));
+    if (taken.has(step.timer.id) || (Number.isSafeInteger(num) && Number.isSafeInteger(seq) && num > seq)) settleTimer(step, "missing", m);
+    else settleTimer(step, "done", m);
   }
   renderClepsydra();
 }

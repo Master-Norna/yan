@@ -36,7 +36,7 @@ test("设约的回执没送达：这一约当即撤去，簿上不留", t => {
   const timer = routes["POST /api/timer/set"]({ to: "chat", step: "s1", note: "看看", due: Date.now() + 60000 }, null, res);
   assert.equal(timer.id, "t1");
   res.cut();
-  assert.deepEqual(routes["POST /api/timer/list"]({}), { timers: [] });
+  assert.deepEqual(routes["POST /api/timer/list"]({}), { timers: [], seq: 1 });
   assert.deepEqual(saved(dir), [], "撤约要写回约簿，别只在内存里撤");
 });
 
@@ -76,7 +76,7 @@ test("回执没送达而已到点落盘：那一回也清掉，周期不再排",
   const fired = path.join(dir, "到点");
   assert.equal(fs.readdirSync(fired).filter(name => name.endsWith(".json")).length, 1, "先到点落了一回");
   res.cut();
-  assert.deepEqual(routes["POST /api/timer/list"]({}), { timers: [] }, "周期的下一回也要撤");
+  assert.deepEqual(routes["POST /api/timer/list"]({}), { timers: [], seq: 1 }, "周期的下一回也要撤");
   assert.deepEqual(fs.readdirSync(fired), [], "页面不知道编号，那一回谁也领不走，留着只是垃圾");
 });
 
