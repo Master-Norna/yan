@@ -84,9 +84,16 @@ function timerDue(args) {
     due = new Date(year, month - 1, date, 0, 0, 0).getTime();
   } else if (clock) {
     if (+clock[1] > 23 || +clock[2] > 59) return { error: t`没有这个时刻：${text}（时 0–23，分 0–59）` };
-    const day = new Date();
-    day.setHours(+clock[1], +clock[2], 0, 0);
-    if (day.getTime() <= Date.now()) day.setDate(day.getDate() + 1);
+    const hour = +clock[1],
+      minute = +clock[2],
+      now = new Date(),
+      [year, month, date] = [now.getFullYear(), now.getMonth(), now.getDate()],
+      matches = day => day.getHours() === hour && day.getMinutes() === minute;
+    let day = new Date(year, month, date, hour, minute);
+    // 若今日遇到夏令时缺口，用原钟点和现在比，不用 Date 自动挪过的时刻。
+    const passed = matches(day) ? day.getTime() <= now.getTime() : now.getHours() * 60 + now.getMinutes() >= hour * 60 + minute;
+    if (passed) day = new Date(year, month, date + 1, hour, minute);
+    if (!matches(day)) return { error: t`没有这个时刻：${text}（查一下年月日与时分数）` };
     due = day.getTime();
   } else if (zoned) {
     if (!realDay(+zoned[1], +zoned[2], +zoned[3])) return { error: t`没有这个时刻：${text}（查一下年月日与时分数）` };
