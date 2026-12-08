@@ -152,4 +152,6 @@ function restoreDraft() {
 function clearDraft(id = currentId) {
   store.drafts ||= {};
   delete store.drafts[draftKey(id)];
+  // 这一段里的旁注草稿一并清：键里带着对话 id
+  for (const key of Object.keys(store.drafts)) if (key.startsWith(`${SIDE_DRAFT_PREFIX}${id}:`)) delete store.drafts[key];
 }

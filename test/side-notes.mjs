@@ -107,6 +107,32 @@ check(
     `document.querySelectorAll("#messages .note-mark").length === 1 && document.querySelector("#sidePanel").classList.contains("hidden")`
   )
 );
+// 旁注草稿与正文草稿同一本：写了没寄出，刷新、重开那条旁注都还在
+await evalJs(`document.querySelector("#messages .note-mark").click(); true`);
+await sleep(250);
+await evalJs(
+  `(i => { i.value = "旁注草稿-刷新后应还在"; i.dispatchEvent(new Event("input")); })(document.querySelector("#sideInput")); true`
+);
+await sleep(700); // 输入后的存盘有 300ms 节流
+await send("Page.navigate", { url: PAGE });
+await sleep(1300);
+await evalJs(`document.querySelector("#history [data-conversation] .history-open").click(); true`);
+await sleep(400);
+check(
+  "an unsent side-note draft survives reload",
+  await evalJs(
+    `(s => s.drafts["thread:" + s.conversations[0].id + ":" + s.conversations[0].threads[0].id]?.text === "旁注草稿-刷新后应还在")(__yanState())`
+  )
+);
+await evalJs(`document.querySelector("#messages .note-mark").click(); true`);
+await sleep(250);
+check(
+  "reopening the note brings the draft back into the input",
+  await evalJs(`document.querySelector("#sideInput").value === "旁注草稿-刷新后应还在"`)
+);
+// 用完撤掉，后面的用例仍从空输入框起
+await evalJs(`(i => { i.value = ""; i.dispatchEvent(new Event("input")); })(document.querySelector("#sideInput")); true`);
+await sleep(700);
 
 // 落点：锚文本被包成 mark，点它打开旁注；面板开着时高亮
 check(
