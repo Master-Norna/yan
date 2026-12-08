@@ -96,7 +96,7 @@ function toast(message, ms = 2200) {
   toastTimer = setTimeout(() => hideWithFade(el), ms);
 }
 // 写进剪贴板；页面没得到剪贴板的准许（VS Code 内置预览、非安全上下文）时借一个文本框走 execCommand。
-// 回话说明到底进没进去：两条路都可能落空，此时再报「已复制」，人会照着它把手里那份丢了
+// 回话说明到底进没进去：两条路都可能落空，此时再报「已复制」，人会照着它把手里那份丢了。提示统一交给 copyAndSay
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
@@ -115,6 +115,18 @@ async function copyText(text) {
     area.remove();
     return copied;
   }
+}
+// 复制，并把结果说出来：成功的那句由调用方给（各处的说法不同），失败只在这一处说。
+// quiet 只挡成功那句——代码块要自己改按钮字，不想再来一条 toast；失败照说。需要布尔结果的用法拿返回值
+/**
+ * @param {string} text
+ * @param {{ ok?: string, fail?: string, quiet?: boolean }} [voice]
+ */
+async function copyAndSay(text, { ok = t("已复制"), fail = t("复制失败，请手动选中后再复制"), quiet = false } = {}) {
+  const done = await copyText(text);
+  if (!done) toast(fail);
+  else if (!quiet) toast(ok);
+  return done;
 }
 function downloadHref(href, name, revoke = false) {
   const link = document.createElement("a");

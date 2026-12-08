@@ -868,9 +868,8 @@ async function workStaleExit(tab, draft) {
     danger: false
   });
   if (answer === "copy") {
-    // 报成「已复制」而实际没进剪贴板最坏：人正照着这句话把稿弃了
-    if (await copyText(draft.text)) toast(t("草稿已复制"));
-    else toast(t("复制失败，草稿还在"));
+    // 报成「已复制」而实际没进剪贴板最坏：人正照着这句话把稿弃了。失败那句沿用这一处的说法（稿还在）
+    await copyAndSay(draft.text, { ok: t("草稿已复制"), fail: t("复制失败，草稿还在") });
     return;
   }
   if (answer !== true) return;
@@ -2177,8 +2176,7 @@ function workSearchInDir(dir) {
 }
 async function workCopyPath(text) {
   if (!text) return;
-  await copyText(text);
-  toast(t("已复制路径"));
+  await copyAndSay(text, { ok: t("已复制路径") });
 }
 function workDisplayPath(path) {
   return bootstrap.work?.platform === "win32" ? path.replace(/\//g, "\\") : path;

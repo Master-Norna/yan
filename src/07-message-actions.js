@@ -13,8 +13,7 @@ const MESSAGE_ACTIONS = {
     brush: "copy",
     busy: true,
     run: async ({ message }) => {
-      await copyText(message.content);
-      toast(t("已复制"));
+      await copyAndSay(message.content);
     }
   },
   note: { brush: "note", busy: true, run: ({ message }) => openSideIndex(message.id) },
