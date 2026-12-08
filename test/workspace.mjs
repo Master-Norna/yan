@@ -49,6 +49,8 @@ writeFileSync(`${ROOT}/CustomConfig`, "alpha=1\n");
 writeFileSync(`${ROOT}/文档编辑.md`, "# 标题\n\n第一段说明。\n\n| 列名 | 数值 |\n| --- | --- |\n| 甲 | 10 |\n");
 writeFileSync(`${ROOT}/重复定义.md`, "[a]: /url\n[a]: /url2\n\n# 原标题\n");
 writeFileSync(`${ROOT}/数据表.csv`, '"品名",数量,备注\n藜麦,2,"原备注"\n燕麦,5,普通\n换行,1,"hello\n"\n');
+// 列数不齐的 CSV：表格画面会把短行补齐到等宽，但那只是画面的事，写回时不能长出尾部的空列
+writeFileSync(`${ROOT}/不等宽.csv`, "品名,数量,备注\n香蕉,2\n苹果,1,\n");
 writeFileSync(
   `${ROOT}/笔记本.ipynb`,
   JSON.stringify(
@@ -883,6 +885,19 @@ check(
     csvTrailing
   );
 
+  // 只改一格：没碰过的短行不能因为画面补齐而多出尾逗号，改过的那行也只动该动的格
+  await evalJs(`document.querySelector('[data-work-file$="/不等宽.csv"]').click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .file-viewer-table")`);
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-table-editor .work-table-cell")`);
+  await evalJs(
+    `(() => { const cell = document.querySelector('.work-table-cell[data-row="2"][data-col="0"]'); cell.focus(); cell.textContent = "苹果9"; cell.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
+  const raggedSaved = readFileSync(`${ROOT}/不等宽.csv`, "utf8");
+  check("只改一格，不等宽的短行保持原样、不长出尾部空列", raggedSaved === "品名,数量,备注\n香蕉,2\n苹果9,1,\n", raggedSaved);
+
   await evalJs(`document.querySelector('[data-work-file$="/笔记本.ipynb"]').click(); true`);
   await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("print(1)")`);
   await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
@@ -1119,8 +1134,11 @@ check(
   await evalJs("document.querySelector('[data-work-mode=\"list\"]').click(); true");
   await waitFor("!!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
 
-  // 右键空白处弹出精简菜单
-  await contextClick("#workStrips", 20, -16);
+  // 右键空白处弹出精简菜单。直接以列表容器为目标：树里的条目随用例增减，靠「底部留白」的
+  // 坐标认空白并不可靠——内容一长，那一点就落到某一行上
+  await evalJs(
+    `(() => { const el = document.querySelector("#workStrips"); el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 })); return true; })()`
+  );
   await waitFor("document.querySelector('.chip-pop[data-kind=\"work-ctx\"]') !== null");
   check(
     "右键目录空白处弹出空白菜单（无全部折叠、无删改）",

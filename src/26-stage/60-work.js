@@ -296,6 +296,8 @@ function workRenderTableEditor(tab, draft, trigger = null) {
   const rows = rawRows.map(row => Array.from({ length: cols }, (_, i) => row[i] ?? "")),
     originals = parsed.rows.map((row, r) => ({
       raw: parsed.spans[r] ? draft.text.slice(parsed.spans[r][0], parsed.spans[r][1]) : "",
+      // 原行本来有几列：画面把每行补齐到等宽，但补齐只是显示的事，写回时不能凭空长出尾部的空列
+      width: row.length,
       key: JSON.stringify(row)
     }));
   let colCount = cols,
@@ -308,8 +310,14 @@ function workRenderTableEditor(tab, draft, trigger = null) {
     }
     const lines = rows.map((row, r) => {
       const orig = originals[r];
-      if (orig && row.length === cols && orig.key === JSON.stringify(row)) return orig.raw;
-      return serializeDelimitedRow(row, split);
+      // 新添的行照当前表格宽度写满；本来就在文件里的行，末尾新补出来的空格不算数据，丢掉。
+      // 但至少留到原行本来有的列：原行末列是空的（如 "a,b,"）也得保住，那一列在原文里是有的
+      if (!orig) return serializeDelimitedRow(row, split);
+      let end = row.length;
+      while (end > orig.width && row[end - 1] === "") end--;
+      const cells = end === row.length ? row : row.slice(0, end);
+      if (orig.key === JSON.stringify(cells)) return orig.raw;
+      return serializeDelimitedRow(cells, split);
     });
     draft.text = lines.join("\n") + (parsed.trailingNewline ? "\n" : "");
     workPaintTabs();
