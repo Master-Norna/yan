@@ -1199,7 +1199,7 @@ check(
   await evalJs('document.activeElement.value = ".env.test"; true');
   await keyPress("Enter", "Enter", 13);
   await waitFor(
-    "!!document.querySelector('#workStrips [data-work-file$=\"/.env.test\"]') && !!document.querySelector('#workTabs [data-work-tab]')"
+    "!!document.querySelector('#workStrips [data-work-file$=\"/.env.test\"]') && document.querySelector('.work-tab.on')?.textContent.includes('.env.test')"
   );
   check(
     "顶栏新建点文件写盘并自动打开页签",
