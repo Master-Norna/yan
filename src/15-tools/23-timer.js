@@ -142,17 +142,20 @@ async function reconcileTimers() {
   // 编号只在约簿里唯一：另一段对话里同号的 t1（备份带来的旧账）不能挂到本机的这一条上。
   // 桥接记的是对话、步骤、编号三样，核对也按这三样认；早先的约没记步骤，按对话与编号认那一档。
   const key = (/** @type {string} */ to, /** @type {string} */ step, /** @type {string} */ id) => `${to}\n${step}\n${id}`,
-    live = new Map(timers.map(timer => [key(timer.to, timer.step || "", timer.id), timer]));
+    live = new Map(timers.map(timer => [key(timer.to, timer.step || "", timer.id), timer])),
+    // 簿上正挂着的号：一个号只属于一段对话。别处有、这里取不到，就说明本段这条从没发过这个号。
+    taken = new Set(timers.map(timer => timer.id));
   for (const { c, m, step } of steps) {
     const timer = live.get(key(c.id, step.id, step.timer.id)) || live.get(key(c.id, "", step.timer.id));
     if (timer) {
       if (timer.due !== step.timer.due) step.timer.due = timer.due;
       continue;
     }
-    // 簿里没有它，可能是叫过了／取消了，也可能是这本簿压根没发过这个号（备份带来、或只拷了对话没带约簿的旧账）。
-    // 后者标「未恢复」而不是「已叫过」——「已叫过」是写死的终局，之后再也回不来。编号全局递增，超出 seq 的一定没发过。
+    // 簿里没有这一段的对子，两种情形：号被别段对话占着（备份带来、或只拷了对话没带约簿的旧账里同号），
+    // 本段这条从没发过；号是本簿发过的、如今不在簿上，那是叫过了或取消了。前者标「未恢复」——
+    // 「已叫过」是写死的终局，之后再也回不来；编号发过不等于这条例约过，拿不准时宁可按「未恢复」。
     const num = Number(String(step.timer.id || "").replace(/^t/, ""));
-    if (Number.isSafeInteger(num) && Number.isSafeInteger(seq) && num > seq) settleTimer(step, "missing", m);
+    if (taken.has(step.timer.id) || (Number.isSafeInteger(num) && Number.isSafeInteger(seq) && num > seq)) settleTimer(step, "missing", m);
     else settleTimer(step, "done", m);
   }
   renderClepsydra();
