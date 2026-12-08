@@ -873,13 +873,18 @@ async function workStaleExit(tab, draft) {
     return;
   }
   if (answer !== true) return;
+  const from = work.tabs[work.active],
+    navigation = workTabNavigation;
+  const stayed = () => workTabNavigation === navigation && work.tabs[work.active] === from;
   let disk;
   try {
     disk = await bridge("/api/work/read", { ...draft.scope, editor: true }, AbortSignal.timeout(8000));
   } catch (error) {
+    if (!stayed()) return;
     toast(t`读取磁盘版本失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
     return;
   }
+  if (!stayed()) return;
   if (typeof disk.text !== "string") return void toast(t("取回失败"));
   // 当前不必是这一张：在 B 页签上点 A 的保存朱点，就在 B 上走到这里。先把 A 拨到当前再摊对照——
   // 照「不是当前就丢」的校验，弹层应了「对照两版」却什么也不出来，人只能再点一次、再撞同一个坑
@@ -1809,9 +1814,12 @@ function workPaint() {
   workPaintTabs();
   workRestoreFocus(focus);
 }
+// 切走再切回也算导航，不能只凭回包时恰好还在原签就摊开对照。
+let workTabNavigation = 0;
 function workActivate(index, trigger = null) {
   const tab = work.tabs[index];
   if (!tab || !work.open) return;
+  if (tab !== work.tabs[work.active]) workTabNavigation++;
   workRememberPosition();
   work.active = index;
   workPaint();
