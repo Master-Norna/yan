@@ -52,16 +52,52 @@ function timerDue(args) {
   if (after > 0) return { due: Date.now() + Math.round(after * 1000) };
   const text = String(args.at || "").trim();
   if (!text) return { error: t("at 与 after 给一个：at 是本地时刻（2026-10-31 09:00，或 09:00 即下一个这个钟点），after 是秒数") };
-  const full = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/),
-    clock = text.match(/^(\d{1,2}):(\d{2})$/);
+  const full = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/),
+    clock = text.match(/^(\d{1,2}):(\d{2})$/),
+    dayOnly = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/),
+    zoned = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i),
+    // 日子是不是真的存在：2 月 29 日只在闰年、4 月没有 31 日。按写下的年月日拼回 UTC 逐项对，
+    // 不给 Date 进位的机会；带时区的写法也走这里（Date.parse 自己同样会把 2027-02-29 挪到 3 月 1 日）。
+    realDay = (year, month, date) => {
+      const probe = new Date(Date.UTC(year, month - 1, date));
+      return probe.getUTCFullYear() === year && probe.getUTCMonth() === month - 1 && probe.getUTCDate() === date;
+    };
   let due = NaN;
-  if (full) due = new Date(+full[1], +full[2] - 1, +full[3], +full[4], +full[5], +(full[6] || 0)).getTime();
-  else if (clock) {
+  if (full) {
+    // Date 会把不存在的日子与越界的时分悄悄挪到别处（2027-02-29 变成 3 月 1 日、09:99 变成 10:39）：
+    // 照写下的字段拼，再逐项核对回去。挪过一格就不收——宁可回错，也不能约成另一个时刻。
+    const [year, month, date, hour, minute, second] = [+full[1], +full[2] - 1, +full[3], +full[4], +full[5], +(full[6] || 0)],
+      at = new Date(year, month, date, hour, minute, second);
+    if (
+      at.getFullYear() !== year ||
+      at.getMonth() !== month ||
+      at.getDate() !== date ||
+      at.getHours() !== hour ||
+      at.getMinutes() !== minute ||
+      at.getSeconds() !== second
+    )
+      return { error: t`没有这个时刻：${text}（查一下年月日与时分数）` };
+    due = at.getTime();
+  } else if (dayOnly) {
+    const [year, month, date] = [+dayOnly[1], +dayOnly[2], +dayOnly[3]];
+    if (!realDay(year, month, date)) return { error: t`没有这个时刻：${text}（查一下年月日与时分数）` };
+    due = new Date(year, month - 1, date, 0, 0, 0).getTime();
+  } else if (clock) {
+    if (+clock[1] > 23 || +clock[2] > 59) return { error: t`没有这个时刻：${text}（时 0–23，分 0–59）` };
     const day = new Date();
     day.setHours(+clock[1], +clock[2], 0, 0);
     if (day.getTime() <= Date.now()) day.setDate(day.getDate() + 1);
     due = day.getTime();
-  } else due = Date.parse(text);
+  } else if (zoned) {
+    if (!realDay(+zoned[1], +zoned[2], +zoned[3])) return { error: t`没有这个时刻：${text}（查一下年月日与时分数）` };
+    // ISO 把 24:00 认作当日末，Date.parse 会把它挪到次日 00:00；本地写法却只收 0–23 点。
+    // 只留一条口径：时 0–23、分秒 0–59，带不带时区都一样，别让同一句「24:00」两种写法两种结果。
+    if (+zoned[4] > 23 || +zoned[5] > 59 || +(zoned[6] || 0) > 59) return { error: t`没有这个时刻：${text}（时 0–23，分 0–59）` };
+    due = Date.parse(text);
+  }
+  // 其余写法不再交给 Date.parse：各家引擎对非 ISO 的写法各认一套，认出来的日子还会悄悄进位。
+  // 认不得就明说要哪一种，别猜。
+
   if (!Number.isFinite(due)) return { error: t`读不懂这个时刻：${text}（写成 2026-10-31 09:00 或 09:00）` };
   if (due <= Date.now()) return { error: t`${clockText(due)} 已经过了（现在是 ${clockText(Date.now())}）` };
   return { due };

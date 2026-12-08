@@ -290,6 +290,8 @@ var YAN_EN = {
   "at 与 after 给一个：at 是本地时刻（2026-10-31 09:00，或 09:00 即下一个这个钟点），after 是秒数":
     "Give one of at and after: at is a local time (2026-10-31 09:00, or 09:00 for the next such time), after is seconds",
   "读不懂这个时刻：{0}（写成 2026-10-31 09:00 或 09:00）": "Can't read this time: {0} (write 2026-10-31 09:00 or 09:00)",
+  "没有这个时刻：{0}（查一下年月日与时分数）": "No such time: {0} (check the year, month, day, hour and minute)",
+  "没有这个时刻：{0}（时 0–23，分 0–59）": "No such time: {0} (hour 0–23, minute 0–59)",
   "{0} 已经过了（现在是 {1}）": "{0} has already passed (it is now {1})",
   "{0} 已取消": "{0} canceled",
   "没有在等的 {0}（已叫过或已取消）": "No pending {0} (already fired or canceled)",
