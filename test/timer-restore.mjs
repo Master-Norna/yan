@@ -31,10 +31,36 @@ const set = await call("api/timer/set", { to: "timer-a", step: "s-a", note: "本
 local.messages[1].steps = [step("s-a", { id: set.id, due: set.due, state: "waiting", created: Date.now() })];
 await call("api/chats/save", { savedAt: Date.now(), conversation: local });
 
+// 开页核对的两条对照，都在簿外：
+// timer-c 挂的号簿上从没发过（手工拷了对话、没带约簿的旧账）——要标未恢复，不能写成「已叫过」；
+// timer-d 挂的号发过、如今不在簿里（已叫过或取消了），而且属于别的对话——仍按已叫过算。
+const orphan = conversation("timer-c");
+orphan.messages[1].steps = [step("s-c", { id: "t900", due: later, state: "waiting", created: Date.now() })];
+await call("api/chats/save", { savedAt: Date.now() + 1, conversation: orphan });
+const called = conversation("timer-d");
+called.messages[1].steps = [step("s-d", { id: set.id, due: later, state: "waiting", created: Date.now() })];
+await call("api/chats/save", { savedAt: Date.now() + 2, conversation: called });
+
 const { send, evalJs, waitFor, close } = await connect();
 try {
   await send("Page.navigate", { url: PAGE });
   await waitFor(`!!window.__yanState && !!document.querySelector("#importInput")`);
+  // 开页核对跑完：簿外两条的判法要分开
+  const reconcileState = id => `(() => {
+    const c = __yanState().conversations.find(c => c.id === "${id}");
+    const s = c?.messages.find(m => m.id === "a-${id}")?.steps?.[0];
+    return { state: s?.timer?.state, due: s?.timer?.due, result: s?.result };
+  })()`;
+  await waitFor(
+    `(() => { const c = __yanState().conversations.find(c => c.id === "timer-c"); return c?.messages.find(m => m.id === "a-timer-c")?.steps?.[0]?.timer?.state !== "waiting"; })()`,
+    8000
+  ).catch(() => {});
+  const orphanState = await evalJs(reconcileState("timer-c"));
+  check("簿上从没发过的号标未恢复，不写成已叫过", orphanState.state === "missing", JSON.stringify(orphanState));
+  check("它的到点时刻仍是本来的", orphanState.due === later, JSON.stringify(orphanState));
+  check("那一步写着未恢复", String(orphanState.result).includes("未恢复"), String(orphanState.result));
+  const calledState = await evalJs(reconcileState("timer-d"));
+  check("发过、如今不在簿里的号仍按已叫过算", calledState.state === "done", JSON.stringify(calledState));
   // 备份里另有一段 timer-b，也挂着同号的 t1、却是另一个时刻
   const incoming = conversation("timer-b");
   incoming.messages[1].steps = [step("s-b", { id: set.id, due: later, state: "waiting", created: Date.now() - 1000 })];

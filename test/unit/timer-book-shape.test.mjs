@@ -19,7 +19,7 @@ test("structurally corrupt timer book never crashes startup or overwrites the or
     assert.throws(() => routes["POST /api/timer/set"]({ to: "chat", due: Date.now() }), /约簿损坏/);
     assert.equal(fs.readFileSync(file, "utf8"), original);
     fs.writeFileSync(file, JSON.stringify({ seq: 1, timers: [] }));
-    assert.deepEqual(routes["POST /api/timer/list"]({}), { timers: [] });
+    assert.deepEqual(routes["POST /api/timer/list"]({}), { timers: [], seq: 1 });
   }
 });
 

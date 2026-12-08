@@ -389,7 +389,9 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
   });
   const handleList = route(() => {
     requireBook();
-    return { timers: book.timers.map(liveTimer).filter(Boolean) };
+    // 连号簿发到第几号一并交出：页面拿它认出「这条约本簿从没发过」（备份带来或顺着对话拷来的旧账），
+    // 好标「未恢复」，别当成已叫过。编号全局递增，超出 seq 的一定没发过。
+    return { timers: book.timers.map(liveTimer).filter(Boolean), seq: book.seq };
   });
   if (start) sync();
 
