@@ -20,7 +20,8 @@ const downloads = [
   section("13-files/15-refs.js", "function localFileUrl(", "/** 一答的正文"),
   section("13-files/20-viewer.js", "function skillFileUrl(", "async function viewerReader("),
   section("13-files/20-viewer.js", "function downloadViewerFile(", "async function fileViewerBody("),
-  section("17-settings/20-backup.js", "async function exportData(", "// 附件 id 对应的名字")
+  section("01-store/50-attachments.js", "function* messageAttachments(", "function attachmentIds("),
+  section("17-settings/20-backup.js", "async function exportData(", "// 大备份里附件数组的读法")
 ].join("\n");
 
 function setup(overrides = {}) {
@@ -188,7 +189,8 @@ test("技能文件保留末段文件名或空名，不回收服务端 URL", () =
 for (const includeFiles of [false, true])
   test(`备份${includeFiles ? "含原件时逐件拼 Blob" : "不含原件时保持缩进 JSON"}，命名与一秒回收不变`, async () => {
     const store = {
-      conversations: [{ id: "chat", messages: [{ role: "user", content: "hello" }] }],
+      conversations: [{ id: "chat", messages: [{ role: "user", content: "hello", attachments: [{ id: "a", name: "原件.bin" }] }] }],
+      drafts: { chat: { text: "draft", attachments: [{ id: "b", name: "图.png" }] } },
       settings: {
         mcpServers: { tool: { command: "tool", env: { TOKEN: "secret" }, headers: { Authorization: "secret" } } },
         dutyReview: { apiKey: "secret", model: "review" },
@@ -210,7 +212,7 @@ for (const includeFiles of [false, true])
       everyMessage: c => c.messages,
       warmMessages: new Set(),
       now: () => "export-time",
-      attachmentKeepIds: () => records.map(record => record.id),
+      allSteps: m => m.steps || [],
       getAttachment: async id => records.find(record => record.id === id),
       uncacheAttachment: id => uncached.push(id)
     });
