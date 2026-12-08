@@ -95,17 +95,25 @@ function toast(message, ms = 2200) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => hideWithFade(el), ms);
 }
-// 写进剪贴板；页面没得到剪贴板的准许（VS Code 内置预览、非安全上下文）时借一个文本框走 execCommand
+// 写进剪贴板；页面没得到剪贴板的准许（VS Code 内置预览、非安全上下文）时借一个文本框走 execCommand。
+// 回话说明到底进没进去：两条路都可能落空，此时再报「已复制」，人会照着它把手里那份丢了
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
+    return true;
   } catch {
     const area = document.createElement("textarea");
     area.value = text;
     document.body.append(area);
     area.select();
-    document.execCommand("copy");
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
     area.remove();
+    return copied;
   }
 }
 function downloadHref(href, name, revoke = false) {

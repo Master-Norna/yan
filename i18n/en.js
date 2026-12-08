@@ -28,6 +28,7 @@ var YAN_EN = {
   对照两版: "Compare",
   复制草稿: "Copy draft",
   草稿已复制: "Draft copied",
+  "复制失败，草稿还在": "Copy failed; the draft is still here",
   "读取磁盘版本失败：{0}": "Could not read the version on disk: {0}",
   磁盘上的新版: "On disk",
   你的草稿: "Your draft",

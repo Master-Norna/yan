@@ -868,8 +868,9 @@ async function workStaleExit(tab, draft) {
     danger: false
   });
   if (answer === "copy") {
-    await copyText(draft.text);
-    toast(t("草稿已复制"));
+    // 报成「已复制」而实际没进剪贴板最坏：人正照着这句话把稿弃了
+    if (await copyText(draft.text)) toast(t("草稿已复制"));
+    else toast(t("复制失败，草稿还在"));
     return;
   }
   if (answer !== true) return;
@@ -881,7 +882,11 @@ async function workStaleExit(tab, draft) {
     return;
   }
   if (typeof disk.text !== "string") return void toast(t("取回失败"));
-  if (work.tabs[work.active] !== tab || workDrafts.get(tab.path) !== draft) return;
+  // 当前不必是这一张：在 B 页签上点 A 的保存朱点，就在 B 上走到这里。先把 A 拨到当前再摊对照——
+  // 照「不是当前就丢」的校验，弹层应了「对照两版」却什么也不出来，人只能再点一次、再撞同一个坑
+  const at = work.tabs.indexOf(tab);
+  if (at < 0 || !work.open || workDrafts.get(tab.path) !== draft) return;
+  if (work.active !== at) workActivate(at);
   const diff = splitDiffHtml(disk.text, draft.text, { limit: 2000 });
   workShowEditorFrame(
     tab,
