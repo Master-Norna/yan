@@ -24,6 +24,8 @@ async function switchStoreRoot(data) {
   resetConfigSync();
   const { moved: _moved, adopted: _adopted, adoptedConfig, previous: _previous, busy: _busy, busyCount: _busyCount, ...where } = data;
   bootstrap.store = { ...where, fresh: false };
+  // 复制迁移保留打开的旁注及草稿；续写时直接归新根，不必等面板重画。
+  if (!data.adopted) sideDraftScope = bootstrap.store;
   chatgptAccount = null;
   alignAttachmentCache();
   attachmentHolds.clear();

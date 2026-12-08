@@ -35,6 +35,45 @@ test("旁注草稿归属同一对话的同一条注，换根不沿用", () => {
   f.restore();
 });
 
+test("复制迁移后，未收起的旁注可以继续写稿", async () => {
+  const c = { id: "a", messages: [], threads: [{ id: "1", messages: [] }] },
+    input = new EventTarget(),
+    key = "thread:a:1";
+  const f = load([
+    "switchStoreRoot",
+    "switchSideDraft",
+    "store",
+    "document",
+    `setup: (c, input) => {
+      bootstrap.store = { root: 'A' };
+      store.conversations = [c];
+      const query = document.querySelector;
+      document.querySelector = selector => selector === '#sideInput' ? input : query(selector);
+      grow = renderSideSend = saveStoreSoon = saveConfigNow = rewatchBackground = () => {};
+      keepChatSpills = copyAttachmentSpills = syncChatsWithDisk = refreshSkills = reconcileTimers = async () => {};
+      setupSidePanel();
+    }`
+  ]);
+  const query = f.document.querySelector;
+  try {
+    f.setup(c, input);
+    f.switchSideDraft(c, c.threads[0]);
+    input.value = "迁移前写的";
+    input.dispatchEvent(new Event("input"));
+    assert.equal(f.store.drafts[key]?.text, "迁移前写的");
+
+    await f.switchStoreRoot({ root: "B", chats: "B/chats", archive: "B/archive", files: "B/files", adopted: false });
+    assert.equal(input.value, "迁移前写的");
+    input.value += "，迁移后续写";
+    input.dispatchEvent(new Event("input"));
+    f.switchSideDraft(null, null);
+    f.switchSideDraft(c, c.threads[0]);
+    assert.equal(input.value, "迁移前写的，迁移后续写");
+  } finally {
+    f.document.querySelector = query;
+  }
+});
+
 test("旁注草稿落在配置里，写了没寄出、刷新后还回来", () => {
   const input = { value: "", style: {}, scrollHeight: 40 },
     chats = () => [{ id: "a", threads: [{ id: "1" }] }];
