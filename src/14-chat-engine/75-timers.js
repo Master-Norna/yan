@@ -92,7 +92,7 @@ async function listenTimers() {
       // 整段对话是别处新开的，沿用全量同步把它接进来；已知的对话在认领后只补读目标。
       if (mine.some(item => !store.conversations.some(c => c.id === item.to))) await syncChatsWithDisk();
       if (bootstrap.store !== scope) continue;
-      for (const item of mine) {
+      for (let item of mine) {
         let conversation = store.conversations.find(c => c.id === item.to);
         if (conversation && !(await claimTurn(conversation, { quiet: true }))) {
           skip.push(item.id);
@@ -117,15 +117,18 @@ async function listenTimers() {
         if (bootstrap.store !== scope) break;
         const { fired: taken } = await storeBridge("/api/timer/take", { ids: [item.id] });
         if (bootstrap.store !== scope) break;
-        if (!taken.length) continue;
+        const delivery = taken.find(entry => entry.id === item.id && entry.to === item.to);
+        if (!delivery) continue;
+        // The claim response, not the earlier poll, is authoritative for the delivery.
+        item = delivery;
         conversation = store.conversations.find(c => c.id === item.to);
-        const step = conversation && timerStepOf(conversation, item.timer.id);
+        const step = conversation && timerStepOf(conversation, item.timer);
         // 领取回话等待期间可能已换页接手；失去租约时也不能代另一页确认。
         if (!chatsOnline() || remoteBusy.has(item.to)) continue;
         // 只有这一次定向读的正本能佐证撤约；内存没找到步骤不等于已换下。
         // 整段不见而又没有墓碑时，仍须全量读齐（定向读只找标准文件名）。
         const saved = disk?.items.find(entry => entry.id === item.to),
-          diskStep = saved && timerStepOf(saved.conversation, item.timer.id),
+          diskStep = saved && timerStepOf(saved.conversation, item.timer),
           stopped = !step || step.timer?.state === "stopped",
           dead =
             disk &&
@@ -153,7 +156,7 @@ async function listenTimers() {
 /** @param {{ id?: string, to: string, timer: { id: string, step: string, note: string, due: number, late: number, every?: number, next?: number } }} fired */
 function deliverTimer({ id, to, timer }) {
   const conversation = store.conversations.find(c => c.id === to),
-    step = conversation && timerStepOf(conversation, timer.id);
+    step = conversation && timerStepOf(conversation, timer);
   // 对话已删、挂它的那一答已换下、或已取消：不叫
   if (!step || step.timer?.state === "stopped") return;
   if (timer.next) {
