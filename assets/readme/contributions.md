@@ -2,6 +2,8 @@
 
 Upstream contributions collected from public GitHub records and maintainer-selected contributions. / 言参与的上游贡献，自动发现与人工补录。
 
+- [duriantaco/skylos #1343](https://github.com/duriantaco/skylos/pull/1343) — fix(typescript): resolve wildcard tsconfig paths on Windows
+- [duriantaco/skylos #1339](https://github.com/duriantaco/skylos/pull/1339) — fix(git): discover non-ASCII changed paths in --changed scopes
 - [umputun/ralphex #492](https://github.com/umputun/ralphex/pull/492) — fix(web): label a session with its repository, not the progress directory
 - [py-pdf/pypdf #4558](https://github.com/py-pdf/pypdf/pull/4558) — ROB: Skip the /Indexed lookup when its base has no component width
 - [py-pdf/pypdf #4550](https://github.com/py-pdf/pypdf/pull/4550) — BUG: Keep /Indexed images with a CMYK base as PNG
