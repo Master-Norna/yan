@@ -28,6 +28,49 @@ test("正文和可视化源码的连续空行完整保留，UTF-8 存取不损�
   assert.equal(Buffer.from(data.split(",")[1], "base64").toString("utf8"), text);
 });
 
+test("回报在导出里写明是哪一类，正文照录", () => {
+  const text = f.conversationMarkdown(
+    conversation([
+      { role: "user", content: "派个后台跑检查", timestamp: "2026-09-28" },
+      {
+        role: "user",
+        content: "37 项检查通过：\n- 单测全绿\n- 类型通过",
+        timestamp: "2026-09-28",
+        relay: [{ step: "s1", title: "跑全量检查", ok: true }]
+      },
+      {
+        role: "user",
+        content: "到点了，看看 CI",
+        timestamp: "2026-09-28",
+        relay: [
+          { step: "t1", title: "看 CI", ok: true, kind: "timer" },
+          { step: "b1", title: "bg1", ok: true, kind: "bg" }
+        ]
+      }
+    ])
+  );
+  const headings = marked
+    .lexer(text)
+    .filter(token => token.type === "heading")
+    .map(token => token.text);
+  assert.deepEqual(
+    headings.filter(text => !["中文导出", "问"].includes(text)),
+    ["帮手回报", "候到点 · 后台回报"]
+  );
+  assert.ok(text.includes("37 项检查通过"));
+  assert.ok(text.includes("到点了，看看 CI"));
+  assert.ok(!text.includes("【用户】"));
+  // 一份正文只排一次：一条消息带多份 relay，正文是各 report 拼起来的，别按份重复
+  assert.equal(text.split("37 项检查通过").length - 1, 1);
+});
+
+test("回报正文为空时不产出悬空标题", () => {
+  const text = f.conversationMarkdown(
+    conversation([{ role: "user", content: "  ", timestamp: "2026-09-28", relay: [{ step: "s", title: "跑", ok: false }] }])
+  );
+  assert.ok(!/帮手回报/.test(text));
+});
+
 test("标题、路径和附件元信息不会注入 Markdown 或 HTML", () => {
   const c = conversation([{ role: "user", content: "正文", attachments: [{ name: "[附件](bad).txt" }] }]);
   c.title = "标题\n# 假标题 <img src=x>";

@@ -117,7 +117,7 @@
  * @property {{ steps?: number, from?: number, to?: number, head?: boolean }} [fold] 撮要：并了几步、撮前撮后各几字；head 是压的这一问之前的前文（笔记在 note）
  */
 /**
- * 回来的是谁（细线、行迹里的「回报」一步、导出都照它画，见 relayLabel）：帮手（不带 kind）、后台指令结束（bg）、时刻到（timer）
+ * 回来的是谁（细线、行迹里的「回报」一步照它画，见 relayLabel；导出、翻旧谈与撮要只分类别，见 relayClassText）：帮手（不带 kind）、后台指令结束（bg）、时刻到（timer）
  * @typedef {Object} Relay
  * @property {string} step 点它回到哪一步（帮手那一趟、挂候的那一步）
  * @property {string} title 帮手名、后台编号、候的那句话
@@ -133,7 +133,7 @@
  * @typedef {Object} Message
  * @property {string} id
  * @property {"user"|"assistant"|"context"} role context 是上下文分隔：带 summary 的是压缩，不带的是旧版硬切
- * @property {Relay[]} [relay] 帮手的回报（或候到了：后台指令结束、时刻到）另起的一问：谁回来了（内容是回报原文，只送给模型）
+ * @property {Relay[]} [relay] 帮手的回报（或候到了：后台指令结束、时刻到）另起的一问：谁回来了。内容（content）是回报原文，送给模型，导出、翻旧谈与撮要也照录
  * @property {string} content
  * @property {string} timestamp
  * @property {ReplyStatus} [status]

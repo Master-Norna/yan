@@ -55,6 +55,20 @@ function relayLabel(relay) {
     return { seal: t("候"), name: bgEndedText(relay) + (relay.ok || relay.lost ? "" : t` · 退出码 ${relay.exitCode ?? "?"}`), gist: "" };
   return { seal: t("遣"), name: t`帮手「${relay.title}」${relay.ok ? t("回报") : t("未完成")}`, gist: "" };
 }
+// 文本转写（导出、翻旧谈、撮要）里这条回报叫什么：只说它是哪一类，不带任务名——正文在消息里，
+// 页面上另有细线点名。这几条消息的角色都是 user，但说的不是用户的话，转写里不能标成「用户」。
+/** @param {Relay} relay */
+function relayClassText(relay) {
+  if (relay.kind === "timer") return t("候到点");
+  if (relay.kind === "bg") return t("后台回报");
+  return t("帮手回报");
+}
+// 一条消息在一段转写里挂什么头：回报按它各自的身份标，其余照角色
+/** @param {Message} message */
+function transcriptRoleName(message) {
+  if (message.relay?.length) return [...new Set(message.relay.map(relayClassText))].join(" · ");
+  return message.role === "user" ? t("用户") : t("助手");
+}
 // 收信的那一个（主答的消息，或帮手的 sub）在自己的时间线末落一小步「回报」，递上后打勾；回这一步
 /** @param {{ content: string, reasoning?: string, steps?: Step[] }} owner @returns {Step} */
 function postRelayNote(owner, item) {

@@ -234,7 +234,7 @@ defineTool({
         if (/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(end - 1, end + 1))) end--;
         const part = text.slice(start, end),
           more = end < text.length ? `…（本条共 ${text.length} 字符，续读 offset=${offset + i}, char_offset=${end + 1}）` : "";
-        return `${offset + i}. 【${m.role === "user" ? t("用户") : t("助手")}】${start ? `［从字符 ${start + 1} 起］` : ""}${part}${more}`;
+        return `${offset + i}. 【${transcriptRoleName(m)}】${start ? `［从字符 ${start + 1} 起］` : ""}${part}${more}`;
       })
       .join("\n\n");
     const end = offset - 1 + slice.length;
