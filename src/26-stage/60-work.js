@@ -296,6 +296,8 @@ function workRenderTableEditor(tab, draft, trigger = null) {
   const rows = rawRows.map(row => Array.from({ length: cols }, (_, i) => row[i] ?? "")),
     originals = parsed.rows.map((row, r) => ({
       raw: parsed.spans[r] ? draft.text.slice(parsed.spans[r][0], parsed.spans[r][1]) : "",
+      // 原行本来有几列：画面把每行补齐到等宽，但补齐只是显示的事，写回时不能凭空长出尾部的空列
+      width: row.length,
       key: JSON.stringify(row)
     }));
   let colCount = cols,
@@ -308,8 +310,14 @@ function workRenderTableEditor(tab, draft, trigger = null) {
     }
     const lines = rows.map((row, r) => {
       const orig = originals[r];
-      if (orig && row.length === cols && orig.key === JSON.stringify(row)) return orig.raw;
-      return serializeDelimitedRow(row, split);
+      // 新添的行照当前表格宽度写满；本来就在文件里的行，末尾新补出来的空格不算数据，丢掉。
+      // 但至少留到原行本来有的列：原行末列是空的（如 "a,b,"）也得保住，那一列在原文里是有的
+      if (!orig) return serializeDelimitedRow(row, split);
+      let end = row.length;
+      while (end > orig.width && row[end - 1] === "") end--;
+      const cells = end === row.length ? row : row.slice(0, end);
+      if (orig.key === JSON.stringify(cells)) return orig.raw;
+      return serializeDelimitedRow(cells, split);
     });
     draft.text = lines.join("\n") + (parsed.trailingNewline ? "\n" : "");
     workPaintTabs();
@@ -842,6 +850,69 @@ async function workLeaveDraft(tab) {
   await workSaveEditor(tab);
   return !workDirty(tab.path);
 }
+// 冲突（原件在编辑期间被改过）：保存照旧不放宽覆盖，但得给出口，不然稿在手里、新版看不见、也拿不走。
+// 两条路：并排对照磁盘上的新版，或把草稿复制走。两个都不是覆盖，原文件一个字节不动。
+/** @param {any} tab @param {any} draft */
+async function workStaleExit(tab, draft) {
+  if (draft.office) {
+    // 办公文档的草稿是一组字段值，没法摊成两边对照的红绿；指一条能走到新版的路
+    toast(t("原文件已被修改，未覆盖；草稿还在，关掉这一页签时选「放弃」再打开即载入新版"));
+    return;
+  }
+  const answer = await askConfirm({
+    title: t("原文件已被修改"),
+    body: t("未覆盖磁盘上的新版。可以对照两版，也可以把草稿复制走。"),
+    ok: t("对照两版"),
+    cancel: t("复制草稿"),
+    cancelValue: "copy",
+    danger: false
+  });
+  if (answer === "copy") {
+    // 报成「已复制」而实际没进剪贴板最坏：人正照着这句话把稿弃了
+    if (await copyText(draft.text)) toast(t("草稿已复制"));
+    else toast(t("复制失败，草稿还在"));
+    return;
+  }
+  if (answer !== true) return;
+  let disk;
+  try {
+    disk = await bridge("/api/work/read", { ...draft.scope, editor: true }, AbortSignal.timeout(8000));
+  } catch (error) {
+    toast(t`读取磁盘版本失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
+    return;
+  }
+  if (typeof disk.text !== "string") return void toast(t("取回失败"));
+  // 当前不必是这一张：在 B 页签上点 A 的保存朱点，就在 B 上走到这里。先把 A 拨到当前再摊对照——
+  // 照「不是当前就丢」的校验，弹层应了「对照两版」却什么也不出来，人只能再点一次、再撞同一个坑
+  const at = work.tabs.indexOf(tab);
+  if (at < 0 || !work.open || workDrafts.get(tab.path) !== draft) return;
+  if (work.active !== at) workActivate(at);
+  const diff = splitDiffHtml(disk.text, draft.text, { limit: 2000 });
+  workShowEditorFrame(
+    tab,
+    `<div class="file-viewer-text change-diff"><div class="work-diff-head"><span>${t("磁盘上的新版")}</span><span>${t("你的草稿")}</span></div><div class="tool-diff">${diff.html}</div><div class="work-table-actions"><button type="button" data-work-stale="edit">${t("回到编辑")}</button><button type="button" data-work-stale="load">${t("放弃草稿，载入新版")}</button></div></div>`,
+    null,
+    t("与磁盘上的新版对照")
+  );
+}
+/** 对照页上那两枚：回编辑器，或弃稿载入新版。 @param {"edit"|"load"} action */
+async function workStaleAction(action) {
+  const tab = work.tabs[work.active],
+    draft = tab && workDrafts.get(tab.path);
+  if (!tab || !draft || draft.office) return;
+  if (action === "edit") return workRenderEditor(tab);
+  const answer = await askConfirm({
+    title: t("放弃草稿，载入新版？"),
+    body: t("磁盘上的新版将替换这一份编辑稿，草稿就没了。"),
+    ok: t("载入"),
+    cancel: t("取消"),
+    danger: true
+  });
+  if (answer !== true) return;
+  if (work.tabs[work.active] !== tab || workDrafts.get(tab.path) !== draft) return;
+  workDrafts.delete(tab.path);
+  await workActivate(work.active);
+}
 async function workSaveEditor(tab) {
   const draft = tab && workDrafts.get(tab.path);
   if (!draft || draft.saving || !workDirty(tab.path)) return;
@@ -865,7 +936,9 @@ async function workSaveEditor(tab) {
       AbortSignal.timeout(30000)
     );
     if (data.stale) {
-      toast(t("原文件已被修改，未覆盖；请保留编辑稿，确认原件后再改"));
+      // 覆盖保护不动，但不能只报一句就把人关在死局里：稿在手里，既看不到磁盘上的新版，也带不走。
+      // 给两条出路——对照两版，或把草稿复制走；点别处仍是接着改，稿不动。
+      await workStaleExit(tab, draft);
       return;
     }
     if (typeof data.sig !== "string" || !data.sig) throw Error(t("保存失败"));
@@ -2352,6 +2425,8 @@ function bindWork() {
     const save = /** @type {HTMLElement|null} */ (target.closest("[data-work-save]"));
     // 页签上那粒点：存的是它自家的那一份，未必是眼前这份
     if (save) return void workSaveEditor(work.tabs[Number(save.dataset.workSave)]);
+    const stale = /** @type {HTMLElement|null} */ (target.closest("[data-work-stale]"));
+    if (stale) return void workStaleAction(/** @type {"edit"|"load"} */ (stale.dataset.workStale));
     if (target.closest("[data-work-edit]")) return void workToggleEditor();
     const borrow = /** @type {HTMLElement|null} */ (target.closest("[data-work-edit-borrowed]"));
     if (borrow) {

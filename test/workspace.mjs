@@ -49,6 +49,12 @@ writeFileSync(`${ROOT}/CustomConfig`, "alpha=1\n");
 writeFileSync(`${ROOT}/文档编辑.md`, "# 标题\n\n第一段说明。\n\n| 列名 | 数值 |\n| --- | --- |\n| 甲 | 10 |\n");
 writeFileSync(`${ROOT}/重复定义.md`, "[a]: /url\n[a]: /url2\n\n# 原标题\n");
 writeFileSync(`${ROOT}/数据表.csv`, '"品名",数量,备注\n藜麦,2,"原备注"\n燕麦,5,普通\n换行,1,"hello\n"\n');
+// 列数不齐的 CSV：表格画面会把短行补齐到等宽，但那只是画面的事，写回时不能长出尾部的空列
+writeFileSync(`${ROOT}/不等宽.csv`, "品名,数量,备注\n香蕉,2\n苹果,1,\n");
+// 冲突用：编辑期间由外部改这份原件
+writeFileSync(`${ROOT}/冲突.csv`, "甲,乙\n1,2\n");
+// 在别的页签上点它的保存朱点：冲突的这份不是当前页签，对照页也得出得来
+writeFileSync(`${ROOT}/旁签.csv`, "甲,乙\n1,2\n");
 writeFileSync(
   `${ROOT}/笔记本.ipynb`,
   JSON.stringify(
@@ -883,6 +889,163 @@ check(
     csvTrailing
   );
 
+  // 只改一格：没碰过的短行不能因为画面补齐而多出尾逗号，改过的那行也只动该动的格
+  await evalJs(`document.querySelector('[data-work-file$="/不等宽.csv"]').click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .file-viewer-table")`);
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-table-editor .work-table-cell")`);
+  await evalJs(
+    `(() => { const cell = document.querySelector('.work-table-cell[data-row="2"][data-col="0"]'); cell.focus(); cell.textContent = "苹果9"; cell.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
+  const raggedSaved = readFileSync(`${ROOT}/不等宽.csv`, "utf8");
+  check("只改一格，不等宽的短行保持原样、不长出尾部空列", raggedSaved === "品名,数量,备注\n香蕉,2\n苹果9,1,\n", raggedSaved);
+
+  // 原件在编辑期间被外部改过：保存不覆盖，但不能只报一句就没下文——对照两版、复制草稿、弃稿载入新版
+  await evalJs(`document.querySelector('[data-work-file$="/冲突.csv"]').click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .file-viewer-table")`);
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-table-editor .work-table-cell")`);
+  await evalJs(
+    `(() => { const cell = document.querySelector('.work-table-cell[data-row="1"][data-col="0"]'); cell.focus(); cell.textContent = "一"; cell.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  writeFileSync(`${ROOT}/冲突.csv`, "甲,乙\n9,8\n外部,改过\n");
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  check(
+    "原件被外部改过时保存不覆盖",
+    readFileSync(`${ROOT}/冲突.csv`, "utf8") === "甲,乙\n9,8\n外部,改过\n",
+    readFileSync(`${ROOT}/冲突.csv`, "utf8")
+  );
+  check(
+    "冲突弹层给出对照与复制两条出路",
+    await evalJs(
+      `document.querySelector("#confirmOk").textContent === "对照两版" && document.querySelector("#confirmCancel").textContent === "复制草稿"`
+    )
+  );
+  await evalJs(`document.querySelector("#confirmOk").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-diff-head")`);
+  check(
+    "对照页左边是磁盘上的新版、右边是草稿",
+    await evalJs(
+      `(() => {
+        const stage = document.querySelector("#fileViewerStage");
+        const head = stage.querySelector(".work-diff-head")?.textContent || "";
+        return head.includes("磁盘上的新版") && head.includes("你的草稿") && stage.textContent.includes("外部") && !!stage.querySelector('[data-work-stale="edit"]') && !!stage.querySelector('[data-work-stale="load"]');
+      })()`
+    )
+  );
+  await evalJs(`document.querySelector('[data-work-stale="edit"]').click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-table-editor .work-table-cell")`);
+  check(
+    "从对照页回到编辑，草稿还在",
+    await evalJs(`document.querySelector('.work-table-cell[data-row="1"][data-col="0"]')?.textContent === "一"`)
+  );
+  // 保护没放宽：再存一次仍是同一个冲突
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  check("再存一次仍不放宽覆盖", readFileSync(`${ROOT}/冲突.csv`, "utf8") === "甲,乙\n9,8\n外部,改过\n");
+  // 复制草稿：字带走，稿仍留着
+  await evalJs(`document.querySelector("#confirmCancel").click(); true`);
+  await waitFor(`document.querySelector("#toast")?.textContent === "草稿已复制"`);
+  check("复制草稿后草稿仍在", await evalJs(`document.querySelector('.work-table-cell[data-row="1"][data-col="0"]')?.textContent === "一"`));
+  // 弃稿载入新版：磁盘上的新版进画面
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  await evalJs(`document.querySelector("#confirmOk").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-diff-head")`);
+  await evalJs(`document.querySelector('[data-work-stale="load"]').click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  await evalJs(`document.querySelector("#confirmOk").click(); true`);
+  await waitFor(`document.querySelector("#fileViewerStage").textContent.includes("外部")`);
+  check(
+    "弃稿后载入磁盘上的新版",
+    await evalJs(
+      `!document.querySelector("#fileViewerStage .work-table-editor") && !document.querySelector(".work-tab.on .work-dirty-dot")`
+    )
+  );
+
+  // 在别的页签上点它的保存朱点：弹层应了「对照两版」就得摊得出来——不能因为当前不是那一张就什么都不出
+  await evalJs(`document.querySelector('[data-work-file$="/旁签.csv"]').click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .file-viewer-table")`);
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-table-editor .work-table-cell")`);
+  await evalJs(
+    `(() => { const cell = document.querySelector('.work-table-cell[data-row="1"][data-col="0"]'); cell.focus(); cell.textContent = "一"; cell.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  // 换去看别的一份，旁签带着朱点留在后面
+  await evalJs(`document.querySelector('[data-work-file$="/一页.txt"]').click(); true`);
+  await waitFor(`document.querySelector("#fileViewerStage")?.textContent.includes("只有一页字")`);
+  writeFileSync(`${ROOT}/旁签.csv`, "甲,乙\n9,8\n");
+  check(
+    "旁签不是当前页签，朱点仍在",
+    await evalJs(
+      `(() => { const tab = [...document.querySelectorAll(".work-tab")].find(el => el.textContent.includes("旁签")); return !!tab?.querySelector("[data-work-save]") && !tab.classList.contains("on"); })()`
+    )
+  );
+  await evalJs(
+    `[...document.querySelectorAll(".work-tab")].find(el => el.textContent.includes("旁签")).querySelector("[data-work-save]").click(); true`
+  );
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  await evalJs(`document.querySelector("#confirmOk").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-diff-head")`, 8000);
+  check(
+    "非当前页签的冲突也摊得出对照，并把那一张拨到当前",
+    await evalJs(
+      `document.querySelector(".work-tab.on")?.textContent.includes("旁签") && document.querySelector("#fileViewerStage").textContent.includes("9,8")`
+    ),
+    await workState()
+  );
+  // 复制草稿：说「已复制」就得真把整份稿交给了剪贴板
+  await evalJs(
+    `(() => {
+       window.__copied = null;
+       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async text => { window.__copied = text; } } });
+       return true;
+     })()`
+  );
+  await evalJs(`document.querySelector(".work-tab.on [data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  await evalJs(`document.querySelector("#confirmCancel").click(); true`);
+  await waitFor(`document.querySelector("#toast")?.textContent === "草稿已复制"`);
+  check(
+    "复制草稿把整份稿交给剪贴板",
+    await evalJs(`window.__copied === "甲,乙\\n一,2\\n"`),
+    await evalJs(`JSON.stringify(window.__copied)`)
+  );
+  // 剪贴板两条路都落空：不能照旧报「已复制」——人正照着这句话把稿弃了
+  await evalJs(
+    `(() => {
+       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw new Error("denied"); } } });
+       window.__execCopy = document.execCommand;
+       document.execCommand = () => false;
+       return true;
+     })()`
+  );
+  await evalJs(`document.querySelector(".work-tab.on [data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  await evalJs(`document.querySelector("#confirmCancel").click(); true`);
+  await waitFor(`document.querySelector("#toast")?.textContent === "复制失败，草稿还在"`);
+  check("复制失败照实说，稿与朱点都还在", await evalJs(`!!document.querySelector(".work-tab.on .work-dirty-dot")`));
+  await evalJs(
+    `(() => { delete navigator.clipboard; document.execCommand = window.__execCopy; delete window.__execCopy; return true; })()`
+  );
+  // 收干净：弃稿载入新版，后面的用例从一张没有朱点的页签接着走
+  await evalJs(`document.querySelector('[data-work-stale="load"]').click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  await evalJs(`document.querySelector("#confirmOk").click(); true`);
+  // 预览把 9,8 拆成两格，撞不上带逗号的原文：认表里那两格与朱点没了
+  await waitFor(
+    `!document.querySelector(".work-tab.on .work-dirty-dot") && !!document.querySelector("#fileViewerStage .file-viewer-table")`
+  );
+  check(
+    "弃稿后预览换成磁盘上的新版",
+    await evalJs(
+      `[...document.querySelectorAll("#fileViewerStage .file-viewer-table tbody td")].map(td => td.textContent.trim()).join(",") === "9,8"`
+    )
+  );
+
   await evalJs(`document.querySelector('[data-work-file$="/笔记本.ipynb"]').click(); true`);
   await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("print(1)")`);
   await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
@@ -1119,8 +1282,11 @@ check(
   await evalJs("document.querySelector('[data-work-mode=\"list\"]').click(); true");
   await waitFor("!!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
 
-  // 右键空白处弹出精简菜单
-  await contextClick("#workStrips", 20, -16);
+  // 右键空白处弹出精简菜单。直接以列表容器为目标：树里的条目随用例增减，靠「底部留白」的
+  // 坐标认空白并不可靠——内容一长，那一点就落到某一行上
+  await evalJs(
+    `(() => { const el = document.querySelector("#workStrips"); el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 })); return true; })()`
+  );
   await waitFor("document.querySelector('.chip-pop[data-kind=\"work-ctx\"]') !== null");
   check(
     "右键目录空白处弹出空白菜单（无全部折叠、无删改）",
