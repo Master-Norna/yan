@@ -205,7 +205,8 @@ for (const includeFiles of [false, true])
       uncached = [];
     const run = setup({
       store,
-      warmConversation: async c => warmed.push(c.id),
+      trailCopies: c => (warmed.push(c.id), { copy: c, messages: c.messages }),
+      warmTrails: async () => 0,
       everyMessage: c => c.messages,
       warmMessages: new Set(),
       now: () => "export-time",

@@ -4,18 +4,24 @@ async function exportData(includeFiles) {
   const scope = bootstrap.store,
     sameRoot = () => bootstrap.store === scope;
   // 备份不带密钥：模型与专司（审查、生图）的 API Key，MCP 配置里的环境变量与请求头（令牌多在这两处）；可选带上附件原件
-  // 另存出去的行迹（见 01-store/35-cold.js）先一段段接回来；备份是整份的，不带 cold 记号——换一台机器导入，那边没有这些另存的文件
+  // 另存出去的行迹（见 01-store/35-cold.js）接在副本上：备份是整份的，不带 cold 记号——换一台机器导入，
+  // 那边没有这些另存的文件。接在副本上、不接回 store，导出就不会把整库冷行迹变成这一页此后一直占着的内存。
+  const conversations = [];
+  let unwarmed = 0;
   for (const c of store.conversations) {
-    await warmConversation(c);
+    const { copy, messages } = trailCopies(c),
+      // 与 warmTrails 同一口径：手上已接回的不算缺（收尾那一刻 coldify 就把内容留在原对象上了）
+      wanting = messages.filter(m => m.cold?.key && !warmMessages.has(m)).length;
+    if (wanting) unwarmed += wanting - (await warmTrails(copy, messages));
     if (!sameRoot()) return toast(t("存储位置已变化，请刷新页面后重试"));
+    conversations.push(copy);
   }
-  const unwarmed = store.conversations.reduce((sum, c) => sum + everyMessage(c).filter(m => m.cold && !warmMessages.has(m)).length, 0),
-    whole = (/** @type {string} */ key, /** @type {any} */ value) => (key === "cold" ? undefined : value);
-  if (unwarmed) toast(t`有 ${unwarmed} 答另存的行迹没能取回，备份里缺它们的思绪与帮手经过`);
+  const whole = (/** @type {string} */ key, /** @type {any} */ value) => (key === "cold" ? undefined : value);
   const mcpServers = Object.fromEntries(Object.entries(store.settings.mcpServers).map(([name, { env, headers, ...rest }]) => [name, rest]));
   /** @type {Store & { exportedAt: string, attachments?: Attachment[] }} */
   const safeStore = {
     ...store,
+    conversations,
     settings: {
       ...store.settings,
       mcpServers,
@@ -51,12 +57,13 @@ async function exportData(includeFiles) {
   } else blob = new Blob([JSON.stringify(safeStore, whole, 2)], { type: "application/json" });
   if (!sameRoot()) return toast(t("存储位置已变化，请刷新页面后重试"));
   downloadHref(URL.createObjectURL(blob), t`言-备份-${localISO().slice(0, 10)}.json`, true);
-  toast(
-    includeFiles
-      ? t`备份已导出（含 ${files} 件附件原件${missing.length ? t`，${missing.length} 件未能取到：${missing.slice(0, 3).join("、")}${missing.length > 3 ? "…" : ""}` : ""}）；不含 API Key`
-      : t("备份已导出；不含 API Key"),
-    missing.length ? 8000 : undefined
-  );
+  // 成功的提示与「缺了哪些」并成一条：提示位只有一个，先后弹会把缺的那条盖掉——人只看见
+  // 「备份已导出」，就以为备份是完整的。缺件时延长显示。
+  const parts = [includeFiles ? t`备份已导出（含 ${files} 件附件原件）；不含 API Key` : t("备份已导出；不含 API Key")];
+  if (missing.length)
+    parts.push(t`${missing.length} 件附件原件未能取到：${missing.slice(0, 3).join("、")}${missing.length > 3 ? "…" : ""}`);
+  if (unwarmed) parts.push(t`${unwarmed} 答另存的行迹没能取回，备份里缺它们的思绪与帮手经过`);
+  toast(parts.join(t("；")), parts.length > 1 ? 8000 : undefined);
 }
 // 附件 id 对应的名字：导出时点出哪几件没带上
 /** @param {string} id */

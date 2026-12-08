@@ -195,6 +195,11 @@ try {
     return true;
   })()`);
   await waitFor("!!window.backupBlob");
+  check(
+    "缺行迹的提醒没被成功提示盖掉",
+    await evalJs(`document.querySelector('#toast').textContent.includes('另存的行迹没能取回')`),
+    await evalJs(`document.querySelector('#toast').textContent`)
+  );
   const exported = await evalJs(
     `window.backupBlob.text().then(text => JSON.parse(text).conversations.find(c => c.id === '${id}').messages.find(m => m.id === 'backup'))`
   );
@@ -202,12 +207,15 @@ try {
     "full backup reads folded thoughts and exports text without the cold marker",
     exported.reasoning === reasoning && !exported.cold && (await evalJs("trailReads")).flat().includes(backup)
   );
+  // 导出读的是副本：这一答此刻仍不该在内存里（原先导出会把整库冷行迹接回页面，此后一直占着）
+  check("导出不把整库冷行迹接回页面：折着的思绪仍不在内存里", await evalJs(`${msg("backup")}.reasoning === undefined`));
   await evalJs(`document.querySelector('#closeSettings').click(); true`);
+  const readsBefore = (await evalJs("trailReads")).flat().filter(key => key === backup).length;
   await clickThought("backup");
   await waitFor(`${body("backup")}?.textContent.length === ${reasoning.length}`);
   check(
-    "a folded summary painted before backup still opens without another read",
-    (await evalJs("trailReads")).flat().filter(key => key === backup).length === 1
+    "导出之后点开折起的思绪，仍能取到正文（读的是副本，这一答没被接回）",
+    (await evalJs("trailReads")).flat().filter(key => key === backup).length === readsBefore + 1
   );
 } finally {
   // 测试器复用同一个浏览器目标；这一用例的 CDP 注入和挂起的读回不能带到下一页。
