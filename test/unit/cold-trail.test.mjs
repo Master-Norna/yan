@@ -136,6 +136,35 @@ test("记号在却又动了起来：接回了的整份写回、去掉记号；�
   assert.equal(whole.cold, undefined);
 });
 
+test("导出用的副本：接上的是副本，store 里那条仍缺着那几样", () => {
+  const { trailCopies, applyColdPiece, warmMessages } = load(["trailCopies", "applyColdPiece", "warmMessages"]);
+  const c = conversation(),
+    m = c.messages[1];
+  m.cold = { key: "a1-k" };
+  delete m.reasoning;
+  delete m.steps[0].sub.steps;
+  delete m.steps[0].sub.reasoning;
+  const { copy, messages } = trailCopies(c),
+    target = /** @type {any} */ (messages.find(item => item.id === "a1")),
+    piece = { reasoning: "主答的思绪", subs: { "sub-x": { steps: [{ id: "s1", name: "run_command" }], reasoning: "帮手想了很多" } } };
+  assert.ok(copy !== c, "对话本身也要拷一层");
+  assert.notEqual(target, m, "带记号、没接回的那一答要拷一份");
+  applyColdPiece(target, piece);
+  assert.equal(target.reasoning, "主答的思绪");
+  assert.equal(target.steps[0].sub.reasoning, "帮手想了很多");
+  assert.deepEqual(target.steps[0].sub.steps, [{ id: "s1", name: "run_command" }]);
+  // store 里那条一个字节没动：这才是「导出不预热」的判据
+  assert.equal(m.reasoning, undefined);
+  assert.equal(m.steps[0].sub.steps, undefined);
+  assert.equal(m.steps[0].sub.reasoning, undefined);
+  // 已接回的照原样用，不必再拷（收了尾的一答此后不再变）
+  warmMessages.add(m);
+  assert.equal(
+    trailCopies(c).messages.find(item => item.id === "a1"),
+    m
+  );
+});
+
 test("目录里的新份换下手上这段：并起来不丢接回的那几样，同一份另存的直接搬过去", () => {
   const { chatJson, mergeConversation, carryWarm, warmMessages } = load(["chatJson", "mergeConversation", "carryWarm", "warmMessages"]);
   const ours = conversation();

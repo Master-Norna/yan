@@ -220,8 +220,8 @@ test("导出冷行迹期间换根，不生成混入新根的备份", async () =>
     "exportData",
     `setup: () => {
       bootstrap.store = { root: "A" };
-      store.conversations = [{ id: "c1", messages: [] }];
-      warmConversation = async () => { bootstrap.store = { root: "B" }; return 0; };
+      store.conversations = [{ id: "c1", messages: [{ id: "a1", role: "assistant", status: "complete", content: "x", cold: { key: "k1" } }] }];
+      warmTrails = async () => { bootstrap.store = { root: "B" }; return 1; };
       downloadHref = () => { throw Error("不应下载"); };
       toast = () => {};
     }`
