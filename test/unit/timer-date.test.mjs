@@ -39,6 +39,17 @@ test("只写钟点时落在下一个这个钟点", () => {
   assert.deepEqual([at.getHours(), at.getMinutes(), at.getSeconds()], [9, 0, 0]);
 });
 
+test("斜杠写法、纯日期与带时区的 ISO 也照样核对，不让 Date.parse 自己进位", () => {
+  for (const at of ["2027-02-29", "2027/2/29 09:00", "2027/2/29", "2100-02-29T09:00:00Z", "2100-02-29T09:00:00+08:00"])
+    assert.ok("error" in timerDue({ at }), at);
+  // 写得对的照收
+  const day = timerDue({ at: "2099-03-01" }),
+    slash = timerDue({ at: "2099/03/01 09:05" }),
+    zoned = timerDue({ at: "2099-03-01T09:00:00Z" });
+  assert.deepEqual([new Date(/** @type {number} */ (day.due)).getDate(), new Date(/** @type {number} */ (slash.due)).getMinutes()], [1, 5]);
+  assert.equal(new Date(/** @type {number} */ (zoned.due)).getUTCHours(), 9);
+});
+
 test("after 是秒数，照旧往后推", () => {
   const { due } = timerDue({ after: 90 });
   assert.ok(/** @type {number} */ (due) >= Date.now() + 89000);

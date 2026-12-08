@@ -52,8 +52,16 @@ function timerDue(args) {
   if (after > 0) return { due: Date.now() + Math.round(after * 1000) };
   const text = String(args.at || "").trim();
   if (!text) return { error: t("at 与 after 给一个：at 是本地时刻（2026-10-31 09:00，或 09:00 即下一个这个钟点），after 是秒数") };
-  const full = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/),
-    clock = text.match(/^(\d{1,2}):(\d{2})$/);
+  const full = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/),
+    clock = text.match(/^(\d{1,2}):(\d{2})$/),
+    dayOnly = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/),
+    zoned = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i),
+    // 日子是不是真的存在：2 月 29 日只在闰年、4 月没有 31 日。按写下的年月日拼回 UTC 逐项对，
+    // 不给 Date 进位的机会；带时区的写法也走这里（Date.parse 自己同样会把 2027-02-29 挪到 3 月 1 日）。
+    realDay = (year, month, date) => {
+      const probe = new Date(Date.UTC(year, month - 1, date));
+      return probe.getUTCFullYear() === year && probe.getUTCMonth() === month - 1 && probe.getUTCDate() === date;
+    };
   let due = NaN;
   if (full) {
     // Date 会把不存在的日子与越界的时分悄悄挪到别处（2027-02-29 变成 3 月 1 日、09:99 变成 10:39）：
@@ -70,13 +78,23 @@ function timerDue(args) {
     )
       return { error: t`没有这个时刻：${text}（查一下年月日与时分数）` };
     due = at.getTime();
+  } else if (dayOnly) {
+    const [year, month, date] = [+dayOnly[1], +dayOnly[2], +dayOnly[3]];
+    if (!realDay(year, month, date)) return { error: t`没有这个时刻：${text}（查一下年月日与时分数）` };
+    due = new Date(year, month - 1, date, 0, 0, 0).getTime();
   } else if (clock) {
     if (+clock[1] > 23 || +clock[2] > 59) return { error: t`没有这个时刻：${text}（时 0–23，分 0–59）` };
     const day = new Date();
     day.setHours(+clock[1], +clock[2], 0, 0);
     if (day.getTime() <= Date.now()) day.setDate(day.getDate() + 1);
     due = day.getTime();
-  } else due = Date.parse(text);
+  } else if (zoned) {
+    if (!realDay(+zoned[1], +zoned[2], +zoned[3])) return { error: t`没有这个时刻：${text}（查一下年月日与时分数）` };
+    due = Date.parse(text);
+  }
+  // 其余写法不再交给 Date.parse：各家引擎对非 ISO 的写法各认一套，认出来的日子还会悄悄进位。
+  // 认不得就明说要哪一种，别猜。
+
   if (!Number.isFinite(due)) return { error: t`读不懂这个时刻：${text}（写成 2026-10-31 09:00 或 09:00）` };
   if (due <= Date.now()) return { error: t`${clockText(due)} 已经过了（现在是 ${clockText(Date.now())}）` };
   return { due };
