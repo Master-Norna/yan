@@ -4,6 +4,8 @@ const STORAGE_KEY = "yan-chat-v1";
 const STORAGE_META_KEY = "__yanStorage";
 const STORE_VERSION = 6;
 const NEW_DRAFT_ID = "__new__";
+// 旁注草稿在 store.drafts 里的键：thread:<对话id>:<旁注id>。正文草稿按对话 id 存（对话 id 不含冒号），两不相干
+const SIDE_DRAFT_PREFIX = "thread:";
 /** 专司里另配的一份：缺的补上，认不得的接口换回各职的起手（审查 OpenAI 兼容、生图硅基流动） @returns {Duty} */
 function normalizeDuty(raw, api) {
   const d = raw && typeof raw === "object" ? raw : {};

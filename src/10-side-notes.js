@@ -3,31 +3,42 @@
 // ---------- 旁注：附在正文某条消息某一处的旁支小对话。它读得到正文（到所注消息为止），正文永远读不到它 ----------
 let sideThreadId = null; // 面板里正打开的旁注（内存态，刷新后收起，旁注本身仍在）
 let sideIndexFor = null; // 目录页是从哪条消息打开的：目录里「另起一条」落在它上面
-// 旁注草稿是页内状态，按对话与旁注归属；不混入正文的待发记录。
-const sideDrafts = new Map();
+// 旁注草稿与正文一样落在 store.drafts（配置随存储根走，刷新、换页都在）：键里带对话与旁注，
+// 同一页切换、刷新重开都从这一本取。正文按对话 id 存，前缀不会撞（对话 id 不含冒号）。
 let sideDraftScope = bootstrap.store,
-  sideDraftKey = "";
+  sideDraftAt = "";
+/** @param {Conversation | null} c @param {Thread | null} thread */
+function sideDraftKeyFor(c, thread) {
+  return c && thread ? `${SIDE_DRAFT_PREFIX}${c.id}:${thread.id}` : "";
+}
+// 把一段旁注草稿写进 store.drafts（空即删）；对话或旁注已不在的不留
+/** @param {string} key @param {string} text */
+function storeSideDraft(key, text) {
+  if (!key) return;
+  const [id, tid] = key.slice(SIDE_DRAFT_PREFIX.length).split(":");
+  store.drafts ||= {};
+  if (text && store.conversations.some(item => item.id === id && threadsOf(item).some(t => t.id === tid)))
+    store.drafts[key] = { text, attachments: [], quote: null, updatedAt: now() };
+  else delete store.drafts[key];
+}
+// 眼下这一段旁注的草稿落进配置：输入时与离页时各调一次（与正文的 persistDraft 同路）
+function persistSideDraft() {
+  if (sideDraftAt) storeSideDraft(sideDraftAt, $("#sideInput")?.value || "");
+}
 /** @param {Conversation | null} c @param {Thread | null} thread */
 function switchSideDraft(c, thread) {
   const input = $("#sideInput");
   if (!input) return;
-  const key = c && thread ? JSON.stringify([c.id, thread.id]) : "";
   if (sideDraftScope !== bootstrap.store) {
-    sideDrafts.clear();
     sideDraftScope = bootstrap.store;
-    sideDraftKey = "";
+    sideDraftAt = "";
     input.value = "";
   }
-  if (key === sideDraftKey) return;
-  if (sideDraftKey) {
-    const [id, tid] = JSON.parse(sideDraftKey);
-    if (input.value && store.conversations.some(item => item.id === id && threadsOf(item).some(t => t.id === tid)))
-      sideDrafts.set(sideDraftKey, input.value);
-    else sideDrafts.delete(sideDraftKey);
-  }
-  sideDraftKey = key;
-  input.value = sideDrafts.get(key) || "";
-  sideDrafts.delete(key);
+  const key = sideDraftKeyFor(c, thread);
+  if (key === sideDraftAt) return;
+  if (sideDraftAt) storeSideDraft(sideDraftAt, input.value);
+  sideDraftAt = key;
+  input.value = key ? normalizeDraft(store.drafts?.[key]).text : "";
   grow(input);
 }
 const noteCounts = new Map(); // messageId → 旁注数；参与消息签名，数量变了那条才重画
@@ -383,6 +394,9 @@ function setupSidePanel() {
   input.addEventListener("input", () => {
     grow(input);
     renderSideSend();
+    // 与正文的输入框一样：写了就落进配置，刷新、关页都不丢；300ms 节流由 saveStoreSoon 负责
+    persistSideDraft();
+    saveStoreSoon();
   });
   input.addEventListener("keydown", e => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -534,6 +548,7 @@ async function sendSide() {
     thread.messages.push(user, assistant);
     thread.updatedAt = now();
     input.value = "";
+    persistSideDraft(); // 寄出了，草稿清掉
     grow(input);
     saveStore();
     sideFollow = true;

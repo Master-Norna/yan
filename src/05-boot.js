@@ -191,6 +191,7 @@ function bindEvents() {
   bindOutlineEvents();
   const flushPageState = () => {
     persistDraft();
+    persistSideDraft();
     flushOnUnload();
     void flushUsage(true);
     releaseLeases();

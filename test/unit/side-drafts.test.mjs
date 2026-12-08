@@ -8,8 +8,10 @@ test("旁注草稿归属同一对话的同一条注，换根不沿用", () => {
     input = { value: "", style: {}, scrollHeight: 40 };
   const f = load([
     "switchSideDraft",
-    "setup: (chats, input) => { store.conversations = chats; document.querySelector = () => input; grow = () => {}; }",
-    "move: () => { bootstrap.store = { root: 'b' }; }"
+    "setup: (chats, input) => { globalThis.__origQuery ||= document.querySelector; store.conversations = chats; document.querySelector = id => (id === '#sideInput' ? input : globalThis.__origQuery(id)); grow = () => {}; }",
+    "restore: () => { document.querySelector = globalThis.__origQuery; }",
+    // 换根时页面把 store.drafts 换成新根那一份（见 01-store/90-open.js），旁注草稿不沿用
+    "move: () => { bootstrap.store = { root: 'b' }; store.drafts = {}; }"
   ]);
   f.setup([a, b], input);
   f.switchSideDraft(a, a.threads[0]);
@@ -29,4 +31,50 @@ test("旁注草稿归属同一对话的同一条注，换根不沿用", () => {
   f.move();
   f.switchSideDraft(a, a.threads[0]);
   assert.equal(input.value, "");
+  f.restore();
+});
+
+test("旁注草稿落在配置里，写了没寄出、刷新后还回来", () => {
+  const input = { value: "", style: {}, scrollHeight: 40 },
+    chats = () => [{ id: "a", threads: [{ id: "1" }] }];
+  const setup = [
+    "switchSideDraft",
+    "store",
+    "setup: (chats, input) => { globalThis.__origQuery ||= document.querySelector; store.conversations = chats; document.querySelector = id => (id === '#sideInput' ? input : globalThis.__origQuery(id)); grow = () => {}; }",
+    "restore: () => { document.querySelector = globalThis.__origQuery; }"
+  ];
+  const f = load(setup);
+  f.setup(chats(), input);
+  f.switchSideDraft(chats()[0], chats()[0].threads[0]);
+  input.value = "写到一半的旁注";
+  f.switchSideDraft(chats()[0], null); // 收起面板：草稿留在配置里
+  assert.equal(f.store.drafts["thread:a:1"]?.text, "写到一半的旁注");
+  const saved = structuredClone(f.store.drafts);
+  f.restore();
+  // 刷新：新的页面闭包，从配置里带回同一本草稿
+  const g = load(setup);
+  const input2 = { value: "", style: {}, scrollHeight: 40 };
+  g.setup(chats(), input2);
+  g.store.drafts = structuredClone(saved);
+  g.switchSideDraft(g.store.conversations[0], g.store.conversations[0].threads[0]);
+  assert.equal(input2.value, "写到一半的旁注");
+  g.restore();
+});
+
+test("删除对话时，这一段里的旁注草稿一并清掉；已不在的对话或旁注不再写回", () => {
+  const f = load(["clearDraft", "storeSideDraft", "store"]);
+  f.store.drafts = {
+    A: { text: "正文" },
+    "thread:A:1": { text: "旁注一" },
+    "thread:A:2": { text: "旁注二" },
+    "thread:B:1": { text: "别的对话" }
+  };
+  f.clearDraft("A");
+  assert.deepEqual(Object.keys(f.store.drafts), ["thread:B:1"]);
+  f.store.conversations = [{ id: "B", threads: [{ id: "1" }] }];
+  f.storeSideDraft("thread:B:1", "改过");
+  f.storeSideDraft("thread:B:9", "孤键");
+  f.storeSideDraft("thread:C:1", "整段对话都没了");
+  assert.equal(f.store.drafts["thread:B:1"].text, "改过");
+  assert.ok(!f.store.drafts["thread:B:9"] && !f.store.drafts["thread:C:1"]);
 });

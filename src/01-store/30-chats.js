@@ -480,6 +480,7 @@ function clearChatSaveState(id) {
 function forgetConversation(id, through) {
   clearChatSaveState(id);
   delete store.drafts?.[id];
+  for (const key of Object.keys(store.drafts || {})) if (key.startsWith(`${SIDE_DRAFT_PREFIX}${id}:`)) delete store.drafts[key];
   const dir = chatsDir();
   rememberLegacyChatDir();
   void openStateDb()
