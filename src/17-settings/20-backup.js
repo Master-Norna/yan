@@ -175,13 +175,23 @@ async function importData(file) {
   const conversations = [];
   let added = 0,
     drafts = 0,
-    deleting = 0;
+    deleting = 0,
+    lostTimers = 0;
   for (const c of incoming.conversations)
     if (c?.id && !known.has(c.id) && Array.isArray(c.messages)) {
       if (chatDeletePending(c.id)) {
         deleting += 1;
         continue;
       }
+      // 备份不带约（约.json 只在桥接的存储目录里）：这几答挂着的定时没有跟着回来，也不能照编号重设——
+      // 重设会改掉原定的时刻，还可能跟本机另一段对话里同号的约混作一条。标成未恢复，开页核对就不会把它错认成叫过了。
+      for (const message of everyMessage(c))
+        for (const step of message.steps || [])
+          if (step.timer?.state === "waiting") {
+            step.timer.state = "missing";
+            step.result = `${step.timer.id} · 未恢复`;
+            lostTimers += 1;
+          }
       store.conversations.push(c);
       markDirty(c.id);
       conversations.push(c.id);
@@ -290,6 +300,7 @@ async function importData(file) {
   if (removed) parts.push(t`${removed} 段对话已不在本页，未能确认保存`);
   if (lostMemories) parts.push(t`${lostMemories} 类记忆与存储目录里的版本冲突，未并入`);
   if (deleting) parts.push(t`${deleting} 段对话尚在等删除确认，未导入`);
+  if (lostTimers) parts.push(t`${lostTimers} 条定时未随备份恢复（备份不带桥接里的约）`);
   if (failed) parts.push(t`${failed} 件附件原件未能恢复：${attachmentError}`);
   if (unreadable) parts.push(t`未能读完备份：${unreadable}；已读到的部分按上述结果保存`);
   if (!backup.data.attachments && conversations.length) parts.push(t("备份不含附件原件，缺失的旧附件会显示为不可用"));

@@ -117,7 +117,14 @@ async function checkTimer(step, id, stop, conversation, signal) {
   }
   const { timers } = await storeBridge("/api/timer/list", {}, signal),
     timer = timers.find(item => item.id === id && item.to === conversation.id);
-  if (!timer) return { ok: true, content: t`没有在等的 ${id}（已叫过或已取消）`, display: "不在等" };
+  if (!timer) {
+    const backupOnly = started?.timer?.state === "missing";
+    return {
+      ok: true,
+      content: backupOnly ? t`${id} 来自备份，桥接那头没有这条约（不会叫醒）` : t`没有在等的 ${id}（已叫过或已取消）`,
+      display: backupOnly ? "未恢复" : "不在等"
+    };
+  }
   return {
     ok: true,
     content: t`${id}「${timer.note}」定于 ${clockText(timer.due)}（还有 ${spanText(timer.due - Date.now())}）${timer.every ? t`，此后每 ${spanText(timer.every)} 再叫` : ""}`,
@@ -126,13 +133,18 @@ async function checkTimer(step, id, stop, conversation, signal) {
 }
 // 开页时对一遍桥接那头的候：隔一阵再叫的取它眼下的下一回；桥接那头已没有的，是叫过了（信若还没递，稍后照常送到）或取消了
 async function reconcileTimers() {
-  const steps = store.conversations.flatMap(c => c.messages.flatMap(m => (m.steps || []).filter(step => step.timer?.state === "waiting")));
+  const steps = store.conversations.flatMap(c =>
+    c.messages.flatMap(m => (m.steps || []).filter(step => step.timer?.state === "waiting").map(step => ({ c, step })))
+  );
   if (!steps.length) return;
   const { timers } = await storeBridge("/api/timer/list", {}).catch(() => ({ timers: null }));
   if (!timers) return;
-  const live = new Map(timers.map(timer => [timer.id, timer]));
-  for (const step of steps) {
-    const timer = live.get(step.timer.id);
+  // 编号只在约簿里唯一：另一段对话里同号的 t1（备份带来的旧账）不能挂到本机的这一条上。
+  // 桥接记的是对话、步骤、编号三样，核对也按这三样认；早先的约没记步骤，按对话与编号认那一档。
+  const key = (/** @type {string} */ to, /** @type {string} */ step, /** @type {string} */ id) => `${to}\n${step}\n${id}`,
+    live = new Map(timers.map(timer => [key(timer.to, timer.step || "", timer.id), timer]));
+  for (const { c, step } of steps) {
+    const timer = live.get(key(c.id, step.id, step.timer.id)) || live.get(key(c.id, "", step.timer.id));
     if (!timer) settleTimer(step, "done");
     else if (timer.due !== step.timer.due) step.timer.due = timer.due;
   }

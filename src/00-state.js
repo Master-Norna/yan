@@ -83,7 +83,7 @@
  * @property {{ ok: boolean, why: string, kind?: string }} [reviewed] 审而后行里交专司的审查模型判过：准了照做（指令带 reviewed 交桥接），驳了即不做；kind 是外发的种类（git-push、mcp:服务:工具…），同类再做时审查据此从严（见 03-review.js 的 reviewCase）
  * @property {boolean} [background] 后台指令
  * @property {{ id: string, key?: string, state: "running"|"done"|"stopped"|"lost"|"evicted", started?: number, report?: { text: string, relay: any } }} [bg] 后台指令的编号和状态：running 时页面在等；started 是起跑时刻，供书眉的漏计时。report 是结束回报的可恢复副本（连投递号），先落盘再寄，刷新后续递。尚未报过、未主动停止且仍有结果的指令结束后才递回报；lost 是桥接已失去这条指令，evicted 是结果未能留住（见 15-tools/20-command.js 的 watchBackground）
- * @property {{ id: string, due: number, every?: number, state: "waiting"|"done"|"stopped", created?: number }} [timer] 等时刻的候（set_timer）：桥接那头的编号、几时叫（every：此后隔多久再叫）；waiting 时书眉的漏列着它
+ * @property {{ id: string, due: number, every?: number, state: "waiting"|"done"|"stopped"|"missing", created?: number }} [timer] 等时刻的候（set_timer）：桥接那头的编号、几时叫（every：此后隔多久再叫）；waiting 时书眉的漏列着它；missing 是备份带回来、桥接那头没有的约（未恢复）
  * @property {{ old: string, new: string } | { hunks: DiffHunk[], old: string }} [diff] 覆盖写：旧格式是前后两段；新格式只存旧侧的行与各块两侧的行号，新侧按号从这一步的参数里取（见 22-changes.js 的 hunksText）
  * @property {string} [written] write_file 写下的内容：早先的步骤记整份（过长只留开头），现在不另存——整份就在这一步的参数里
  * @property {string} [previous] write_file 覆盖掉的原文：早先的步骤才记（过长只留开头），现在换成 diff 的旧侧摘录
