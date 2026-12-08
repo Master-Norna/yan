@@ -33,6 +33,8 @@ function setup(root) {
     parentDir: file => file.slice(0, file.lastIndexOf("/")),
     viewerHost: "stage",
     viewerSource: null,
+    viewerRevision: 0,
+    viewerDiskVersion: null,
     isShown: () => !!context.viewerSource,
     closeFileViewer: () => (context.viewerSource = null),
     openFileViewer: ref => {
