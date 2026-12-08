@@ -242,4 +242,58 @@ check(
   await workState()
 );
 
+// 外部改了正看着的那一份：点刷新，预览要跟着换，不必重新点一遍文件
+await evalJs(`document.querySelector('#stageWork [data-work-mode="list"]').click(); true`);
+await waitFor(`!!document.querySelector('#workStrips [data-work-file$="/a.md"]')`, 8000);
+await evalJs(
+  `[...document.querySelectorAll("#workStrips [data-work-file]")].find(el => el.dataset.workFile.endsWith("/a.md")).click(); true`
+);
+await waitFor(`document.querySelector("#fileViewerName")?.textContent === "a.md" && !!document.querySelector("#fileViewerStage h1")`, 8000);
+writeFileSync(`${ROOT}/a.md`, "# A\n\n外部改的。\n");
+await evalJs(`document.querySelector("#stageWork [data-work-refresh]").click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage").textContent.includes("外部改的")`, 8000).catch(() => {});
+check(
+  "外部改了正看着的文件，点刷新预览跟着换，不必重新点文件",
+  await evalJs(
+    `document.querySelector("#fileViewerStage").textContent.includes("外部改的") && document.querySelector("#fileViewerName").textContent === "a.md"`
+  ),
+  await evalJs(`document.querySelector("#fileViewerStage").textContent.slice(0, 120)`)
+);
+
+// 盘上没变：刷新不重读，预览的节点原样留着
+await evalJs(
+  `(() => { const mark = document.createElement("i"); mark.id = "keep-mark"; document.querySelector("#fileViewerStage").appendChild(mark); return true; })()`
+);
+await evalJs(`document.querySelector("#stageWork [data-work-refresh]").click(); true`);
+await sleep(800);
+check("盘上没变时刷新不重读", await evalJs(`!!document.querySelector("#keep-mark")`));
+
+// 有未存的草稿：刷新不重读，稿还在（用 .txt 走整篇文本框；.md 进编辑是分块可编辑，不吃 textarea）
+await evalJs(
+  `[...document.querySelectorAll("#workStrips [data-work-file]")].find(el => el.dataset.workFile.endsWith("/helper.txt")).click(); true`
+);
+await waitFor(`document.querySelector("#fileViewerName")?.textContent === "helper.txt"`, 8000);
+// workActivate 先按旧预览源画工具条、随后才换源，点一下页签让工具条落到这一份上（既有行为，与本支无关）
+await evalJs(`document.querySelector("#workTabs [data-work-tab]").click(); true`);
+await waitFor(`!!document.querySelector("#workDocMode [data-work-edit]")`, 8000);
+await evalJs(`document.querySelector("#workDocMode [data-work-edit]").click(); true`);
+await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`, 8000);
+await evalJs(`(() => {
+  const editor = document.querySelector("#fileViewerStage .work-file-editor");
+  editor.value += "草稿这一行\\n";
+  editor.dispatchEvent(new Event("input", { bubbles: true }));
+  return true;
+})()`);
+await waitFor(`!!document.querySelector("#workTabs [data-work-save]")`, 4000);
+writeFileSync(`${ROOT}/helper.txt`, "盘上换成了新内容\n");
+await evalJs(`document.querySelector("#stageWork [data-work-refresh]").click(); true`);
+await sleep(800);
+check(
+  "有未存的草稿时刷新不重读，稿还在",
+  await evalJs(
+    `!!document.querySelector("#fileViewerStage .work-file-editor") && document.querySelector("#fileViewerStage .work-file-editor").value.includes("草稿这一行") && !document.querySelector("#fileViewerStage .work-file-editor").value.includes("盘上换成了新内容")`
+  ),
+  await evalJs(`document.querySelector("#fileViewerStage .work-file-editor")?.value`)
+);
+
 await close();
