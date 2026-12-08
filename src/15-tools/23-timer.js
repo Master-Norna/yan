@@ -55,7 +55,7 @@ function timerDue(args) {
   const full = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/),
     clock = text.match(/^(\d{1,2}):(\d{2})$/),
     dayOnly = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/),
-    zoned = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i),
+    zoned = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i),
     // 日子是不是真的存在：2 月 29 日只在闰年、4 月没有 31 日。按写下的年月日拼回 UTC 逐项对，
     // 不给 Date 进位的机会；带时区的写法也走这里（Date.parse 自己同样会把 2027-02-29 挪到 3 月 1 日）。
     realDay = (year, month, date) => {
@@ -90,6 +90,9 @@ function timerDue(args) {
     due = day.getTime();
   } else if (zoned) {
     if (!realDay(+zoned[1], +zoned[2], +zoned[3])) return { error: t`没有这个时刻：${text}（查一下年月日与时分数）` };
+    // ISO 把 24:00 认作当日末，Date.parse 会把它挪到次日 00:00；本地写法却只收 0–23 点。
+    // 只留一条口径：时 0–23、分秒 0–59，带不带时区都一样，别让同一句「24:00」两种写法两种结果。
+    if (+zoned[4] > 23 || +zoned[5] > 59 || +(zoned[6] || 0) > 59) return { error: t`没有这个时刻：${text}（时 0–23，分 0–59）` };
     due = Date.parse(text);
   }
   // 其余写法不再交给 Date.parse：各家引擎对非 ISO 的写法各认一套，认出来的日子还会悄悄进位。
