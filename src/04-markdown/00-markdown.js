@@ -547,12 +547,14 @@ function openFenceCuts(content, lastCut) {
 
 // 正文里的代码块：复制；各种嵌件自己的事件由它们各自接上（见 EMBEDS 的 bind）
 function bindContentEvents() {
-  document.addEventListener("click", e => {
+  document.addEventListener("click", async e => {
     const copy = e.target.closest("[data-copy-code]");
     if (copy) {
-      void copyText(copy.closest(".code-block")?.querySelector("code")?.textContent || "");
-      // 小画钮不换字（换了画就没了），说一声；代码块上的字钮照旧换成「已复制」
-      if (copy.classList.contains("code-icon")) return toast(t("已复制"));
+      // 小画钮不换字（换了画就没了），由 copyAndSay 说一声；别处的字钮自己换成「已复制」，失败就不动它
+      const done = await copyAndSay(copy.closest(".code-block")?.querySelector("code")?.textContent || "", {
+        quiet: !copy.classList.contains("code-icon")
+      });
+      if (!done || copy.classList.contains("code-icon")) return;
       copy.textContent = t("已复制");
       setTimeout(() => (copy.textContent = t("复制")), 1200);
     }

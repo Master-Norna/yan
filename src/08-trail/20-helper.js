@@ -421,7 +421,7 @@ function bindHelperEvents() {
     const copy = event.target.closest("[data-helper-copy]");
     if (copy) {
       const report = String(helperStepById(copy.closest(".helper-run")?.dataset.run || "")?.sub?.report || "");
-      return void copyText(report).then(() => toast(t("已复制")));
+      return void copyAndSay(report);
     }
   });
   $("#helperFoldHead").addEventListener("click", event => toggleSubFold(event.currentTarget.dataset.run || "", true));

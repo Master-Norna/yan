@@ -425,10 +425,7 @@ function setupSidePanel() {
       message = index >= 0 ? thread.messages[index] : null;
     if (!c || !thread || !message) return;
     const action = button.dataset.action;
-    if (action === "copy") {
-      await copyText(message.content);
-      return toast(t("已复制"));
-    }
+    if (action === "copy") return void copyAndSay(message.content);
     if (sideJob(thread)) return toast(t("作答中，稍后再改"));
     if (action === "cancel-edit") {
       editingMessageId = null;
