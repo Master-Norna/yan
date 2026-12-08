@@ -8,6 +8,7 @@ test("旁注草稿归属同一对话的同一条注，换根不沿用", () => {
     input = { value: "", style: {}, scrollHeight: 40 };
   const f = load([
     "switchSideDraft",
+    "recordInput: text => { document.querySelector('#sideInput').value = text; storeSideDraft(sideDraftAt, text); }",
     "setup: (chats, input) => { globalThis.__origQuery ||= document.querySelector; store.conversations = chats; document.querySelector = id => (id === '#sideInput' ? input : globalThis.__origQuery(id)); grow = () => {}; }",
     "restore: () => { document.querySelector = globalThis.__origQuery; }",
     // 换根时页面把 store.drafts 换成新根那一份（见 01-store/90-open.js），旁注草稿不沿用
@@ -15,12 +16,12 @@ test("旁注草稿归属同一对话的同一条注，换根不沿用", () => {
   ]);
   f.setup([a, b], input);
   f.switchSideDraft(a, a.threads[0]);
-  input.value = "第一条";
+  f.recordInput("第一条");
   f.switchSideDraft(a, a.threads[0]);
   assert.equal(input.value, "第一条");
   f.switchSideDraft(a, a.threads[1]);
   assert.equal(input.value, "");
-  input.value = "第二条";
+  f.recordInput("第二条");
   f.switchSideDraft(b, b.threads[0]);
   assert.equal(input.value, "");
   f.switchSideDraft(a, a.threads[0]);
@@ -39,6 +40,7 @@ test("旁注草稿落在配置里，写了没寄出、刷新后还回来", () =>
     chats = () => [{ id: "a", threads: [{ id: "1" }] }];
   const setup = [
     "switchSideDraft",
+    "recordInput: text => { document.querySelector('#sideInput').value = text; storeSideDraft(sideDraftAt, text); }",
     "store",
     "setup: (chats, input) => { globalThis.__origQuery ||= document.querySelector; store.conversations = chats; document.querySelector = id => (id === '#sideInput' ? input : globalThis.__origQuery(id)); grow = () => {}; }",
     "restore: () => { document.querySelector = globalThis.__origQuery; }"
@@ -46,8 +48,8 @@ test("旁注草稿落在配置里，写了没寄出、刷新后还回来", () =>
   const f = load(setup);
   f.setup(chats(), input);
   f.switchSideDraft(chats()[0], chats()[0].threads[0]);
-  input.value = "写到一半的旁注";
-  f.switchSideDraft(chats()[0], null); // 收起面板：草稿留在配置里
+  f.recordInput("写到一半的旁注");
+  f.switchSideDraft(chats()[0], null); // 收起面板只是切换视图：草稿已在配置里
   assert.equal(f.store.drafts["thread:a:1"]?.text, "写到一半的旁注");
   const saved = structuredClone(f.store.drafts);
   f.restore();

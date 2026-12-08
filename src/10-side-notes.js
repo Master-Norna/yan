@@ -21,9 +21,15 @@ function storeSideDraft(key, text) {
     store.drafts[key] = { text, attachments: [], quote: null, updatedAt: now() };
   else delete store.drafts[key];
 }
-// 眼下这一段旁注的草稿落进配置：输入时与离页时各调一次（与正文的 persistDraft 同路）
-function persistSideDraft() {
-  if (sideDraftAt) storeSideDraft(sideDraftAt, $("#sideInput")?.value || "");
+// 配置同步可能带回另一页的新稿。这里只把配置投到输入框，不把旧输入框反写回去；内容没变时不碰光标。
+function syncSideDraftInput() {
+  if (!sideDraftAt || sideDraftScope !== bootstrap.store) return;
+  const input = $("#sideInput"),
+    text = normalizeDraft(store.drafts?.[sideDraftAt]).text;
+  if (!input || input.value === text) return;
+  input.value = text;
+  grow(input);
+  renderSideSend();
 }
 /** @param {Conversation | null} c @param {Thread | null} thread */
 function switchSideDraft(c, thread) {
@@ -36,7 +42,6 @@ function switchSideDraft(c, thread) {
   }
   const key = sideDraftKeyFor(c, thread);
   if (key === sideDraftAt) return;
-  if (sideDraftAt) storeSideDraft(sideDraftAt, input.value);
   sideDraftAt = key;
   input.value = key ? normalizeDraft(store.drafts?.[key]).text : "";
   grow(input);
@@ -394,8 +399,8 @@ function setupSidePanel() {
   input.addEventListener("input", () => {
     grow(input);
     renderSideSend();
-    // 与正文的输入框一样：写了就落进配置，刷新、关页都不丢；300ms 节流由 saveStoreSoon 负责
-    persistSideDraft();
+    // 只有输入才把字写进草稿；离页直接保存 store，不再拿输入框重写草稿。
+    if (sideDraftScope === bootstrap.store) storeSideDraft(sideDraftAt, input.value);
     saveStoreSoon();
   });
   input.addEventListener("keydown", e => {
@@ -517,6 +522,7 @@ async function removeSideThread() {
   const job = sideJob(thread);
   if (job) haltJob(`side:${thread.id}`, job);
   c.threads = threadsOf(c).filter(t => t !== thread);
+  storeSideDraft(sideDraftKeyFor(c, thread), "");
   markDirty(c.id);
   saveStore();
   renderConversation(false);
@@ -548,7 +554,7 @@ async function sendSide() {
     thread.messages.push(user, assistant);
     thread.updatedAt = now();
     input.value = "";
-    persistSideDraft(); // 寄出了，草稿清掉
+    storeSideDraft(sideDraftKeyFor(c, thread), ""); // 寄出了，草稿清掉
     grow(input);
     saveStore();
     sideFollow = true;

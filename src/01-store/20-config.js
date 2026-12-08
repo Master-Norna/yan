@@ -370,6 +370,7 @@ function adoptConfig(config, savedAt, base = "", { preserveEditor = true } = {})
   store.memory = meta.memory;
   if (live) store.memory.items = store.memory.items.map(item => (item.category === editing ? live : item));
   store.drafts = meta.drafts;
+  syncSideDraftInput();
   if (!profiles().some(p => p.id === store.settings.activeProfileId)) store.settings.activeProfileId = profiles()[0]?.id || "";
   metaRevision = Math.max(metaRevision, savedAt);
   const adopted = JSON.stringify(metaOf());
