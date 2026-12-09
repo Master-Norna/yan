@@ -1198,6 +1198,7 @@ var YAN_EN = {
   新建文件夹: "New folder",
   "新建文件夹…": "New folder…",
   刷新目录: "Refresh folder",
+  "磁盘上的网页已更新；刷新目录可重载": "The page changed on disk. Refresh the folder to reload it.",
   文件夹名称: "Folder name",
   "文件名（如 notes.md、.gitignore）": "File name (e.g. notes.md, .gitignore)",
   重命名: "Rename",

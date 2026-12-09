@@ -209,10 +209,16 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
   try {
     let html,
       diskStamp = "";
+    const liveHtml = !raw && kind === "html" && !!source.file;
     // 有磁盘路径的本机网页都走这一条：浏览器以原件所在目录为基址取相对资源（图、样式、脚本、字体），
     // 不先把 HTML 取出、解析或截断，也不给网页桥接权限。根取这段对话的落脚处（工作区 / 卷宗）或文件所在的那一层；
     // 聊天里内嵌的交互 HTML、附件里的网页没有磁盘路径，仍交给页内的隔离运行时（见 fileViewerBody）。
-    if (!raw && kind === "html" && source.file) {
+    if (liveHtml) {
+      // 网页由 iframe 自己取；父页在创建之前记原件的版本，不把目录条目当成已经显示的版本。
+      if (host === "stage" && draftText == null) {
+        diskStamp = await stampOf(localFileUrl(source.file));
+        if (revision !== viewerRevision) return;
+      }
       const preview = htmlPreviewFile(source.file, host === "stage" ? work.root : "");
       const { id, url } = await bridge(
         "/api/work/html-preview",
@@ -242,13 +248,14 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
     }
     renderEnhancements(stage);
     if (host === "stage" && source.file) {
-      if (draftText == null && diskStamp) viewerDiskVersion = { revision, stamp: diskStamp };
+      if (draftText == null && (diskStamp || liveHtml)) viewerDiskVersion = { revision, stamp: diskStamp, liveHtml };
       workSyncViewerText(source.file, stage);
     }
   } catch (error) {
     if (revision !== viewerRevision) return;
     // 正文没取到时下一次刷新可重试；本机交互网页仍由它自己的刷新策略处理。
-    if (host === "stage" && source.file && draftText == null && (raw || kind !== "html")) viewerDiskVersion = { revision, stamp: "" };
+    if (host === "stage" && source.file && draftText == null && (raw || kind !== "html"))
+      viewerDiskVersion = { revision, stamp: "", liveHtml: false };
     delete stage._workDiffHtml;
     stage.innerHTML = `<div class="file-viewer-empty">${t`未能预览：${escapeHtml(String(error.message || error).slice(0, 120))}`}<br><button type="button" class="outline-btn" data-viewer-download>${t(`下载查看`)}</button></div>`;
   } finally {

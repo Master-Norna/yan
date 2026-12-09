@@ -1115,9 +1115,7 @@ function workResetWorkspace() {
 async function workLoadBranch(path, animate = false) {
   // 刷新时保留上一趟成功的目录快照，直到新结果到齐，避免切面或工具刷新时文件行突然消失。
   const previous = work.branches.get(path),
-    // 本机交互网页仍按新旧目录快照判断；正文另按实际预览版本核对。
     viewing = animate && work.mode === "list" && workViewingTarget(),
-    before = previous?.ready ? new Map(previous.entries.map(entry => [workPathKey(joinFile(path, entry.path)), entry])) : null,
     request = { loading: true, entries: [], dirs: [], truncated: false, error: "", ready: false };
   if (previous?.ready) {
     request.entries = previous.entries;
@@ -1128,17 +1126,11 @@ async function workLoadBranch(path, animate = false) {
   work.branches.set(path, request);
   if (animate) workPaintBranch(path);
   else workPaint();
-  let reload = null;
   try {
     const data = await bridge("/api/archive/list", { root: path, scratch: false, depth: 1, workspace: true }, AbortSignal.timeout(8000));
     if (work.branches.get(path) !== request) return;
     Object.assign(request, { loading: false, entries: data.entries || [], dirs: data.dirs || [], truncated: !!data.truncated });
     request.ready = true;
-    if (before && work.mode === "list") {
-      const now = workViewingTarget(),
-        after = new Map((data.entries || []).map(entry => [workPathKey(joinFile(path, entry.path)), entry]));
-      if (workNativePreview(now) && workReloadWanted(now, before, after, item => workDrafts.has(item))) reload = work.active;
-    }
   } catch (error) {
     if (work.branches.get(path) !== request) return;
     request.loading = false;
@@ -1150,10 +1142,9 @@ async function workLoadBranch(path, animate = false) {
   }
   if (animate && !previous?.ready && work.open && work.mode === "list" && work.expanded.has(path)) workPaintBranch(path);
   else workPaint();
-  if (reload !== null && work.mode === "list" && work.tabs[reload]) void workActivate(reload);
   if (work.creating?.dir === path) workFocusRename();
   if (viewing && workPathKey(parentDir(viewing.own)) === workPathKey(path))
-    await workRefreshDiskPreview(viewing, () => work.branches.get(path) === request);
+    await workRefreshDiskPreview(viewing, () => work.mode === "list" && work.branches.get(path) === request);
 }
 // 仅点开的这一夹开合；后台刷新仍直接画，不让整棵树跟着动。
 function workPaintBranch(path) {
@@ -1313,31 +1304,15 @@ function workPaintOpenDiff() {
   stage.scrollTop = scrollTop;
   if (typeof scrollLeft === "number") stage.scrollLeft = scrollLeft;
 }
-// 本机交互网页在自己的框内读文件，父页拿不到正文版本，仍用目录条目比对。
-function workNativePreview(viewing) {
-  return viewing?.same && !viewing.tab.raw && fileKind(viewing.own).view === "html";
-}
-// 盘上那份变了、又没在编辑：正看着的预览要跟着换，不必重新点一遍文件。
-// 没变的不重读（重读会丢滚动位置）；
-// 有草稿的不动（重读会把光标与就地编辑态一并抹掉）；借看的另一份不在这一层，管不着；
-// diff 页签看的是这一答的改动，与磁盘无关；文件已删的保守留着，预览里留住最后一份。
-/** @param {{ same: boolean, own: string, tab: any } | null} viewing @param {Map<string, any>} before @param {Map<string, any>} after @param {(path: string) => boolean} hasDraft */
-function workReloadWanted(viewing, before, after, hasDraft) {
-  if (!viewing?.same || !viewing.own || viewing.tab?.diff) return false;
-  const key = workPathKey(viewing.own),
-    was = before.get(key),
-    now = after.get(key);
-  if (!was || !now || (was.size === now.size && was.modifiedAt === now.modifiedAt)) return false;
-  return !hasDraft(viewing.own);
-}
-// 正文版本随真正摊开的预览走，不随目录换面、折叠或读取失败丢掉。
-async function workRefreshDiskPreview(viewing, current) {
-  const { tab, own, revision } = viewing;
+// 版本跟着预览，不跟目录快照走。草稿、借看的文件、diff 页签以及已删的文件都不动。
+async function workRefreshDiskPreview(viewing, current, manual = false) {
+  const { tab, own, revision } = viewing,
+    mode = work.mode;
   if (!viewing.same || !relInside(work.root, own)) return;
   const same = () =>
     current() &&
     work.open &&
-    work.mode === "list" &&
+    work.mode === mode &&
     revision === viewerRevision &&
     work.tabs[work.active] === tab &&
     slashed(tab.path) === own &&
@@ -1349,19 +1324,26 @@ async function workRefreshDiskPreview(viewing, current) {
     if (!same()) return;
   }
   const version = viewerDiskVersion;
-  if (version?.revision !== revision) return;
+  if (version?.revision !== revision || (mode !== "list" && !version.liveHtml)) return;
   const latest = await stampOf(localFileUrl(own));
-  if (latest && latest !== version.stamp && same()) void workActivate(work.active);
+  if (!latest || !same()) return;
+  if (version.liveHtml) {
+    // 后台只提示，不丢掉表单等交互状态；人主动刷新时也可重载相对资源，不拿它们作变化判据。
+    if (manual) void workActivate(work.active);
+    else if (version.stamp && latest !== version.stamp) {
+      const hint = $("#fileViewerNote");
+      if (hint) hint.textContent = t("磁盘上的网页已更新；刷新目录可重载");
+    }
+  } else if (latest !== version.stamp) void workActivate(work.active);
 }
 // 一层只要一层（depth: 1）；改动直接查这一答碰过的件。
-async function workRefresh() {
+async function workRefresh(manual = false) {
   workSyncChangeReply();
   if (work.mode === "search") return;
   if (!work.root && work.mode !== "changes") return;
   const rev = ++work.rev,
-    // 捕捉刷新发起时的预览。目录旧快照只给本机交互网页用。
-    viewing = work.mode === "list" ? workViewingTarget() : null,
-    before = workNativePreview(viewing) ? new Map(work.entries.map(entry => [workPathKey(joinFile(work.root, entry.path)), entry])) : null;
+    // 锁定刷新发起时正在看的那一代，不能把随后打开的预览当成刷新目标。
+    viewing = workViewingTarget();
   try {
     if (work.mode === "changes") {
       const files = workChangedFiles(),
@@ -1385,21 +1367,19 @@ async function workRefresh() {
       work.changeFiles = files;
       work.full = true;
       work.error = "";
-      workPaint();
-      workPaintOpenDiff();
-      return;
+    } else {
+      const data = await bridge(
+        "/api/archive/list",
+        { root: work.root, scratch: false, depth: 1, workspace: true },
+        AbortSignal.timeout(8000)
+      );
+      if (rev !== work.rev) return;
+      work.entries = data.entries || [];
+      work.dirs = data.dirs || [];
+      work.truncated = !!data.truncated;
+      work.full = true;
+      work.error = "";
     }
-    const data = await bridge(
-      "/api/archive/list",
-      { root: work.root, scratch: false, depth: 1, workspace: true },
-      AbortSignal.timeout(8000)
-    );
-    if (rev !== work.rev) return;
-    work.entries = data.entries || [];
-    work.dirs = data.dirs || [];
-    work.truncated = !!data.truncated;
-    work.full = true;
-    work.error = "";
   } catch (error) {
     if (rev !== work.rev) return;
     work.entries = [];
@@ -1410,15 +1390,7 @@ async function workRefresh() {
   }
   workPaint();
   workPaintOpenDiff();
-  let checking;
-  if (viewing && rev === work.rev) {
-    if (before) {
-      const now = workViewingTarget(),
-        after = new Map(work.entries.map(entry => [workPathKey(joinFile(work.root, entry.path)), entry]));
-      if (now.same && now.own === viewing.own && workReloadWanted(viewing, before, after, path => workDrafts.has(path)))
-        void workActivate(work.active);
-    } else checking = workRefreshDiskPreview(viewing, () => rev === work.rev);
-  }
+  const checking = workRefreshDiskPreview(viewing, () => rev === work.rev, manual);
   if (work.mode === "list" && rev === work.rev) {
     const paths = [...work.expanded].filter(path => {
       for (let parent = parentDir(path); parent && parent !== work.root; parent = parentDir(parent)) {
@@ -2289,7 +2261,7 @@ function workContextMenu(event) {
       { id: "newfile", label: t("新建文件…"), run: () => workStartCreate(work.root, "file") },
       { id: "newdir", label: t("新建文件夹…"), run: () => workStartCreate(work.root, "dir") },
       '<i class="stage-pop-rule"></i>',
-      { id: "refresh", label: t("刷新目录"), run: () => void workRefresh() },
+      { id: "refresh", label: t("刷新目录"), run: () => void workRefresh(true) },
       { id: "reveal", label: t("在文件管理器中显示"), run: () => void workRevealPath(work.root) },
       { id: "terminal", label: t("在终端中打开"), run: () => workOpenTerminalAt(work.root) }
     ];
@@ -2456,7 +2428,7 @@ function bindWork() {
     const target = /** @type {HTMLElement} */ (event.target),
       newKind = /** @type {HTMLElement|null} */ (target.closest("[data-work-new]"));
     if (newKind) return workStartCreate(workTargetCreateDir(), /** @type {"file"|"dir"} */ (newKind.dataset.workNew));
-    if (target.closest("[data-work-refresh]")) return void workRefresh();
+    if (target.closest("[data-work-refresh]")) return void workRefresh(true);
     const mode = /** @type {HTMLElement|null} */ (target.closest("[data-work-mode]"));
     if (mode) return void workSwitch(/** @type {any} */ (mode.dataset.workMode));
     if (target.closest("[data-work-pick]")) return void workPick();
