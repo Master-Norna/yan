@@ -268,6 +268,29 @@ await evalJs(`document.querySelector("#stageWork [data-work-refresh]").click(); 
 await sleep(800);
 check("盘上没变时刷新不重读", await evalJs(`!!document.querySelector("#keep-mark")`));
 
+// 列目录曾失败，旧条目已经被清掉；仍应以画面中的正文版本为参照。
+const refreshList = () => evalJs(`document.querySelector("#stageWork [data-work-refresh]").click(); true`);
+await evalJs(`(() => {
+  const realFetch = window.fetch;
+  window.fetch = (url, options) => {
+    const endpoint = String(url);
+    if (endpoint === "/api/archive/list" || (endpoint === "/api/bus/send" && JSON.parse(options.body).path === "/api/archive/list")) {
+      window.fetch = realFetch;
+      return Promise.reject(Error("test-work-list-offline"));
+    }
+    return realFetch(url, options);
+  };
+  return true;
+})()`);
+await refreshList();
+await waitFor(`document.querySelector("#workStrips").textContent.includes("test-work-list-offline")`);
+writeFileSync(`${ROOT}/a.md`, "# List recovered\n");
+await refreshList();
+await waitFor(`!!document.querySelector('#workStrips [data-work-file$="/a.md"]')`);
+const recoveredHeading = `document.querySelector("#fileViewerStage h1")?.textContent === "List recovered"`;
+await waitFor(recoveredHeading, 8000).catch(() => {});
+check("目录读取失败后，恢复刷新也会更新打开的正文", await evalJs(recoveredHeading));
+
 // 有未存的草稿：刷新不重读，稿还在（用 .txt 走整篇文本框；.md 进编辑是分块可编辑，不吃 textarea）
 await evalJs(
   `[...document.querySelectorAll("#workStrips [data-work-file]")].find(el => el.dataset.workFile.endsWith("/helper.txt")).click(); true`
