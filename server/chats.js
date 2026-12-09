@@ -134,16 +134,20 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       fs.closeSync(fd);
     }
   }
-  // 目录里这段对话现在那份的时间戳（没有就是 0）。
-  function savedAtOf(home, id) {
-    let latest = 0;
+  // 通常取最大保存时间（没有就是 0）；若只问有没有晚于 after 的版本，找到一份便够，没找到且有读不出的则不能下结论。
+  function savedAtOf(home, id, after = undefined) {
+    let latest = 0,
+      unreadable;
     for (const name of filesFor(home, id))
       try {
         const match = /^\uFEFF?\{"言":"对话","version":\d+,"savedAt":(\d+)/.exec(conversationHead(path.join(home, name)));
         latest = Math.max(latest, match ? Number(match[1]) : readConversationFile(home, name).savedAt);
+        if (after !== undefined && latest > after) return latest;
       } catch (error) {
-        debugWarn(`对话的保存时间读不出（${name}）`, error);
+        if (after === undefined) debugWarn(`对话的保存时间读不出（${name}）`, error);
+        else unreadable ??= error;
       }
+    if (unreadable) throw unreadable;
     return latest;
   }
   function matchesKnown(file, id, stamp) {
@@ -411,16 +415,11 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
     for (const lease of leases.values()) if (now - lease.at <= LEASE_MS) for (const id of lease.ids) ids.add(id);
     return ids.size;
   }
-  // 目录里有没有这段对话（定时到点时认收的那一段还在不在）
+  // 到点时确认收候的对话还在不在。目录或删除记录读不出时让排程重试，不当成已删除。
   function exists(id) {
-    try {
-      const home = chatsHome(),
-        at = Number(readTombstones(home)[id]) || 0;
-      return at ? savedAtOf(home, id) > at : filesFor(home, id).length > 0;
-    } catch (error) {
-      debugWarn("对话是否存在没能确认", error);
-      return false;
-    }
+    const home = chatsHome(),
+      at = Number(readTombstones(home)[id]) || 0;
+    return at ? savedAtOf(home, id, at) > at : filesFor(home, id).length > 0;
   }
   // 清理附件时用当前磁盘上的引用；任一对话读不出来就不做破坏性清理。
   function attachmentRefs() {

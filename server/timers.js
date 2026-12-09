@@ -292,13 +292,16 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
           timers.push(timer);
           continue;
         }
+        let reason = "未能确认对话是否存在";
         try {
-          // 对话已删的不叫，也不再排。
-          const next = known(timer.to) ? post(timer, now) : undefined;
+          // 确认已删才退约；读盘失败和投递失败一样，保留原到点，稍后重试。
+          const exists = known(timer.to);
+          reason = "到点记录未能写成";
+          const next = exists ? post(timer, now) : undefined;
           if (next !== undefined) timers.push({ ...timer, due: next });
           retired.push(timer);
         } catch (error) {
-          retry([timer], `${timer.id} 到点记录未能写成`, error);
+          retry([timer], `${timer.id} ${reason}`, error);
           timers.push(timer);
         }
       }
