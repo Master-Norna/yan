@@ -35,6 +35,7 @@ function setup(root) {
     viewerSource: null,
     viewerRevision: 0,
     viewerDiskVersion: null,
+    viewerPendingLoad: null,
     isShown: () => !!context.viewerSource,
     closeFileViewer: () => (context.viewerSource = null),
     openFileViewer: ref => {
