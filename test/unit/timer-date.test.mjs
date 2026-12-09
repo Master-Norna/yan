@@ -64,3 +64,18 @@ test("after 是秒数，照旧往后推", () => {
   const { due } = timerDue({ after: 90 });
   assert.ok(/** @type {number} */ (due) >= Date.now() + 89000);
 });
+
+test("短钟点落入夏令时缺口时回错，不把 02:30 悄悄约成 03:30", t => {
+  const oldTZ = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  t.after(() => {
+    if (oldTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = oldTZ;
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-03-14T03:00:00Z") }); // 13 日当地 22:00
+  assert.ok("error" in timerDue({ at: "02:30" }), "次日的钟点不存在");
+  t.mock.timers.setTime(new Date("2027-03-14T06:00:00Z").getTime()); // 14 日当地 01:00
+  assert.ok("error" in timerDue({ at: "02:30" }), "当日尚未到那个钟点，但它不存在");
+  t.mock.timers.setTime(new Date("2027-03-14T07:15:00Z").getTime()); // 14 日当地 03:15
+  assert.equal(timerDue({ at: "02:30" }).due, Date.parse("2027-03-15T06:30:00Z"), "过了名义钟点，次日照约");
+});
