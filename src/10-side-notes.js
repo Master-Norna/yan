@@ -7,7 +7,7 @@ let sideIndexFor = null; // 目录页是从哪条消息打开的：目录里「�
 // 同一页切换、刷新重开都从这一本取。正文按对话 id 存，前缀不会撞（对话 id 不含冒号）。
 let sideDraftScope = bootstrap.store,
   sideDraftAt = "",
-  sideDraftSyncRevision = 0;
+  sideDraftRevision = 0;
 /** @param {Conversation | null} c @param {Thread | null} thread */
 function sideDraftKeyFor(c, thread) {
   return c && thread ? `${SIDE_DRAFT_PREFIX}${c.id}:${thread.id}` : "";
@@ -29,7 +29,7 @@ function syncSideDraftInput() {
     text = normalizeDraft(store.drafts?.[sideDraftAt]).text;
   if (!input || input.value === text) return;
   input.value = text;
-  sideDraftSyncRevision++;
+  sideDraftRevision++;
   grow(input);
   renderSideSend();
 }
@@ -46,6 +46,7 @@ function switchSideDraft(c, thread) {
   if (key === sideDraftAt) return;
   sideDraftAt = key;
   input.value = key ? normalizeDraft(store.drafts?.[key]).text : "";
+  sideDraftRevision++;
   grow(input);
 }
 const noteCounts = new Map(); // messageId → 旁注数；参与消息签名，数量变了那条才重画
@@ -546,10 +547,10 @@ async function sendSide() {
   }
   if (quotaBlocked(profile))
     return toast(quotaExhausted(profile) ? t("余墨已尽，请调高上限或更换模型") : t("余墨不足：进行中的对话已占去余量，请稍候"));
-  // 认领期间本页续写的也算上；同步换进来的稿没点过「寄」，留给人再定。
-  const draftRevision = sideDraftSyncRevision;
+  // 认领期间本页续写的也算上；同步或切换换进来的稿没点过「寄」，留给人再定。
+  const draftRevision = sideDraftRevision;
   return withSideTurn(c, thread, () => {
-    if (draftRevision !== sideDraftSyncRevision) return;
+    if (draftRevision !== sideDraftRevision) return;
     const text = input.value.trim();
     if (!text) return;
     /** @type {Message} */
