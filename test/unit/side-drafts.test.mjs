@@ -74,6 +74,98 @@ test("复制迁移后，未收起的旁注可以继续写稿", async () => {
   }
 });
 
+for (const [change, sent, field, draft] of [
+  ["别页换稿", [], "别页新稿", "别页新稿"],
+  ["同步同文", ["原稿"], "", undefined],
+  ["本页续写", ["原稿续写"], "", undefined],
+  ["本页清空", [], "", undefined],
+  ["收起旁注", [], "", "原稿"]
+]) {
+  test(`旁注认领等回执时：${change}`, async () => {
+    const input = Object.assign(new EventTarget(), { value: "", style: {}, scrollHeight: 44 }),
+      key = "thread:c:t",
+      leases = [],
+      streams = [];
+    let allow, arrived;
+    const reply = new Promise(resolve => (allow = resolve)),
+      claimed = new Promise(resolve => (arrived = resolve));
+    const f = load([
+      "sendSide",
+      "closeSidePanel",
+      "adoptConfig",
+      "metaOf",
+      "syncLeases",
+      "document",
+      `setup: (input, request, streams) => {
+        const thread = { id: 't', anchor: { messageId: 'a' }, messages: [] };
+        const c = { id: 'c', workdir: 'E:/work', messages: [{id: 'a'}], threads: [thread] };
+        currentId = c.id;
+        sideThreadId = thread.id;
+        store.conversations = [c];
+        bootstrap.store = sideDraftScope = { root: 'test' };
+        bootstrap.work = { chats: 'test/chats' };
+        const query = document.querySelector;
+        document.querySelector = selector => selector === '#sideInput' ? input : query(selector);
+        bridge = request;
+        activeProfile = () => ({ id: 'p', name: '测试模型' });
+        quotaBlocked = () => false;
+        saveStoreSoon = saveStore = applyAppearance = refreshTrailAppearance = renderHeader = renderHistory = renderQuota = renderSettings = () => {};
+        renderSidePanel = () => {};
+        streamSideReply = (c, thread) => streams.push(thread.messages.at(-2).content);
+        setupSidePanel();
+        switchSideDraft(c, thread);
+        return thread;
+      }`
+    ]);
+    const query = f.document.querySelector;
+    try {
+      const thread = f.setup(
+        input,
+        (path, body) => {
+          assert.equal(path, "/api/chats/lease");
+          leases.push(body);
+          if (!body.claim) return Promise.resolve({ busy: [] });
+          arrived();
+          return reply;
+        },
+        streams
+      );
+      const type = value => {
+        input.value = value;
+        input.dispatchEvent(new Event("input"));
+      };
+      type("原稿");
+      const sending = f.sendSide();
+      await claimed;
+      assert.deepEqual(leases[0].ids, ["c"]);
+      if (change === "别页换稿" || change === "同步同文") {
+        const config = structuredClone(f.metaOf());
+        config.drafts[key].text = change === "别页换稿" ? "别页新稿" : "原稿";
+        f.adoptConfig(config, Date.now());
+        assert.equal(input.value, config.drafts[key].text, "配置已投到眼前的输入框");
+      } else if (change === "收起旁注") f.closeSidePanel();
+      else type(change === "本页清空" ? "" : "原稿续写");
+      allow({ busy: [] });
+      await sending;
+      assert.deepEqual(
+        thread.messages.filter(m => m.role === "user").map(m => m.content),
+        sent,
+        "只寄出本页确认的稿"
+      );
+      assert.deepEqual(streams, sent);
+      assert.equal(input.value, field);
+      assert.equal(f.metaOf().drafts[key]?.text, draft);
+      if (!sent.length) {
+        await f.syncLeases();
+        assert.deepEqual(leases.at(-1).ids, [], "空认领在下次心跳松手");
+        assert.deepEqual(leases.at(-1).scopes, {});
+      }
+    } finally {
+      f.document.querySelector = query;
+    }
+  });
+}
+
 test("旁注草稿落在配置里，写了没寄出、刷新后还回来", () => {
   const input = { value: "", style: {}, scrollHeight: 40 },
     chats = () => [{ id: "a", threads: [{ id: "1" }] }];
