@@ -26,3 +26,16 @@ test("CSV/TSV 序列化按需加引号并转义双引号", () => {
   assert.equal(f.serializeDelimitedCell("a\nb", ","), '"a\nb"');
   assert.equal(f.serializeDelimitedRow(["x\ty", "z"], "\t"), '"x\ty"\tz');
 });
+
+test("CSV/TSV 的单列空记录往返后仍是一条记录，不补出额外列", () => {
+  const f = load(["scanDelimited", "serializeDelimitedCell", "serializeDelimitedRow"]);
+  for (const split of [",", "\t"]) {
+    const empty = f.serializeDelimitedRow([""], split);
+    assert.equal(empty, '""');
+    assert.equal(f.serializeDelimitedRow(["", ""], split), split);
+    for (const newline of ["\n", "\r\n"]) {
+      assert.deepEqual(f.scanDelimited(`a${split}b${newline}${empty}${newline}c`, split).rows, [["a", "b"], [""], ["c"]]);
+      assert.deepEqual(f.scanDelimited(`a${newline}${empty}`, split).rows, [["a"], [""]]);
+    }
+  }
+});

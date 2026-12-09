@@ -51,6 +51,8 @@ writeFileSync(`${ROOT}/重复定义.md`, "[a]: /url\n[a]: /url2\n\n# 原标题\n
 writeFileSync(`${ROOT}/数据表.csv`, '"品名",数量,备注\n藜麦,2,"原备注"\n燕麦,5,普通\n换行,1,"hello\n"\n');
 // 列数不齐的 CSV：表格画面会把短行补齐到等宽，但那只是画面的事，写回时不能长出尾部的空列
 writeFileSync(`${ROOT}/不等宽.csv`, "品名,数量,备注\n香蕉,2\n苹果,1,\n");
+writeFileSync(`${ROOT}/空记录.csv`, "姓名,备注\n甲\n乙,保留\n");
+writeFileSync(`${ROOT}/空记录.tsv`, "姓名\t备注\n甲\n乙\t保留\n");
 // 冲突用：编辑期间由外部改这份原件
 writeFileSync(`${ROOT}/冲突.csv`, "甲,乙\n1,2\n");
 // 在别的页签上点它的保存朱点：冲突的这份不是当前页签，对照页也得出得来
@@ -902,6 +904,50 @@ check(
   const raggedSaved = readFileSync(`${ROOT}/不等宽.csv`, "utf8");
   check("只改一格，不等宽的短行保持原样、不长出尾部空列", raggedSaved === "品名,数量,备注\n香蕉,2\n苹果9,1,\n", raggedSaved);
 
+  // 清空短行唯一的格子，不写成会被跳过的物理空行，也不补出一列。
+  for (const [ext, split] of [
+    ["csv", ","],
+    ["tsv", "\t"]
+  ]) {
+    const name = `空记录.${ext}`;
+    await evalJs(`document.querySelector('[data-work-file$="/${name}"]').click(); true`);
+    await waitFor(
+      `document.querySelector("#fileViewerName").textContent === ${JSON.stringify(name)} && !!document.querySelector("#fileViewerStage .file-viewer-table")`
+    );
+    await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+    const cell = `.work-table-cell[data-row="1"][data-col="0"]`;
+    await waitFor(`document.querySelector(${JSON.stringify(cell)})?.textContent === "甲"`);
+    await evalJs(`(() => {
+      const cell = document.querySelector(${JSON.stringify(cell)});
+      cell.focus();
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const selection = document.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return true;
+    })()`);
+    for (const type of ["rawKeyDown", "keyUp"]) {
+      await send("Input.dispatchKeyEvent", { type, key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+    }
+    await waitFor(
+      `document.querySelector(${JSON.stringify(cell)})?.textContent === "" && !!document.querySelector(".work-tab.on .work-dirty-dot")`
+    );
+    await evalJs(`document.querySelector(".work-tab.on [data-work-save]").click(); true`);
+    await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
+    const saved = readFileSync(`${ROOT}/${name}`, "utf8");
+    check(`${ext}：清空短行，磁盘仍留单列记录`, saved === `姓名${split}备注\n""\n乙${split}保留\n`, JSON.stringify(saved));
+    await evalJs(`document.querySelector(".work-tab.on [data-work-tab-close]").click(); true`);
+    await evalJs(`document.querySelector('[data-work-file$="/${name}"]').click(); true`);
+    await waitFor(
+      `document.querySelector("#fileViewerName").textContent === ${JSON.stringify(name)} && !!document.querySelector("#fileViewerStage .file-viewer-table")`
+    );
+    const reopened = await evalJs(
+      `JSON.stringify([...document.querySelectorAll("#fileViewerStage .file-viewer-table tbody tr")].map(tr => tr.textContent))`
+    );
+    check(`${ext}：重开后空记录还在原位`, reopened === JSON.stringify(["", "乙保留"]), reopened);
+  }
+
   // 原件在编辑期间被外部改过：保存不覆盖，但不能只报一句就没下文——对照两版、复制草稿、弃稿载入新版
   await evalJs(`document.querySelector('[data-work-file$="/冲突.csv"]').click(); true`);
   await waitFor(`!!document.querySelector("#fileViewerStage .file-viewer-table")`);
@@ -1153,7 +1199,7 @@ check(
   await evalJs('document.activeElement.value = ".env.test"; true');
   await keyPress("Enter", "Enter", 13);
   await waitFor(
-    "!!document.querySelector('#workStrips [data-work-file$=\"/.env.test\"]') && !!document.querySelector('#workTabs [data-work-tab]')"
+    "!!document.querySelector('#workStrips [data-work-file$=\"/.env.test\"]') && document.querySelector('.work-tab.on')?.textContent.includes('.env.test')"
   );
   check(
     "顶栏新建点文件写盘并自动打开页签",

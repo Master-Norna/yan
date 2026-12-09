@@ -1023,6 +1023,7 @@ function serializeDelimitedCell(value, split) {
   return text.includes(split) || /["\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 function serializeDelimitedRow(row, split) {
+  if (row.length === 1 && String(row[0] ?? "") === "") return '""';
   return row.map(cell => serializeDelimitedCell(cell, split)).join(split);
 }
 /** @param {boolean} [stop] 点的是 ×：摊着的若是正放的那一曲，一并停下；别的关法只收起，正放着的挂上顶栏接着放 */
