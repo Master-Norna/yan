@@ -99,7 +99,9 @@ var YAN_EN = {
   附件存储不可用: "Attachment storage unavailable",
   旧答派出的帮手已停下: "Subagents started by the old reply were stopped",
   "这一版派出的帮手还在做，做完再切": "Subagents from this version are still running. Switch when they finish",
-  这一版挂着的后台与定时已随切换收掉了: "Background jobs and timers on this version were stopped by the switch",
+  已请求停止这一版挂着的后台与定时: "Requested that background jobs and timers on this version stop",
+  "未能确认旧版定时 {0} 已撤回，可能仍在排程":
+    "Could not confirm cancellation of timer {0} from the previous version. It may still be scheduled.",
   上一个版本: "Previous version",
   下一个版本: "Next version",
 

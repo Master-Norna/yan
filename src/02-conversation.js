@@ -84,7 +84,7 @@ function switchBranch(c, index, step) {
   editingMessageId = null;
   saveStore();
   renderConversation(false);
-  if (released) toast(t("这一版挂着的后台与定时已随切换收掉了"));
+  if (released) toast(t("已请求停止这一版挂着的后台与定时"));
   // 面板里开着的旁注若注在被换下去的那几条上，退回目录（那里只列眼前这条路上的）
   if (sidePanelOpen()) renderSidePanel();
   // 切换后让这一条留在原来的位置，视线不用重新找

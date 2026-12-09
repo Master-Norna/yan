@@ -305,17 +305,57 @@ function rewatchBackground(ids = null) {
     settleBackgroundReports(conversation);
   }
 }
+// 撤约在途只压住投递，不是已撤的凭据。按步骤认：跟读可以换掉对话对象。
+const retiringTimers = new Map();
+const timerRetirementKey = (to, step) => JSON.stringify([to, step]);
+/** @param {string} to @param {string} [step] */
+function timerRetiring(to, step) {
+  const retirement = step && retiringTimers.get(timerRetirementKey(to, step));
+  return !!retirement && retirement.scope === bootstrap.store;
+}
+/** @param {Conversation} conversation @param {Message} message @param {Step} step */
+async function cancelRetiredTimer(conversation, message, step) {
+  const scope = bootstrap.store,
+    id = step.timer.id,
+    to = conversation.id,
+    key = timerRetirementKey(to, step.id);
+  if (timerRetiring(to, step.id)) return;
+  const retirement = { scope },
+    target = timerCancelTarget(to, step.id, step.timer);
+  retiringTimers.set(key, retirement);
+  try {
+    // 同一步的约即使回执丢过，按步骤再撤也安全；短号在同段对话里也可能被重用。
+    for (const wait of [0, 350, 1000]) {
+      if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+      if (bootstrap.store !== scope) return;
+      try {
+        const result = await storeBridge("/api/timer/cancel", target, AbortSignal.timeout(5000));
+        if (bootstrap.store !== scope) return;
+        if (typeof result?.found !== "boolean") continue;
+        // found:false 也表示这一步已无活约（例如上一趟写成、回话没到）。
+        // 对话可能已删或让别页换了对象，别把旧副本写回去。版本换下后仍保留的，才记回那一答。
+        if (store.conversations.includes(conversation) && !remoteBusy.has(to) && everyMessage(conversation).includes(message)) {
+          markDirty(to);
+          settleTimer(step, "stopped", message);
+        }
+        return;
+      } catch {}
+    }
+    if (bootstrap.store === scope) toast(t`未能确认旧版定时 ${id} 已撤回，可能仍在排程`, 8000);
+  } finally {
+    if (retiringTimers.get(key) === retirement) retiringTimers.delete(key);
+  }
+}
 // 候随它所属的那几答收口——重答改问、切版本、删对话都经这里，不各写一份：挂它的那一步没了，到时也无处可报，
 // 后台指令连进程收掉（不然成了占着端口的孤儿，新的一版再起同一个服务就撞上），约好的时刻取消。按「止」不经这里（见 haltConversation）
 /** @param {Conversation} conversation @param {Message[]} messages */
-/** @param {Conversation} conversation @param {Message[]} messages @returns {number} 收掉了几条（后台与定时合计） */
+/** @param {Conversation} conversation @param {Message[]} messages @returns {number} 发起停止的条数（后台与定时合计） */
 function releaseBackground(conversation, messages) {
   let released = 0;
   for (const message of messages)
     for (const step of allSteps(message)) {
       if (step.timer?.state === "waiting") {
-        settleTimer(step, "stopped", message);
-        void storeBridge("/api/timer/cancel", timerCancelTarget(conversation.id, step.id, step.timer)).catch(() => {});
+        void cancelRetiredTimer(conversation, message, step);
         released += 1;
       }
       if (step.bg?.state !== "running") continue;

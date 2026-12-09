@@ -210,6 +210,7 @@ async function reconcileTimers() {
   const live = new Map(timers.map(timer => [timer.id, timer])),
     history = new Map();
   for (const { c, m, step } of steps) {
+    if (timerRetiring(c.id, step.id)) continue;
     const timer = live.get(step.timer.id);
     if (timer?.to === c.id && (timer.step ? timer.step === step.id : timerStepOf(c, timer) === step)) {
       if (timer.due !== step.timer.due) step.timer.due = timer.due;

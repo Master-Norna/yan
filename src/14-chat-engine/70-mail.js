@@ -7,10 +7,15 @@
 // relay 是那一项的画法（谁回来了），不给就按帮手画
 /** @type {Map<string, Array<{ report: string, step: Step, profile: Profile|null, relay?: any }>>} */
 const mailbags = new Map();
-// 挂这一项的步骤还在眼前这一条路上吗（按 id 认：别处写过这段，store 里已换了对象，旧闭包仍指向同一步）
-/** @param {Conversation} conversation @param {Step} [step] */
-function stepInPath(conversation, step) {
-  return !step || conversation.messages.some(message => allSteps(message).some(item => item.id === step.id));
+// 挂这一项的步骤还在眼前这一条路上吗（按 id 认：别处写过这段，store 里已换了对象，旧闭包仍指向同一步）。
+// 撤约在途或已撤的定时不往本页送，即使人又切回旧版。
+/** @param {Conversation} conversation @param {string} [stepId] */
+function stepInPath(conversation, stepId, timer = false) {
+  if (!stepId) return !timer;
+  if (timer && timerRetiring(conversation.id, stepId)) return false;
+  return conversation.messages.some(message =>
+    allSteps(message).some(step => step.id === stepId && (!timer || step.timer?.state !== "stopped"))
+  );
 }
 /** @param {Conversation} conversation */
 function mailReport(conversation, item) {
@@ -22,7 +27,7 @@ function mailReport(conversation, item) {
   if (item.step?.scope) return void mailHelper(conversation, item.step.scope, item);
   // 挂它的那一步已不在眼前这一条路上（切了版本、重答把那一答换下）：结果是另一版的，不往这一版里送。
   // 这一段已不在 store 里（删了、目录正重读）时不比——没有「眼前这一条路」可比，照旧寄给手里这份
-  if (live && !stepInPath(live, item.step)) return;
+  if (live && !stepInPath(live, item.step?.id, item.relay?.kind === "timer")) return;
   const job = requestJob(conversation.id);
   const bag = mailbags.get(conversation.id);
   const delivery = item.relay?.delivery;
@@ -146,7 +151,7 @@ async function wakeWithReports(conversation, items) {
   const seenDeliveries = new Set();
   items = items.filter(item => {
     const delivery = item.relay?.delivery;
-    if (!stepInPath(conversation, item.step)) return false;
+    if (!stepInPath(conversation, item.step?.id, item.relay?.kind === "timer")) return false;
     if (!delivery) return true;
     if (
       seenDeliveries.has(delivery) ||
@@ -202,7 +207,7 @@ function takeHeldReports(conversation, job) {
   delete conversation.heldReports;
   const onPath = new Set(conversation.messages.flatMap(message => (message.steps || []).map(step => step.id)));
   return held
-    .filter(item => onPath.has(item.relay.step))
+    .filter(item => (item.relay.kind === "timer" ? stepInPath(conversation, item.relay.step, true) : onPath.has(item.relay.step)))
     .map(item => {
       deliverInline(conversation, job, item);
       return job.queue.at(-1);
