@@ -874,8 +874,10 @@ async function workStaleExit(tab, draft) {
   }
   if (answer !== true) return;
   const from = work.tabs[work.active],
-    navigation = workTabNavigation;
-  const stayed = () => workTabNavigation === navigation && work.tabs[work.active] === from;
+    navigation = workTabNavigation,
+    revision = viewerRevision;
+  // 同签内借看别件也换了画面，不一定经过 workActivate。
+  const stayed = () => workTabNavigation === navigation && viewerRevision === revision && work.tabs[work.active] === from;
   let disk;
   try {
     disk = await bridge("/api/work/read", { ...draft.scope, editor: true }, AbortSignal.timeout(8000));

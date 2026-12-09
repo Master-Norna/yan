@@ -11,6 +11,7 @@ function comparison() {
     "workDrafts",
     "workStaleExit",
     "workActivate",
+    "openFileViewer",
     "setup: (read, show) => { askConfirm = async () => true; bridge = read; workRememberPosition = workPaint = workRenderEditor = () => {}; workShowEditorFrame = show; }"
   ]);
   const tabs = ["a.txt", "b.txt", "c.txt"].map(path => ({ path }));
@@ -29,6 +30,7 @@ function comparison() {
   return {
     active: () => f.work.tabs[f.work.active],
     activate: f.workActivate,
+    borrow: () => f.openFileViewer({ file: "linked.txt" }, "", null, "stage"),
     tabs,
     frames,
     compare: () => f.workStaleExit(tabs[0], draft),
@@ -64,6 +66,18 @@ test("switching away and back invalidates comparison even when the original tab 
   await f.started;
   f.activate(2);
   f.activate(1);
+  f.finish();
+  await pending;
+  assert.equal(f.active(), f.tabs[1]);
+  assert.deepEqual(f.frames, []);
+});
+
+test("late comparison does not replace a linked file opened within the same tab", async () => {
+  const f = comparison(),
+    pending = f.compare();
+  await f.started;
+  await f.borrow();
+  assert.equal(f.active(), f.tabs[1], "borrowing a linked file keeps the current tab selected");
   f.finish();
   await pending;
   assert.equal(f.active(), f.tabs[1]);
