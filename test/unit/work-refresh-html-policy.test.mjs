@@ -2,13 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./harness.mjs";
 
-async function setup(t, { nested = false, raw = false, listed = true } = {}) {
+async function setup(t, { nested = false, raw = false, listed = true, preview = null } = {}) {
   const f = load([
     "work",
     "workRefresh",
     "workSwitch",
     "workDrafts",
-    `init: function (path, raw, entries, calls, list) {
+    `init: function (path, raw, entries, calls, list, preview) {
   const tab = { path, raw },
     stage = { querySelector: () => null },
     note = { textContent: "", set innerHTML(value) { this.textContent = value; } };
@@ -28,7 +28,10 @@ async function setup(t, { nested = false, raw = false, listed = true } = {}) {
   const query = document.querySelector;
   document.querySelector = selector => selector === "#fileViewerStage" ? stage : selector === "#fileViewerStage [data-work-html-preview]" ? frame : selector === "#fileViewerStage .file-viewer-note" ? null : selector === "#fileViewerNote" ? note : query(selector);
   bridge = async (route, body) => {
-    if (route === "/api/work/html-preview") return { id: "preview", url: "http://localhost:9876/demo.html" };
+    if (route === "/api/work/html-preview") {
+      await preview?.();
+      return { id: "preview", url: "http://localhost:9876/demo.html" };
+    }
     calls.lists.push(body.root);
     return list(body.root);
   };
@@ -37,32 +40,47 @@ async function setup(t, { nested = false, raw = false, listed = true } = {}) {
     calls.reloads.push(index);
     return calls.opening = open();
   };
-  return { open, note, frame: () => frame, reset: () => { document.querySelector = query; } };
+  return {
+    open, note, frame: () => frame,
+    paint: fn => { workPaint = fn; },
+    reset: () => { document.querySelector = query; }
+  };
 }`
   ]);
   const dir = nested ? "C:/project/sub" : "C:/project",
     path = dir + "/demo.html",
-    calls = { lists: [], reloads: [] },
+    calls = { lists: [], heads: [], reloads: [] },
     entries = [{ path: "demo.html", size: 2, modifiedAt: "before" }];
   let stamp = 'W/"2-1000"',
     listingFails = false;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     assert.equal(new URL(url, "http://localhost").searchParams.get("file"), path, "只查 HTML 本件的版本");
+    if (options.method === "HEAD") calls.heads.push(path);
     if (!stamp) return new Response(null, { status: 404 });
     return new Response(options.method === "HEAD" ? null : "ok", { headers: { etag: stamp } });
   });
-  const io = f.init(path, raw, listed && !nested ? entries : [], calls, root => {
-    if (listingFails) throw Error("directory listing unavailable");
-    // 目录显示的大小与时间不变：本件的版本由原件接口给出，不由列表推断。
-    return { entries: root === dir && stamp ? entries : [] };
-  });
+  const io = f.init(
+    path,
+    raw,
+    listed && !nested ? entries : [],
+    calls,
+    root => {
+      if (listingFails) throw Error("directory listing unavailable");
+      // 目录显示的大小与时间不变：本件的版本由原件接口给出，不由列表推断。
+      return { entries: root === dir && stamp ? entries : [] };
+    },
+    preview
+  );
   t.after(io.reset);
-  await io.open();
+  const opening = io.open();
+  if (!preview) await opening;
   return {
     ...f,
     ...io,
     path,
+    dir,
     calls,
+    opening,
     change: () => (stamp = 'W/"2-1001"'),
     remove: () => (stamp = ""),
     failList: value => (listingFails = value)
@@ -107,6 +125,46 @@ for (const [label, scenario] of [
       );
   });
 }
+
+test("根列表与展开的子目录一同刷新时，只查一次预览原件", async t => {
+  const f = await setup(t, { nested: true });
+  f.work.expanded.add(f.dir);
+  assert.deepEqual(f.calls.heads.splice(0), [f.path], "装框前只取一次初始版本");
+  f.change();
+  await f.workRefresh();
+  assert.deepEqual(f.calls.lists, [f.work.root, f.dir]);
+  assert.deepEqual(f.calls.heads, [f.path]);
+  assert.deepEqual(f.calls.reloads, []);
+  assert.match(f.note.textContent, /刷新目录/);
+});
+
+test("刷新先画完目录时，等同一代网页装上后仅提示更新", async t => {
+  const starting = Promise.withResolvers(),
+    preview = Promise.withResolvers(),
+    painted = Promise.withResolvers();
+  const f = await setup(t, {
+    preview: () => {
+      starting.resolve();
+      return preview.promise;
+    }
+  });
+  await starting.promise;
+  f.paint(painted.resolve);
+  f.change();
+  const refresh = f.workRefresh();
+  await painted.promise;
+  assert.equal(f.frame(), null);
+  assert.deepEqual(f.calls.heads.splice(0), [f.path], "只有装框前的版本查询");
+  preview.resolve();
+  await f.opening;
+  const frame = f.frame();
+  assert.ok(frame);
+  await refresh;
+  assert.equal(f.frame(), frame);
+  assert.deepEqual(f.calls.heads, [f.path]);
+  assert.deepEqual(f.calls.reloads, []);
+  assert.match(f.note.textContent, /刷新目录/);
+});
 
 test("改动面清掉目录快照后，后台仍可提示，主动刷新可重载", async t => {
   const f = await setup(t);

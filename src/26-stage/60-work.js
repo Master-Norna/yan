@@ -1306,16 +1306,25 @@ function workPaintOpenDiff() {
 }
 // 版本跟着预览，不跟目录快照走。草稿、借看的文件、diff 页签以及已删的文件都不动。
 async function workRefreshDiskPreview(viewing, current, manual = false) {
-  const { tab, own, version } = viewing;
-  if (!viewing.same || !version || !relInside(work.root, own)) return;
+  const { tab, own, revision } = viewing,
+    mode = work.mode;
+  if (!viewing.same || !relInside(work.root, own)) return;
   const same = () =>
     current() &&
     work.open &&
-    (work.mode === "list" || (version.liveHtml && work.mode === "changes")) &&
+    work.mode === mode &&
+    revision === viewerRevision &&
     work.tabs[work.active] === tab &&
-    workViewingTarget().version === version &&
+    slashed(tab.path) === own &&
+    workViewingTarget().same &&
     !workDrafts.has(own);
   if (!same()) return;
+  if (viewerPendingLoad?.revision === revision) {
+    await viewerPendingLoad.settled;
+    if (!same()) return;
+  }
+  const version = viewerDiskVersion;
+  if (version?.revision !== revision || (mode !== "list" && !version.liveHtml)) return;
   const latest = await stampOf(localFileUrl(own));
   if (!latest || !same()) return;
   if (version.liveHtml) {
@@ -1333,7 +1342,8 @@ async function workRefresh(manual = false) {
   if (work.mode === "search") return;
   if (!work.root && work.mode !== "changes") return;
   const rev = ++work.rev,
-    checking = workRefreshDiskPreview(workViewingTarget(), () => rev === work.rev, manual);
+    // 锁定刷新发起时正在看的那一代，不能把随后打开的预览当成刷新目标。
+    viewing = workViewingTarget();
   try {
     if (work.mode === "changes") {
       const files = workChangedFiles(),
@@ -1357,21 +1367,19 @@ async function workRefresh(manual = false) {
       work.changeFiles = files;
       work.full = true;
       work.error = "";
-      workPaint();
-      workPaintOpenDiff();
-      return checking;
+    } else {
+      const data = await bridge(
+        "/api/archive/list",
+        { root: work.root, scratch: false, depth: 1, workspace: true },
+        AbortSignal.timeout(8000)
+      );
+      if (rev !== work.rev) return;
+      work.entries = data.entries || [];
+      work.dirs = data.dirs || [];
+      work.truncated = !!data.truncated;
+      work.full = true;
+      work.error = "";
     }
-    const data = await bridge(
-      "/api/archive/list",
-      { root: work.root, scratch: false, depth: 1, workspace: true },
-      AbortSignal.timeout(8000)
-    );
-    if (rev !== work.rev) return;
-    work.entries = data.entries || [];
-    work.dirs = data.dirs || [];
-    work.truncated = !!data.truncated;
-    work.full = true;
-    work.error = "";
   } catch (error) {
     if (rev !== work.rev) return;
     work.entries = [];
@@ -1382,6 +1390,7 @@ async function workRefresh(manual = false) {
   }
   workPaint();
   workPaintOpenDiff();
+  const checking = workRefreshDiskPreview(viewing, () => rev === work.rev, manual);
   if (work.mode === "list" && rev === work.rev) {
     const paths = [...work.expanded].filter(path => {
       for (let parent = parentDir(path); parent && parent !== work.root; parent = parentDir(parent)) {
@@ -1669,8 +1678,7 @@ function workViewingTarget() {
     // diff 页签看的是这一答的改动，没有「本份文件」；此时若从预览里又点开一份，照样算借看
     own = tab && !tab.diff ? slashed(tab.path) : "",
     same = !!file && !!own && workPathKey(file) === workPathKey(own);
-  const version = same && viewerDiskVersion?.revision === viewerRevision ? viewerDiskVersion : null;
-  return { tab, file, own, same, version, borrowed: file && !same ? file : "" };
+  return { tab, file, own, same, revision: viewerRevision, borrowed: file && !same ? file : "" };
 }
 function workPaintTabs() {
   const tabs = $("#workTabs"),

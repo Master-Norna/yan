@@ -24,6 +24,8 @@ async function fixture(path = "C:/work/note.md") {
       return {
         fetch: fn => { bridge = fn; },
         stamp: fn => { stampOf = fn; },
+        body: fn => { fileViewerBody = fn; },
+        paint: fn => { workPaint = fn; },
         draft: () => workDrafts.set(path, { text: "unsaved" }),
         select: id => { work.active = id; }
       };
@@ -79,6 +81,66 @@ test("校对正文版本时切换页签，不让迟到回执重新打开旧签",
   await refresh;
   assert.deepEqual(f.reloads, []);
 });
+
+async function refreshDuringLoad() {
+  const f = await fixture(),
+    body = Promise.withResolvers(),
+    reading = Promise.withResolvers(),
+    listing = Promise.withResolvers(),
+    painted = Promise.withResolvers();
+  f.io.body(() => {
+    reading.resolve();
+    return body.promise;
+  });
+  f.io.fetch(() => listing.promise);
+  f.io.paint(painted.resolve);
+  const path = f.work.tabs[0].path,
+    open = () => f.openFileViewer({ file: path }, "", null, "stage"),
+    opening = open(),
+    checks = [];
+  await reading.promise;
+  f.io.stamp(async url => {
+    checks.push(url);
+    return f.changed;
+  });
+  const refresh = f.workRefresh();
+  return { ...f, body, listing, painted, open, opening, refresh, checks };
+}
+
+for (const bodyFirst of [true, false]) {
+  test(`刷新发起时仍在取正文，${bodyFirst ? "正文先到" : "目录先到"}也要核对装上的版本`, async () => {
+    const f = await refreshDuringLoad();
+    if (bodyFirst) {
+      f.body.resolve("<p>先前取出的旧正文</p>");
+      await f.opening;
+    }
+    f.listing.resolve({ entries: [] });
+    await f.painted.promise;
+    if (!bodyFirst) {
+      assert.equal(f.checks.length, 0, "正文没装上时不核对盘上版本");
+      f.body.resolve("<p>先前取出的旧正文</p>");
+    }
+    await Promise.all([f.opening, f.refresh]);
+    assert.deepEqual(f.reloads, [0]);
+    assert.equal(f.checks.length, 1);
+  });
+}
+
+for (const reopen of [true, false]) {
+  test(`等候正文时${reopen ? "重新打开同一页签" : "有了草稿"}，旧刷新不得重读`, async () => {
+    const f = await refreshDuringLoad();
+    f.listing.resolve({ entries: [] });
+    await f.painted.promise;
+    if (reopen) {
+      f.io.body(async () => "<p>新一代预览</p>");
+      await f.open();
+    } else f.io.draft();
+    f.body.resolve("<p>先前取出的旧正文</p>");
+    await Promise.all([f.opening, f.refresh]);
+    assert.deepEqual(f.reloads, []);
+    assert.equal(f.checks.length, 0);
+  });
+}
 
 // HEAD 与 GET 之间同大小写回时，最终记号必须跟正文回包走。
 test("正文的 Range 响应 ETag 覆盖此前的 HEAD", async t => {

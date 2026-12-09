@@ -7,6 +7,7 @@
 let viewerRevision = 0,
   viewerSource = null,
   viewerDiskVersion = null,
+  viewerPendingLoad = null,
   viewerReturnFocus = null,
   viewerObjectUrls = [],
   viewerHtmlPreview = "";
@@ -197,6 +198,14 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
   stage.innerHTML = `<div class="file-viewer-empty">${t(`正在取出…`)}</div>`;
   if (host !== "stage") $("#fileViewerClose").focus();
   else if (fromViewer) stage.focus({ preventScroll: true });
+  // 目录先回包时可等这一代预览收尾，再取真正装上的版本。
+  let settle = /** @type {(() => void) | null} */ (null);
+  if (host === "stage" && source.file && draftText == null) {
+    const settled = new Promise(resolve => {
+      settle = () => resolve(undefined);
+    });
+    viewerPendingLoad = { revision, settled };
+  }
   try {
     let html,
       diskStamp = "";
@@ -249,6 +258,9 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
       viewerDiskVersion = { revision, stamp: "", liveHtml: false };
     delete stage._workDiffHtml;
     stage.innerHTML = `<div class="file-viewer-empty">${t`未能预览：${escapeHtml(String(error.message || error).slice(0, 120))}`}<br><button type="button" class="outline-btn" data-viewer-download>${t(`下载查看`)}</button></div>`;
+  } finally {
+    if (viewerPendingLoad?.revision === revision) viewerPendingLoad = null;
+    settle?.();
   }
 }
 // 认不得、或只抽得出结构的文件：交给 Windows 的默认程序打开原件（卷宗与落了盘的附件都走桥接），不逐类去补预览
