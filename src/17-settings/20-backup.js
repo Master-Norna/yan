@@ -39,14 +39,17 @@ async function exportData(includeFiles) {
     // 拼成一个大字符串会超出浏览器的字符串上限、点了没反应——一件一件接进 Blob，内存里只过一件
     toast(t("正在收拢附件原件…"));
     blob = new Blob([`${JSON.stringify(safeStore, whole).slice(0, -1)},"attachments":[`], { type: "application/json" });
-    const ids = [...attachmentKeepIds()];
-    for (const id of ids) {
+    // 清单和缺件名与写入备份的引用同取一份副本。cold 记号不入备份；已取回的附件随行迹步骤计入。
+    const names = new Map();
+    for (const refs of [conversationAttachments(safeStore.conversations, { includeCold: false }), draftAttachments(safeStore.drafts)])
+      for (const file of refs) if (file?.id && !names.get(file.id)) names.set(file.id, ("name" in file && file.name) || "");
+    for (const [id, name] of names) {
       if (!sameRoot()) return toast(t("存储位置已变化，请刷新页面后重试"));
       const record = await getAttachment(id).catch(() => null);
       if (!sameRoot()) return toast(t("存储位置已变化，请刷新页面后重试"));
       if (!record) {
         // 取不到的原件照样略过，但要照实说：不能让人以为备份是完整的（与冷行迹取不回来时的提示同一个原则）
-        missing.push(attachmentNameOf(id));
+        missing.push(name || id);
         continue;
       }
       blob = new Blob([blob, files ? "," : "", JSON.stringify(record)], { type: "application/json" });
@@ -64,13 +67,6 @@ async function exportData(includeFiles) {
     parts.push(t`${missing.length} 件附件原件未能取到：${missing.slice(0, 3).join("、")}${missing.length > 3 ? "…" : ""}`);
   if (unwarmed) parts.push(t`${unwarmed} 答另存的行迹没能取回，备份里缺它们的思绪与帮手经过`);
   toast(parts.join(t("；")), parts.length > 1 ? 8000 : undefined);
-}
-// 附件 id 对应的名字：导出时点出哪几件没带上
-/** @param {string} id */
-function attachmentNameOf(id) {
-  for (const message of store.conversations.flatMap(everyMessage))
-    for (const attachment of message.attachments || []) if (attachment.id === id) return attachment.name || id;
-  return id;
 }
 // 大备份里附件数组的读法：从 `,"attachments":[` 之后逐字节走，花括号配平了才解码并交出一件。
 // 走到末尾还要核对确实收了口：数组的 `]`、顶层的 `}` 都在，其后只有空白。复制、下载断在中途的备份不能当完整的，

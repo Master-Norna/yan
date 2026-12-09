@@ -228,15 +228,18 @@ async function deleteAttachment(id) {
 }
 // 消息上的、行迹步骤上的（补言带的附件、工具交回的画面），以及已另存行迹所记的原件。
 /** @param {Message[]} messages */
-function* messageAttachments(messages) {
+function* messageAttachments(messages, { includeCold = true } = {}) {
   for (const message of messages) {
     yield* message.attachments || [];
     for (const step of allSteps(message)) yield* step.attachments || [];
-    yield* coldFiles(message);
+    if (includeCold) yield* coldFiles(message);
   }
 }
-function* conversationAttachments() {
-  for (const c of store.conversations) yield* messageAttachments(everyMessage(c));
+function* conversationAttachments(conversations = store.conversations, { includeCold = true } = {}) {
+  for (const c of conversations) yield* messageAttachments(everyMessage(c), { includeCold });
+}
+function* draftAttachments(drafts = store.drafts) {
+  for (const draft of Object.values(drafts || {})) yield* draft?.attachments || [];
 }
 function attachmentIds(messages = []) {
   return Array.from(messageAttachments(messages), file => file?.id).filter(Boolean);
@@ -268,7 +271,7 @@ function attachmentKeepIds() {
     if (file?.id) ids.add(file.id);
   };
   for (const file of conversationAttachments()) add(file);
-  for (const value of Object.values(store.drafts || {})) value?.attachments?.forEach(add);
+  for (const file of draftAttachments()) add(file);
   pendingAttachments.forEach(add);
   return ids;
 }
@@ -278,7 +281,7 @@ function usedAttachmentBytes() {
   const count = file => {
     if (file?.id && !seen.has(file.id)) seen.set(file.id, Number(file.size || 0));
   };
-  for (const value of Object.values(store.drafts || {})) value?.attachments?.forEach(count);
+  for (const file of draftAttachments()) count(file);
   for (const file of conversationAttachments()) count(file);
   return [...seen.values()].reduce((a, b) => a + b, 0);
 }
