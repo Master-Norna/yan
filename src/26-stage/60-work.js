@@ -1332,17 +1332,24 @@ function workReloadWanted(viewing, before, after, hasDraft) {
 }
 // 正文版本随真正摊开的预览走，不随目录换面、折叠或读取失败丢掉。
 async function workRefreshDiskPreview(viewing, current) {
-  const { tab, own, version } = viewing;
-  if (!viewing.same || !version || !relInside(work.root, own)) return;
+  const { tab, own, revision } = viewing;
+  if (!viewing.same || !relInside(work.root, own)) return;
   const same = () =>
     current() &&
     work.open &&
     work.mode === "list" &&
-    version.revision === viewerRevision &&
+    revision === viewerRevision &&
     work.tabs[work.active] === tab &&
+    slashed(tab.path) === own &&
     workViewingTarget().same &&
     !workDrafts.has(own);
   if (!same()) return;
+  if (viewerPendingLoad?.revision === revision) {
+    await viewerPendingLoad.settled;
+    if (!same()) return;
+  }
+  const version = viewerDiskVersion;
+  if (version?.revision !== revision) return;
   const latest = await stampOf(localFileUrl(own));
   if (latest && latest !== version.stamp && same()) void workActivate(work.active);
 }
@@ -1699,8 +1706,7 @@ function workViewingTarget() {
     // diff 页签看的是这一答的改动，没有「本份文件」；此时若从预览里又点开一份，照样算借看
     own = tab && !tab.diff ? slashed(tab.path) : "",
     same = !!file && !!own && workPathKey(file) === workPathKey(own);
-  const version = same && viewerDiskVersion?.revision === viewerRevision ? viewerDiskVersion : null;
-  return { tab, file, own, same, version, borrowed: file && !same ? file : "" };
+  return { tab, file, own, same, revision: viewerRevision, borrowed: file && !same ? file : "" };
 }
 function workPaintTabs() {
   const tabs = $("#workTabs"),
