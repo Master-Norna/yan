@@ -315,8 +315,7 @@ function releaseBackground(conversation, messages) {
     for (const step of allSteps(message)) {
       if (step.timer?.state === "waiting") {
         settleTimer(step, "stopped", message);
-        // 与设约的回执丢失时一样按步骤撤。短号可能已被同一对话的另一约重用，不能作后备。
-        void storeBridge("/api/timer/cancel", { to: conversation.id, step: step.id }).catch(() => {});
+        void storeBridge("/api/timer/cancel", timerCancelTarget(conversation.id, step.id, step.timer)).catch(() => {});
         released += 1;
       }
       if (step.bg?.state !== "running") continue;

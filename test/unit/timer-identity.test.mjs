@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
+import { once } from "node:events";
 import { createRequire } from "node:module";
 import { load } from "./harness.mjs";
 
@@ -144,4 +146,101 @@ test("开页对无步骤的老约，不把下一回时刻写到发约时间不�
   await reconcileTimers();
   assert.equal(old.timer.due, when);
   assert.equal(old.timer.state, "missing");
+});
+
+async function serveBook(t, timers) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "yan-timer-identity-"));
+  fs.writeFileSync(path.join(home, "约.json"), JSON.stringify({ seq: 10, timers }));
+  const { routes } = createTimers({ home: () => home, known: () => true });
+  const server = http.createServer((req, res) => routes[`POST ${req.url}`](req, res)).listen(0, "127.0.0.1");
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  await once(server, "listening");
+  return async (route, body) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}${route}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000)
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+}
+
+const oldTimer = (fields = {}) => ({ id: "t1", to: "chat", note: "旧约", due: when, every: 60000, created: 1, ...fields });
+
+test("真实到点并认领的无步骤约带发约时间，不借同号旧步骤叫醒", async t => {
+  const timer = oldTimer({ due: Date.now() - 1, every: undefined }),
+    post = await serveBook(t, [timer]),
+    {
+      fired: [offered]
+    } = await post("/api/timer/wait", {}),
+    {
+      fired: [taken]
+    } = await post("/api/timer/take", { ids: [offered.id] });
+  const reused = step("reused");
+  reused.timer.created = timer.created + 1;
+  const wrong = page(chat(reused));
+  wrong.deliverTimer(taken);
+  assert.equal(wrong.mail.length, 0, "同一短号不足以认领不同时间设下的约");
+  assert.equal(reused.timer.state, "waiting");
+
+  const original = step("original");
+  original.timer.created = timer.created;
+  const right = page(chat(original));
+  right.deliverTimer(taken);
+  assert.deepEqual([offered.timer.created, taken.timer.created], [timer.created, timer.created]);
+  assert.equal(right.mail[0]?.relay.step, original.id);
+  assert.equal(original.timer.state, "done");
+});
+
+test("换下旧答能自动撤掉无步骤周期约留下的下一回，不碰另一条约及已投递记录", async t => {
+  const legacy = oldTimer({ step: "", due: Date.now() - 1 }),
+    other = oldTimer({ id: "t2", note: "另一条" }),
+    post = await serveBook(t, [legacy, other]),
+    {
+      fired: [offered]
+    } = await post("/api/timer/wait", {});
+  assert.ok(offered.timer.next > legacy.due);
+  const retired = step("retired"),
+    c = chat(retired);
+  retired.timer.created = legacy.created;
+  let requested;
+  const { releaseBackground } = page(c, (route, body) => (requested = post(route, body)));
+  releaseBackground(c, c.messages);
+  assert.equal((await requested).found, true);
+  assert.deepEqual((await post("/api/timer/list", {})).timers, [other]);
+  assert.equal((await post("/api/timer/take", { ids: [offered.id] })).fired[0]?.id, offered.id);
+});
+
+test("自动撤约先认精确步骤；旧约须明确无步骤且对话、短号和发约时间都对得上", async t => {
+  const legacy = oldTimer(),
+    exact = oldTimer({ id: "t2", step: "retired" }),
+    noCreated = oldTimer({ id: "t3", created: undefined }),
+    stepped = oldTimer({ id: "t4", step: "other-step" }),
+    malformed = oldTimer({ id: "t5", step: null }),
+    duplicate = oldTimer({ id: "t6" }),
+    post = await serveBook(t, [legacy, exact, noCreated, stepped, malformed, duplicate, { ...duplicate, note: "同一身份另有一条" }]),
+    target = { to: legacy.to, step: exact.step, legacy: { id: legacy.id, created: legacy.created } },
+    cancel = body => post("/api/timer/cancel", body);
+  assert.equal((await cancel(target)).timer?.id, exact.id, "精确步骤优先于旧号");
+  for (const body of [
+    { ...target, to: "other-chat" },
+    { ...target, step: undefined },
+    { ...target, legacy: { ...target.legacy, created: legacy.created + 1 } },
+    { ...target, legacy: { ...target.legacy, created: String(legacy.created) } },
+    { ...target, legacy: { id: legacy.id } },
+    { ...target, legacy: { ...target.legacy, id: noCreated.id } },
+    { ...target, legacy: { ...target.legacy, id: stepped.id } },
+    { ...target, legacy: { ...target.legacy, id: malformed.id } },
+    { ...target, legacy: { ...target.legacy, id: duplicate.id } }
+  ]) {
+    assert.deepEqual(await cancel(body), { found: false }, JSON.stringify(body));
+  }
+  assert.equal((await cancel(target)).timer?.id, legacy.id, "缺字段与空字符串都是已知的无步骤格式");
+  assert.deepEqual(await cancel(target), { found: false }, "自动撤约可重试");
+  assert.equal((await cancel({ id: stepped.id, to: "other-chat" })).found, false);
+  assert.equal((await cancel({ id: stepped.id, to: stepped.to })).timer?.id, stepped.id, "显式撤约照旧按对话与短号");
 });
