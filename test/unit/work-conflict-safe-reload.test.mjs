@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import http from "node:http";
+import path from "node:path";
+import createArchive from "../../server/work/archive.js";
 import { load } from "./harness.mjs";
 
 function fixture() {
@@ -71,36 +75,72 @@ test("save conflict: abandoned preview cannot discard the draft later", async ()
   assert.deepEqual(f.calls, [["preview", f.tab.path]]);
 });
 
-test("disk viewer distinguishes a real read from an inaccessible or unsupported extensionless file", async t => {
-  const f = load([
-    "openFileViewer",
-    `installReader: (reader, stage) => {
-      const prior = document.querySelector;
-      document.querySelector = selector => selector === "#fileViewerStage" ? stage : selector.endsWith(".file-viewer-note") ? null : prior(selector);
-      viewerReader = reader;
-      showNow = setViewerSeal = placeViewer = renderEnhancements = workSyncViewerText = () => {};
-      return () => { document.querySelector = prior; };
-    }`
-  ]);
-  const stage = {
-    innerHTML: "",
-    querySelector(selector) {
-      return selector === "[data-viewer-unavailable]" && this.innerHTML.includes("data-viewer-unavailable") ? {} : null;
-    }
-  };
-  const restore = f.installReader(
-    async ({ file }) => ({
-      async text() {
-        if (file.endsWith("unreadable")) throw Error("disk offline");
-        return file.endsWith("binary") ? "\0" : "current disk text";
-      }
+test("冲突弃稿：真实文件路由的零字节新版可载入，失败或二进制占位保留草稿", async t => {
+  const root = await fs.mkdtemp(new URL("./.conflict-", import.meta.url)),
+    route = createArchive({ archiveHome: () => root, playable: async (_req, file) => file })["GET /api/archive/file"],
+    server = http.createServer((req, res) => {
+      void route(req, res);
     }),
-    stage
-  );
-  t.after(restore);
-  assert.equal(await f.openFileViewer({ file: "/work/opaque-unreadable" }, "", null, "stage"), undefined);
-  assert.match(stage.innerHTML, /disk offline/);
-  assert.equal(await f.openFileViewer({ file: "/work/opaque-binary" }, "", null, "stage"), false);
-  assert.equal(await f.openFileViewer({ file: "/work/opaque-readable" }, "", null, "stage"), true);
-  assert.match(stage.innerHTML, /current disk text/);
+    fetch = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = fetch;
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  for (const [name, content, status, range, shown] of [
+    ["empty.txt", "", 416, "bytes */0", /<pre class="file-viewer-code"><\/pre>/],
+    ["empty.opaque", "", 416, "bytes */0", /<pre class="file-viewer-code"><\/pre>/],
+    ["readable.opaque", "current disk text", 206, "bytes 0-16/17", /current disk text/],
+    ["binary.opaque", "\0", 206, "bytes 0-0/1", null],
+    ["missing.txt", null, 404, null, null],
+    ["bad-range.txt", "a", 416, "bytes */1", null]
+  ]) {
+    await t.test(name, async t => {
+      const file = path.join(root, name),
+        tab = { path: file.split(path.sep).join("/") },
+        draft = { text: "my unsaved edits" },
+        replies = [],
+        stage = {
+          innerHTML: "",
+          querySelector(selector) {
+            return selector === "[data-viewer-unavailable]" && this.innerHTML.includes("data-viewer-unavailable") ? {} : null;
+          }
+        },
+        f = load([
+          "workStaleAction",
+          "work",
+          "workDrafts",
+          `install: stage => {
+            const prior = document.querySelector;
+            document.querySelector = selector => selector === "#fileViewerStage" ? stage : selector.endsWith(".file-viewer-note") ? null : prior(selector);
+            askConfirm = async () => true;
+            showNow = setViewerSeal = renderEnhancements = workSyncViewerText = workPaintTabs = workRememberPosition = workRestorePosition = toast = () => {};
+            workRenderEditor = () => { stage.innerHTML = "editor restored"; };
+            return () => { document.querySelector = prior; };
+          }`
+        ]);
+      if (content !== null) {
+        await fs.writeFile(file, "before the conflict");
+        await fs.writeFile(file, content);
+      }
+      t.after(f.install(stage));
+      Object.assign(f.work, { tabs: [tab], active: 0, open: true });
+      f.workDrafts.set(tab.path, draft);
+      globalThis.fetch = async (url, options) => {
+        const request = name === "bad-range.txt" && options.headers?.Range ? { ...options, headers: { Range: "bytes=1-" } } : options,
+          response = await fetch(new URL(url, origin), request);
+        replies.push([options.method || "GET", response.status, response.headers.get("content-range")]);
+        return response;
+      };
+      await f.workStaleAction("load");
+      assert.deepEqual(replies[0], ["HEAD", content === null ? 404 : 200, null]);
+      assert.deepEqual(replies[1], ["GET", status, range]);
+      assert.equal(f.workDrafts.get(tab.path), shown ? undefined : draft);
+      if (shown) assert.match(stage.innerHTML, shown);
+      else assert.equal(stage.innerHTML, "editor restored");
+    });
+  }
 });
