@@ -6,7 +6,8 @@ let sideIndexFor = null; // 目录页是从哪条消息打开的：目录里「�
 // 旁注草稿与正文一样落在 store.drafts（配置随存储根走，刷新、换页都在）：键里带对话与旁注，
 // 同一页切换、刷新重开都从这一本取。正文按对话 id 存，前缀不会撞（对话 id 不含冒号）。
 let sideDraftScope = bootstrap.store,
-  sideDraftAt = "";
+  sideDraftAt = "",
+  sideDraftRevision = 0;
 /** @param {Conversation | null} c @param {Thread | null} thread */
 function sideDraftKeyFor(c, thread) {
   return c && thread ? `${SIDE_DRAFT_PREFIX}${c.id}:${thread.id}` : "";
@@ -21,9 +22,16 @@ function storeSideDraft(key, text) {
     store.drafts[key] = { text, attachments: [], quote: null, updatedAt: now() };
   else delete store.drafts[key];
 }
-// 眼下这一段旁注的草稿落进配置：输入时与离页时各调一次（与正文的 persistDraft 同路）
-function persistSideDraft() {
-  if (sideDraftAt) storeSideDraft(sideDraftAt, $("#sideInput")?.value || "");
+// 配置同步可能带回另一页的新稿。这里只把配置投到输入框，不把旧输入框反写回去；内容没变时不碰光标。
+function syncSideDraftInput() {
+  if (!sideDraftAt || sideDraftScope !== bootstrap.store) return;
+  const input = $("#sideInput"),
+    text = normalizeDraft(store.drafts?.[sideDraftAt]).text;
+  if (!input || input.value === text) return;
+  input.value = text;
+  sideDraftRevision++;
+  grow(input);
+  renderSideSend();
 }
 /** @param {Conversation | null} c @param {Thread | null} thread */
 function switchSideDraft(c, thread) {
@@ -36,9 +44,9 @@ function switchSideDraft(c, thread) {
   }
   const key = sideDraftKeyFor(c, thread);
   if (key === sideDraftAt) return;
-  if (sideDraftAt) storeSideDraft(sideDraftAt, input.value);
   sideDraftAt = key;
   input.value = key ? normalizeDraft(store.drafts?.[key]).text : "";
+  sideDraftRevision++;
   grow(input);
 }
 const noteCounts = new Map(); // messageId → 旁注数；参与消息签名，数量变了那条才重画
@@ -394,8 +402,8 @@ function setupSidePanel() {
   input.addEventListener("input", () => {
     grow(input);
     renderSideSend();
-    // 与正文的输入框一样：写了就落进配置，刷新、关页都不丢；300ms 节流由 saveStoreSoon 负责
-    persistSideDraft();
+    // 只有输入才把字写进草稿；离页直接保存 store，不再拿输入框重写草稿。
+    if (sideDraftScope === bootstrap.store) storeSideDraft(sideDraftAt, input.value);
     saveStoreSoon();
   });
   input.addEventListener("keydown", e => {
@@ -517,6 +525,7 @@ async function removeSideThread() {
   const job = sideJob(thread);
   if (job) haltJob(`side:${thread.id}`, job);
   c.threads = threadsOf(c).filter(t => t !== thread);
+  storeSideDraft(sideDraftKeyFor(c, thread), "");
   markDirty(c.id);
   saveStore();
   renderConversation(false);
@@ -538,8 +547,10 @@ async function sendSide() {
   }
   if (quotaBlocked(profile))
     return toast(quotaExhausted(profile) ? t("余墨已尽，请调高上限或更换模型") : t("余墨不足：进行中的对话已占去余量，请稍候"));
-  // 认领的工夫里接着写的也算上，所以到这里才取
+  // 认领期间本页续写的也算上；同步或切换换进来的稿没点过「寄」，留给人再定。
+  const draftRevision = sideDraftRevision;
   return withSideTurn(c, thread, () => {
+    if (draftRevision !== sideDraftRevision) return;
     const text = input.value.trim();
     if (!text) return;
     /** @type {Message} */
@@ -548,7 +559,7 @@ async function sendSide() {
     thread.messages.push(user, assistant);
     thread.updatedAt = now();
     input.value = "";
-    persistSideDraft(); // 寄出了，草稿清掉
+    storeSideDraft(sideDraftKeyFor(c, thread), ""); // 寄出了，草稿清掉
     grow(input);
     saveStore();
     sideFollow = true;
