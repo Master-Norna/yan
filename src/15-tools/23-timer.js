@@ -1,6 +1,12 @@
 // 言 · 候 · 等时刻：模型约好几点叫醒自己（隔一阵再叫亦可）。与后台指令同是「候」，只是叫醒的条件是时刻到、不是进程结束：
 // 时刻记在桥接（存储根/候/约.json，见 server/timers.js），不占进程，桥接重启后照旧、错过的补叫；到点时交给页面（见 14-chat-engine/75-timers.js），
 // 照回报的路子叫醒它。看与取消同后台指令，走 check_command。「止」不碰它；重答、删对话时挂它的那一步没了，才一并取消（见 releaseBackground）
+// 只走自动撤约的按步入口；拿到发约回执时才能附上无步骤旧约的核对凭据。
+/** @param {string} to @param {string} step @param {Step["timer"]} [timer] */
+function timerCancelTarget(to, step, timer) {
+  return { to, step, ...(timer?.id && Number.isFinite(timer.created) ? { legacy: { id: timer.id, created: timer.created } } : {}) };
+}
+
 defineTool({
   name: "set_timer",
   group: "work",
@@ -28,7 +34,7 @@ defineTool({
       // 不带这一答的 signal（它已经中止了，这句仍要发得出去），也不等它回话：桥接要是卡着不回，等下去就把这一答的
       // 收尾一并拖住——收尾不落，续写便一直等在那儿（见 20-stream.js 的 replySettlements）。自己半分钟作罢，
       // 真卡死时这一笔总线占位也随之中止
-      void storeBridge("/api/timer/cancel", { to: conversation.id, step: step.id }, AbortSignal.timeout(30000)).catch(() => {});
+      void storeBridge("/api/timer/cancel", timerCancelTarget(conversation.id, step.id), AbortSignal.timeout(30000)).catch(() => {});
       throw error;
     }
     step.timer = { id: timer.id, due: timer.due, ...(every ? { every } : {}), state: "waiting", created: timer.created };

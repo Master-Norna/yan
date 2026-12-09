@@ -16,7 +16,7 @@ const WAIT_MS = 60000;
 const RETRY_MS = 5000;
 const TAKE_MS = 60000;
 
-/** @typedef {{ id: string, to: string, step: string, note: string, due: number, every?: number, created: number }} Timer */
+/** @typedef {{ id: string, to: string, step?: string, note: string, due: number, every?: number, created?: number }} Timer */
 /** @typedef {{ seq: number, timers: Timer[] }} Book */
 // JSON 能读不等于约簿完整：坏条目不得进入排程（null 会在算投递号时抛错，非法 due 会让 setTimeout 反复立即触发）。
 function validBook(saved) {
@@ -89,7 +89,7 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
       posted = receipt(file);
     // 周期的下一回沿用已发出的时刻，不能在补写约簿时悄悄改掉页面收到的 next。
     if (posted) return posted.next;
-    const { due, every, step, note } = timer,
+    const { due, every, step, note, created } = timer,
       next = every ? due + every * (1 + Math.floor((now - due) / every)) : undefined;
     fs.mkdirSync(firedDir(), { recursive: true });
     writeAtomic(
@@ -98,7 +98,7 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
         id,
         at: now,
         to: timer.to,
-        timer: { id: timer.id, step, note, due, late: now - due, ...(every ? { every, next } : {}) }
+        timer: { id: timer.id, step, created, note, due, late: now - due, ...(every ? { every, next } : {}) }
       })
     );
     for (const wake of [...waiters]) wake();
@@ -369,8 +369,15 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
     if (res) onResponseSettled(res, finished => finished || discardTimer(timer));
     return timer;
   });
+  // 自动撤约先按对话与步骤找。只有明确无步骤的旧约才凭对话、短号和发约时间撤；缺时间或有歧义都不猜。
+  function cancelTarget(to, step, legacy) {
+    const exact = book.timers.filter(item => item.to === to && item.step === step).at(-1);
+    if (exact || !legacy || typeof legacy.id !== "string" || !Number.isFinite(legacy.created)) return exact;
+    const matches = book.timers.filter(item => item.to === to && item.id === legacy.id && item.created === legacy.created),
+      only = matches[0];
+    if (matches.length === 1 && (only.step === undefined || only.step === "")) return only;
+  }
   // 取消簿上还排着的约定（包括周期约的下一回），不撤已经落盘的到点记录。
-  // 编号没到手时按对话与步骤撤，见 discardTimer 与 src/15-tools/23-timer.js：同一步骤只由那一页那一次设过
   const handleCancel = route(body => {
     requireBook();
     const id = String(body.id || ""),
@@ -379,7 +386,7 @@ module.exports = function createTimers({ home, known, route = jsonRoute, start =
       timer = id
         ? book.timers.find(item => item.id === id && (!to || item.to === to))
         : to && step
-          ? book.timers.filter(item => item.to === to && item.step === step).at(-1)
+          ? cancelTarget(to, step, body.legacy)
           : undefined;
     const live = timer && liveTimer(timer);
     if (!live) return { found: false };

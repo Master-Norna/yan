@@ -153,7 +153,7 @@ async function listenTimers() {
   }
 }
 
-/** @param {{ id?: string, to: string, timer: { id: string, step: string, note: string, due: number, late: number, every?: number, next?: number } }} fired */
+/** @param {{ id?: string, to: string, timer: { id: string, step?: string, created?: number, note: string, due: number, late: number, every?: number, next?: number } }} fired */
 function deliverTimer({ id, to, timer }) {
   const conversation = store.conversations.find(c => c.id === to),
     step = conversation && timerStepOf(conversation, timer);
