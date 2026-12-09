@@ -321,7 +321,7 @@ async function cancelRetiredTimer(conversation, message, step) {
     key = timerRetirementKey(to, step.id);
   if (timerRetiring(to, step.id)) return;
   const retirement = { scope },
-    target = { to, step: step.id };
+    target = timerCancelTarget(to, step.id, step.timer);
   retiringTimers.set(key, retirement);
   try {
     // 同一步的约即使回执丢过，按步骤再撤也安全；短号在同段对话里也可能被重用。
