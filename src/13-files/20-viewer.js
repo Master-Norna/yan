@@ -68,10 +68,12 @@ function trimIncomplete(bytes) {
 /** @param {string} url @param {{ extracted?: string | (() => Promise<string>), stamp?: string }} [options] extracted：原件取不到时能退回的那份抽出来的正文；stamp：原件的修改时刻与大小 */
 function urlReader(url, { extracted = "", stamp = "" } = {}) {
   let viewedStamp = stamp;
-  const fetched = async (options = {}) => {
-    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(60000) });
-    if (!response.ok) throw Error(t("取回失败"));
-    // 盘上可能在 HEAD 与正文 GET 之间再写过。正文以自己收到的版本为准，Range 回包同样带 ETag。
+  const fetched = async (range = "") => {
+    const response = await fetch(url, { headers: range ? { Range: range } : undefined, signal: AbortSignal.timeout(60000) });
+    // 空文件没有可取的字节：只认限量正文请求实际收到的 416 和零长度，不拿先前的 HEAD 判空。
+    if (!response.ok && !(range && response.status === 416 && response.headers.get("content-range") === "bytes */0"))
+      throw Error(t("取回失败"));
+    // 盘上可能在 HEAD 与正文 GET 之间再写过。优先用正文回包的 ETag，没带才沿用 HEAD。
     viewedStamp = response.headers.get("etag") || stamp;
     return response;
   };
@@ -79,9 +81,11 @@ function urlReader(url, { extracted = "", stamp = "" } = {}) {
     url: () => url,
     // limit 给了就只取一段（多一个字，用来判断后面还有没有）
     text: async (limit = 0) => {
-      if (!limit) return decodeTextBytes(await (await fetched()).arrayBuffer());
-      const response = await fetched({ headers: { Range: `bytes=0-${limit * 4 + 3}` } });
-      const bytes = new Uint8Array(await response.arrayBuffer()),
+      const response = await fetched(limit ? `bytes=0-${limit * 4 + 3}` : ""),
+        buffer = await response.arrayBuffer();
+      if (response.status === 416) return "";
+      if (!limit) return decodeTextBytes(buffer);
+      const bytes = new Uint8Array(buffer),
         // Content-Range 报的整份有多大；没这道头（服务器不认 Range）、或这一截已到末尾，就是取全了
         total = Number(/\/(\d+)\s*$/.exec(response.headers.get("content-range") || "")?.[1] || 0);
       // 取全了原样解；真截断的才补尾巴——先按 UTF-8 退掉半个字，再收掉解不出的替换字符
@@ -251,6 +255,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
       if (draftText == null && (diskStamp || liveHtml)) viewerDiskVersion = { revision, stamp: diskStamp, liveHtml };
       workSyncViewerText(source.file, stage);
     }
+    return !stage.querySelector("[data-viewer-unavailable]");
   } catch (error) {
     if (revision !== viewerRevision) return;
     // 正文没取到时下一次刷新可重试；本机交互网页仍由它自己的刷新策略处理。
@@ -839,10 +844,13 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
     return `<div class="file-viewer-media"><video controls preload="metadata" src="${escapeHtml(reader.url())}" title="${escapeHtml(name)}"></video></div>`;
   // 扩展名认不出、其实是文字的（Dockerfile、Makefile、.env…）：取开头一段闻一下，是字就照文字看，不给「无法预览」。
   // 闻中了不在这儿画：落下去走下面那条通用的文字路——这里只读了 64 KB，几百 MB 的日志照它画就少了「仅显示前 20 万字」那句
+  let emptyText = false;
   if (kind === "none") {
-    const head = await reader.text(65536).catch(() => "");
-    if (!looksLikeText(head))
-      return `<div class="file-viewer-empty">${t(`此类文件无法在此预览`)}<br>${VIEWER_OPEN_BUTTON}<button type="button" class="outline-btn" data-viewer-download>${t(`下载`)}</button></div>`;
+    const head = await reader.text(65536);
+    // 成功读到空正文时不用重读；读失败会抛出，非空的二进制仍只给占位。
+    emptyText = head === "";
+    if (!emptyText && !looksLikeText(head))
+      return `<div class="file-viewer-empty" data-viewer-unavailable>${t(`此类文件无法在此预览`)}<br>${VIEWER_OPEN_BUTTON}<button type="button" class="outline-btn" data-viewer-download>${t(`下载`)}</button></div>`;
   }
   // 没有磁盘路径的网页（附件里的 HTML）放进与页内 ```html 同一个隔离沙箱：不能读本站的存储，也不能联网。
   // 有磁盘路径的本机网页不进这里：它们由浏览器照原件加载（见 openFileViewer），相对资源由那一份临时地址取。
@@ -980,7 +988,7 @@ async function fileViewerBody(reader, name, kind, revision = viewerRevision, pre
     return withZipImages(html, bytes);
   }
   // 只要开头这一段：几百 MB 的日志不整份取回来再切
-  const text = await reader.text(VIEWER_TEXT_CHARS),
+  const text = emptyText ? "" : await reader.text(VIEWER_TEXT_CHARS),
     // 截了要说一声：不然读的人当预览的末尾就是文件的末尾（原文件不动，下载、以本机程序打开都在）
     cut = text.length > VIEWER_TEXT_CHARS ? `<p class="file-viewer-note">${t("仅显示前 20 万字")}</p>` : "";
   if (kind === "markdown") return `<div class="file-viewer-text markdown">${renderMarkdown(text.slice(0, VIEWER_TEXT_CHARS))}${cut}</div>`;
