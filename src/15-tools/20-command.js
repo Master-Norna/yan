@@ -305,21 +305,31 @@ function rewatchBackground(ids = null) {
     settleBackgroundReports(conversation);
   }
 }
-const retiringTimers = new WeakSet();
+// 撤约在途只压住投递，不是已撤的凭据。按步骤认：跟读可以换掉对话对象。
+const retiringTimers = new Map();
+const timerRetirementKey = (to, step) => JSON.stringify([to, step]);
+/** @param {string} to @param {string} [step] */
+function timerRetiring(to, step) {
+  const retirement = step && retiringTimers.get(timerRetirementKey(to, step));
+  return !!retirement && retirement.scope === bootstrap.store;
+}
 /** @param {Conversation} conversation @param {Message} message @param {Step} step */
 async function cancelRetiredTimer(conversation, message, step) {
-  if (retiringTimers.has(step)) return;
   const scope = bootstrap.store,
     id = step.timer.id,
-    to = conversation.id;
-  retiringTimers.add(step);
+    to = conversation.id,
+    key = timerRetirementKey(to, step.id);
+  if (timerRetiring(to, step.id)) return;
+  const retirement = { scope },
+    target = { to, step: step.id };
+  retiringTimers.set(key, retirement);
   try {
     // 同一步的约即使回执丢过，按步骤再撤也安全；短号在同段对话里也可能被重用。
     for (const wait of [0, 350, 1000]) {
       if (wait) await new Promise(resolve => setTimeout(resolve, wait));
       if (bootstrap.store !== scope) return;
       try {
-        const result = await storeBridge("/api/timer/cancel", { to, step: step.id }, AbortSignal.timeout(5000));
+        const result = await storeBridge("/api/timer/cancel", target, AbortSignal.timeout(5000));
         if (bootstrap.store !== scope) return;
         if (typeof result?.found !== "boolean") continue;
         // found:false 也表示这一步已无活约（例如上一趟写成、回话没到）。
@@ -333,7 +343,7 @@ async function cancelRetiredTimer(conversation, message, step) {
     }
     if (bootstrap.store === scope) toast(t`未能确认旧版定时 ${id} 已撤回，可能仍在排程`, 8000);
   } finally {
-    retiringTimers.delete(step);
+    if (retiringTimers.get(key) === retirement) retiringTimers.delete(key);
   }
 }
 // 候随它所属的那几答收口——重答改问、切版本、删对话都经这里，不各写一份：挂它的那一步没了，到时也无处可报，

@@ -185,6 +185,7 @@ async function reconcileTimers() {
   // 号只在这一本簿里唯一；簿里取出的约仍要按对话与步骤核对。
   const live = new Map(timers.map(timer => [timer.id, timer]));
   for (const { c, m, step } of steps) {
+    if (timerRetiring(c.id, step.id)) continue;
     const timer = live.get(step.timer.id);
     if (timer?.to === c.id && (timer.step ? timer.step === step.id : timerStepOf(c, timer) === step)) {
       if (timer.due !== step.timer.due) step.timer.due = timer.due;

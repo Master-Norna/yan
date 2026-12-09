@@ -125,6 +125,15 @@ async function listenTimers() {
         const step = conversation && timerStepOf(conversation, item.timer);
         // 领取回话等待期间可能已换页接手；失去租约时也不能代另一页确认。
         if (!chatsOnline() || remoteBusy.has(item.to)) continue;
+        if (timerReportSaved(item.to, item.id)) {
+          await ackTimer(item.id);
+          continue;
+        }
+        // 已换下的步骤在眼前找不到也不能拿来确认：撤约尚未回话，到点正本暂留在桥接。
+        if (timerRetiring(item.to, item.timer.step || step?.id)) {
+          skip.push(item.id);
+          continue;
+        }
         // 只有这一次定向读的正本能佐证撤约；内存没找到步骤不等于已换下。
         // 整段不见而又没有墓碑时，仍须全量读齐（定向读只找标准文件名）。
         const saved = disk?.items.find(entry => entry.id === item.to),
@@ -136,7 +145,7 @@ async function listenTimers() {
             (saved
               ? saved.savedAt >= (chatDiskStamps.get(item.to) || 0) && (!diskStep || diskStep.timer?.state === "stopped")
               : Number(disk.deleted?.[item.to]) > (chatStamps.get(item.to) || 0) || (!conversation && chatsLoaded && !chatsSkipped));
-        if (timerReportSaved(item.to, item.id) || dead) {
+        if (dead) {
           await ackTimer(item.id);
           continue;
         }
@@ -158,7 +167,7 @@ function deliverTimer({ id, to, timer }) {
   const conversation = store.conversations.find(c => c.id === to),
     step = conversation && timerStepOf(conversation, timer);
   // 对话已删、挂它的那一答已换下、或已取消：不叫
-  if (!step || step.timer?.state === "stopped") return;
+  if (!step || step.timer?.state === "stopped" || timerRetiring(to, step.id)) return;
   if (timer.next) {
     step.timer.due = Math.max(step.timer.due, timer.next);
     markDirty(conversation.id);

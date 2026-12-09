@@ -135,3 +135,130 @@ test("首撤落盘失败后，第二次实际从约簿移除周期约，不碰�
   assert.equal(f.step.timer.state, "stopped");
   assert.deepEqual(JSON.parse(fs.readFileSync(book, "utf8")).timers, [kept]);
 });
+
+function deliveryPage(bridge, claim = async () => true) {
+  const alarms = [],
+    turns = [],
+    when = 1700000000000,
+    step = { id: "retired-step", timer: { id: "t1", state: "waiting", due: when, every: 60000 } },
+    answer = { id: "old", role: "assistant", timestamp: "1", steps: [step] },
+    other = { id: "new", role: "assistant", timestamp: "2", steps: [] },
+    c = { id: "talk", messages: [answer], forks: [{ id: "other", parentId: null, messages: [other] }] },
+    f = load([
+      "store",
+      "switchBranch",
+      "deliverTimer",
+      "listenTimers",
+      `install: (onBridge, onClaim, alarms, turns) => {
+        bootstrap.store = { root: "A" };
+        storeBridge = onBridge;
+        claimTurn = onClaim;
+        document = { ...document, querySelector: () => null };
+        sidePanelOpen = () => false;
+        chatsOnline = () => true;
+        followConversations = async ([id]) => ({ items: [{ id, savedAt: 1, conversation: structuredClone(store.conversations[0]) }] });
+        markDirty = saveStore = refreshSteps = renderClepsydra = renderConversation = toast = () => {};
+        activeProfile = () => ({ id: "model" });
+        quotaBlocked = () => false;
+        prompt = () => "到点";
+        startTurn = (_c, user) => turns.push(user);
+        setTimeout = fn => alarms.push(fn);
+      }`
+    ]),
+    fired = { id: "f-1", to: c.id, timer: { id: "t1", step: step.id, note: "到点", due: when, late: 0, next: when + 60000 } };
+  f.store.conversations = [c];
+  f.install(bridge, claim, alarms, turns);
+  return { ...f, c, answer, other, step, fired, alarms, turns };
+}
+
+test("已入信箱的周期回报等认领时切走再切回，撤约回话前不得叫醒", async () => {
+  const cancellation = Promise.withResolvers(),
+    lease = Promise.withResolvers(),
+    f = deliveryPage(
+      () => cancellation.promise,
+      () => lease.promise
+    );
+  f.deliverTimer(f.fired);
+  assert.equal(f.alarms.length, 1, "到点回报已经入信箱");
+  f.alarms.shift()();
+  f.switchBranch(f.c, 0, 1);
+  f.switchBranch(f.c, 0, -1);
+  assert.equal(f.c.messages[0], f.answer);
+  assert.equal(f.step.timer.state, "waiting");
+  lease.resolve(true);
+  await flush();
+  assert.equal(f.turns.length, 0, "等待撤约的步骤即使回到眼前也不叫醒");
+  cancellation.resolve({ found: true });
+  await flush();
+  assert.equal(f.step.timer.state, "stopped");
+});
+
+for (const returnToOld of [true, false])
+  test(`精确认领回话在途时切走旧版${returnToOld ? "再切回" : "并留在新版"}：未撤成时既不递送也不确认`, { timeout: 5000 }, async () => {
+    const reachedTake = Promise.withResolvers(),
+      claim = Promise.withResolvers(),
+      cancellation = Promise.withResolvers(),
+      nextWait = Promise.withResolvers(),
+      calls = [];
+    let waits = 0;
+    const f = deliveryPage(async route => {
+      calls.push(route);
+      if (route.endsWith("/cancel")) return cancellation.promise;
+      if (route.endsWith("/wait")) {
+        if (++waits === 1) return { fired: [f.fired] };
+        nextWait.resolve();
+        return new Promise(() => {});
+      }
+      if (route.endsWith("/take")) {
+        reachedTake.resolve();
+        return claim.promise;
+      }
+      if (route.endsWith("/ack")) return { acknowledged: [f.fired.id] };
+      throw Error(`未预期的路由 ${route}`);
+    });
+    if (!returnToOld) f.switchBranch(f.c, 0, 1);
+    void f.listenTimers();
+    await reachedTake.promise;
+    if (returnToOld) {
+      f.switchBranch(f.c, 0, 1);
+      f.switchBranch(f.c, 0, -1);
+    }
+    assert.equal(f.c.messages[0], returnToOld ? f.answer : f.other);
+    assert.equal(f.step.timer.state, "waiting");
+    claim.resolve({ fired: [f.fired] });
+    await nextWait.promise;
+    assert.equal(f.alarms.length, 0, "不能把正在撤约的回报放入信箱");
+    assert.equal(f.step.timer.due, f.fired.timer.due, "不能推进正在撤约的签");
+    assert.ok(!calls.includes("/api/timer/ack"), "不能把尚未撤成的约当成已撤而清掉到点正本");
+    cancellation.resolve({ found: true });
+    await flush();
+    assert.equal(f.step.timer.state, "stopped");
+  });
+
+test("撤约三次都失败后，当前版本的周期约仍可由桥接重递", async () => {
+  let attempts = 0;
+  const f = deliveryPage(async route => {
+    assert.equal(route, "/api/timer/cancel");
+    attempts += 1;
+    throw Error("约簿暂不可写");
+  });
+  f.switchBranch(f.c, 0, 1);
+  f.switchBranch(f.c, 0, -1);
+  await flush();
+  assert.equal(attempts, 1);
+  f.deliverTimer(f.fired);
+  assert.equal(f.step.timer.due, f.fired.timer.due, "退避等候时也不投递或推进下一回");
+  for (const expected of [2, 3]) {
+    assert.equal(f.alarms.length, 1, "只排下一次撤约重试，没有另起一答");
+    f.alarms.shift()();
+    await flush();
+    assert.equal(attempts, expected);
+  }
+  assert.equal(f.alarms.length, 0, "第三次失败后不再自行重试");
+  assert.equal(f.step.timer.state, "waiting");
+  f.deliverTimer(f.fired);
+  assert.equal(f.alarms.length, 1, "未撤成的约回到正常投递");
+  f.alarms.shift()();
+  await flush();
+  assert.equal(f.turns.length, 1);
+});
