@@ -115,15 +115,19 @@ function dueLabel(ms) {
     days = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
   return days <= 0 ? hm : days === 1 ? t`明 ${hm}` : t`${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
 }
+// 无步骤的旧约只有在约簿的建约时间也吻合时，才足以纠正「未恢复」。
+function timerCreationMatches(step, timer) {
+  return Number.isFinite(timer.created) && step.timer?.created === timer.created;
+}
 // 只在当前这条路上投递；回执带了步骤，就算找不到那一步也不退回去猜短号。
 /** @param {Conversation} conversation @param {{ id: string, step?: string, created?: number }} timer */
 function timerStepOf(conversation, timer) {
   const steps = conversation.messages.flatMap(message => message.steps || []);
   if (timer.step) return steps.find(step => step.id === timer.step && step.timer?.id === timer.id) || null;
-  // 老约未带步骤，只兼容无争议的短号：没恢复的备份签不认，别的版本若也有同号同样不猜。
+  // 老约未带步骤，只兼容无争议的短号；没有建约凭据不认未恢复的签，别的版本也有同号时不猜。
   const matching = steps.filter(step => step.timer?.id === timer.id),
     only = matching[0];
-  if (matching.length !== 1 || only.timer.state === "missing") return null;
+  if (matching.length !== 1 || (only.timer.state === "missing" && !timerCreationMatches(only, timer))) return null;
   if (timer.created != null && only.timer.created != null && timer.created !== only.timer.created) return null;
   if ((conversation.forks || []).some(fork => fork.messages.some(message => message.steps?.some(step => step.timer?.id === timer.id))))
     return null;

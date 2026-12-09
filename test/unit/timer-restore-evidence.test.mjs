@@ -74,3 +74,18 @@ test("已到点但开页还没收到的单次约，在收到精确到步骤的�
   assert.equal(f.step.timer.state, "done");
   assert.equal(f.mail[0]?.relay.step, "step");
 });
+
+test("没有步骤的旧回报，须有吻合的建约时间才可认回开页时未确认的候", async () => {
+  for (const created of [null, 13, 12]) {
+    const f = fixture({ timer: { created: 12 } });
+    await f.reconcileTimers();
+    assert.equal(f.step.timer.state, "missing");
+    f.deliverTimer({
+      id: "f-legacy",
+      to: f.chat.id,
+      timer: { id: "t2", ...(created == null ? {} : { created }), note: "到点", due, late: 0 }
+    });
+    assert.equal(f.step.timer.state, created === 12 ? "done" : "missing");
+    assert.equal(f.mail[0]?.relay.step, created === 12 ? "step" : undefined);
+  }
+});

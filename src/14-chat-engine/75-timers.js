@@ -153,7 +153,7 @@ async function listenTimers() {
   }
 }
 
-/** @param {{ id?: string, to: string, timer: { id: string, step: string, note: string, due: number, late: number, every?: number, next?: number } }} fired */
+/** @param {{ id?: string, to: string, timer: { id: string, step?: string, created?: number, note: string, due: number, late: number, every?: number, next?: number } }} fired */
 function deliverTimer({ id, to, timer }) {
   const conversation = store.conversations.find(c => c.id === to),
     step = conversation && timerStepOf(conversation, timer);
@@ -165,7 +165,7 @@ function deliverTimer({ id, to, timer }) {
     renderClepsydra();
   } else {
     // 一次约到点已从约簿移走，开页可能先标未恢复；收到明确指向这一步的投递即可纠正。
-    settleTimer(step, "done", null, timer.step === step.id);
+    settleTimer(step, "done", null, timer.step ? timer.step === step.id : timerCreationMatches(step, timer));
   }
   // 迟了一分钟以上才说（桥接那时没开、电脑睡着）：差几秒是计时的常态
   const late = timer.late >= 60000 ? timer.late : 0;
