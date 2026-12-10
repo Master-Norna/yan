@@ -90,7 +90,8 @@ function attachmentTokens(file, latest, budget) {
 // 与作答当时递上的同一个写法（见 deliverSupplements），模型往后读到的先后与字句都与当时一样。下一问装历史、续写、压缩转写、
 // 上下文计数都经这里，不各写一份：当时递得进去的，往后就重装得出来，加一种递进来的话只需在登记表里给它一个 replay。
 // 若把补言折成一行冠在下一问头上，它读不出先后，会把上一答里的一句「不用了，我来」当成这一问的吩咐
-/** @typedef {{ role: "assistant", content: string } | { role: "user", step: Step, entry: Promise<Record<string, any>>|Record<string, any> }} AnswerPart */
+/** @typedef {Record<string, any> | Record<string, any>[]} Replay 一步重放出来的话：寻常一条；撮要的笔记之后还有一句请它接着做，是两条 */
+/** @typedef {{ role: "assistant", content: string } | { role: "user", step: Step, entry: Promise<Replay>|Replay }} AnswerPart */
 /** @param {{ content?: string, steps?: Step[] }} message 一答、帮手的一趟，或续写时那一答开工前的样子 @returns {AnswerPart[]} */
 function answerParts(message, budget = inlineTextBudget()) {
   const content = String(message.content || "");
@@ -110,9 +111,10 @@ function answerParts(message, budget = inlineTextBudget()) {
   if (content.slice(from).trim()) parts.push({ role: "assistant", content: content.slice(from).trimStart() });
   return parts;
 }
-/** 一答装成送给接口的几条消息 @param {{ content?: string, steps?: Step[] }} message */
-function answerForApi(message, budget = inlineTextBudget()) {
-  return Promise.all(answerParts(message, budget).map(part => (part.role === "assistant" ? part : part.entry)));
+/** 一答装成送给接口的几条消息：一步重放出来的可能不止一条（撮要的笔记之后还要请它接着做） @param {{ content?: string, steps?: Step[] }} message */
+async function answerForApi(message, budget = inlineTextBudget()) {
+  const entries = await Promise.all(answerParts(message, budget).map(part => (part.role === "assistant" ? part : part.entry)));
+  return entries.flat();
 }
 // 续写只重放这一答已写的部分：途中递来的话照原位排，做过的步骤随「继续」附上。
 /** @param {{ content?: string, steps?: Step[] }} message */
