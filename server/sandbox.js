@@ -3921,12 +3921,18 @@ function screenLoose(command, { platform = process.platform } = {}) {
   return null;
 }
 /**
+ * Git 的「命令行配置」是一个整体：`GIT_CONFIG_COUNT` 说要读几条，`GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` 是那几条。
+ * 只按名字剥带 KEY 的那半边，留下的 COUNT 会指着不存在的 KEY_0，git 一上手就 `missing config key`；
+ * 认得出的、认不出的一律整组不传（宿主的 git 配置本就不该进沙箱），由 shell.js 从 0 起追加自己的几条。
+ */
+const GIT_CONFIG_ENV = /^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/i;
+/**
  * 给指令的环境变量：去掉名字像机密的；其余照传（PATH、SystemRoot、TEMP 这些没了程序起不来）
  * @param {NodeJS.ProcessEnv} env
  */
 function sandboxEnv(env) {
   const out = {};
-  for (const [name, value] of Object.entries(env || {})) if (!SECRET_ENV.test(name)) out[name] = value;
+  for (const [name, value] of Object.entries(env || {})) if (!SECRET_ENV.test(name) && !GIT_CONFIG_ENV.test(name)) out[name] = value;
   return out;
 }
 // 目录之内也有不该碰的：机密文件不读不写，.git 的内部不写（改 .git/config 能塞钩子与远端）
