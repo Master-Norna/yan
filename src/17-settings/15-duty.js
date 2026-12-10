@@ -92,12 +92,15 @@ function bindDutySettings() {
     });
     if (card.dataset.duty === "title") return;
     const id = /** @type {DutyId} */ (card.dataset.duty),
-      d = dutyOf(id);
+      // 配置随时可能被别处换进来（见 01-store/20-config.js 的 adoptConfig）：事件里现查这一职，不攥着换配置前的那一份
+      duty = () => dutyOf(id) || null;
     // 收起时那一行跟着改：模型名、记号
     const refreshHead = () => (card.querySelector(".profile-head").innerHTML = dutyHeadHtml(id));
     card.querySelectorAll("[data-duty-on]").forEach(
       button =>
         (button.onclick = () => {
+          const d = duty();
+          if (!d) return;
           d.on = button.dataset.value === "true";
           // 头一回开：硅基流动的地址替它填上
           if (d.on && d.api === "siliconflow" && !d.baseUrl) d.baseUrl = SILICONFLOW_BASE;
@@ -108,6 +111,8 @@ function bindDutySettings() {
     card.querySelectorAll("[data-duty-api]").forEach(
       button =>
         (button.onclick = () => {
+          const d = duty();
+          if (!d) return;
           const api = /** @type {Duty["api"]} */ (button.dataset.dutyApi);
           d.baseUrl = baseUrlAfterSwitch(d, api);
           d.api = api;
@@ -117,25 +122,37 @@ function bindDutySettings() {
     );
     card.querySelectorAll("[data-duty-field]").forEach(input =>
       input.addEventListener("input", e => {
+        const d = duty();
+        if (!d) return;
         d[e.target.dataset.dutyField] = e.target.value;
         refreshHead();
         saveStoreSoon();
       })
     );
     card.querySelector("[data-duty-select]")?.addEventListener("change", e => {
+      const d = duty();
+      if (!d) return;
       const model = pickModel(/** @type {HTMLSelectElement} */ (e.target), card.querySelector('[data-duty-field="model"]'));
       if (!model) return;
       d.model = model;
       refreshHead();
       saveStoreSoon();
     });
-    card
-      .querySelectorAll("[data-duty-action]")
-      .forEach(
-        button =>
-          (button.onclick = () =>
-            handleEndpointAction(d, /** @type {"models"|"test"} */ (button.dataset.dutyAction), card, id === "image" ? "image" : undefined))
-      );
+    card.querySelectorAll("[data-duty-action]").forEach(
+      button =>
+        (button.onclick = () => {
+          const d = duty();
+          // 照旧把这一次请求的 promise 交回调用方（等它回来，测试与调用处都靠这个）
+          return d
+            ? handleEndpointAction(
+                d,
+                /** @type {"models"|"test"} */ (button.dataset.dutyAction),
+                card,
+                id === "image" ? "image" : undefined
+              )
+            : undefined;
+        })
+    );
   });
   if (document.querySelector("[data-duty] [data-chatgpt-account]")) void refreshChatgptAccount();
 }
