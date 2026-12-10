@@ -324,6 +324,26 @@ function checkPackage(dir, version) {
   return true;
 }
 
+// 只有换上新版且探活成功，才把这个目录标记为可以回收。凭据放在旁边，
+// 即使递归删除已经删掉一部分（包括 package.json）也能在下次安全辨认。
+function retireBackup(backup, programDir, log) {
+  let version;
+  try {
+    version = JSON.parse(fs.readFileSync(path.join(backup, "package.json"), "utf8")).version;
+  } catch {}
+  try {
+    fs.rmSync(backup, { recursive: true, force: true });
+  } catch (error) {
+    try {
+      if (typeof version !== "string") throw Error("读不到旧版本");
+      fs.writeFileSync(`${backup}.yan-retired`, JSON.stringify({ programDir: path.resolve(programDir), version }), { flag: "wx" });
+      log(`旧目录暂时删不掉（${error.message}），下次启动时再清理`);
+    } catch (markerError) {
+      log(`旧目录未清理（${error.message}），也未登记自动清理（${markerError.message}）`);
+    }
+  }
+}
+
 async function main() {
   const params = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
   const log = createLog(params.log);
@@ -369,13 +389,7 @@ async function main() {
       throw Error("新版本没有起来");
     }
     log("新版本已起来");
-    if (backup) {
-      try {
-        fs.rmSync(backup, { recursive: true, force: true });
-      } catch (error) {
-        log(`旧目录暂时删不掉（${error.message}），下次启动时再清理`);
-      }
-    }
+    if (backup) retireBackup(backup, params.programDir, log);
   } catch (error) {
     log(`更新失败：${error.message}`);
     const movedBackup = /** @type {any} */ (error).backup || backup;
@@ -401,6 +415,7 @@ async function main() {
 }
 
 module.exports = {
+  retireBackup,
   extractZip,
   zipEntries,
   checkPackage,

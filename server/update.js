@@ -255,8 +255,8 @@ function olderVersion(value, current) {
   return difference >= 0 && older[difference] < mine[difference];
 }
 // 换上新版之后删不掉的旧目录（`<程序目录>.old-<时间戳>`，就在程序目录旁边）由下一次启动收：
-// 运行的那一次杀软、索引器或资源管理器还占着它，只能留着。只认名字形状与里面 package.json 的版本——
-// 比当前版本低的才删，同级的正常目录、比当前还新的副本（用户自己解开的一份）都不碰；
+// 只认执行器在换装成功后留下的专用凭据；不靠命名和 package.json 猜测旁边哪个用户目录能删。
+// 旧版本还必须低于当前版本；没有凭据的历史目录保留。
 // 这一回仍删不掉就跳过，下次启动再试。
 function sweepOldPrograms(programDir, version) {
   if (!programDir || !versionParts(version)) return 0;
@@ -272,16 +272,23 @@ function sweepOldPrograms(programDir, version) {
   for (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.startsWith(prefix) || !/^\d+$/.test(entry.name.slice(prefix.length))) continue;
     const dir = path.join(base, entry.name);
-    let installed = "";
+    const marker = `${dir}.yan-retired`;
     try {
-      installed = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version;
+      const info = fs.lstatSync(marker);
+      if (!info.isFile() || info.size > 8192) continue;
+      const retired = JSON.parse(fs.readFileSync(marker, "utf8"));
+      if (retired?.programDir !== path.resolve(programDir) || !olderVersion(retired.version, version)) continue;
     } catch {
       continue;
     }
-    if (!olderVersion(installed, version)) continue;
     try {
       fs.rmSync(dir, { recursive: true, force: true });
       removed += 1;
+    } catch {
+      continue;
+    }
+    try {
+      fs.unlinkSync(marker);
     } catch {}
   }
   return removed;
