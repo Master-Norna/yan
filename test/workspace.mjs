@@ -1173,15 +1173,26 @@ check(
 
 // 目录树顶栏操作、右键纸签菜单与行内新建/改名/删除（含 .gitignore 一类点文件）
 {
-  const contextClick = async (selector, offsetX = 12, offsetY = 10) => {
+  const contextClick = async selector => {
+    const target = `document.querySelector(${JSON.stringify(selector)})`;
+    await waitFor(`${target}?.matches(".work-row:not(.renaming)")`);
+    await evalJs(`new Promise(resolve => {
+      ${target}.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+    })`);
     const point = await evalJs(`(() => {
-      const el = document.querySelector(${JSON.stringify(selector)});
-      if (${offsetY} >= 0) el.scrollIntoView({ block: "nearest" });
-      const rect = el.getBoundingClientRect();
-      return { x: rect.x + ${offsetX}, y: ${offsetY} < 0 ? rect.bottom + ${offsetY} : rect.y + ${offsetY} };
+      const row = ${target};
+      if (!row) return null;
+      const rect = row.getBoundingClientRect();
+      const x = Math.floor(rect.left + rect.width / 2), y = Math.floor(rect.top + rect.height / 2);
+      const hit = document.elementFromPoint(x, y);
+      return { x, y, hit: hit?.closest(".work-row") === row, actual: hit?.closest(".work-row")?.dataset.workFile || hit?.className || "" };
     })()`);
-    await send("Input.dispatchMouseEvent", { ...point, type: "mousePressed", button: "right", clickCount: 1 });
-    await send("Input.dispatchMouseEvent", { ...point, type: "mouseReleased", button: "right", clickCount: 1 });
+    if (!point?.hit) throw Error(`右键没有命中 ${selector}: ${JSON.stringify(point)}`);
+    const { x, y } = point;
+    await send("Input.dispatchMouseEvent", { x, y, type: "mousePressed", button: "right", clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { x, y, type: "mouseReleased", button: "right", clickCount: 1 });
+    await waitFor(`${target}?.classList.contains("ctx-target") && !!document.querySelector('.chip-pop[data-kind="work-ctx"]')`);
   };
   const keyPress = async (key, code, windowsVirtualKeyCode, modifiers = 0, text = "") => {
     const event = { key, code, windowsVirtualKeyCode, modifiers };
@@ -1247,6 +1258,9 @@ check(
   await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`);
   await evalJs(
     `(() => { const ta = document.querySelector("#fileViewerStage .work-file-editor"); ta.value = "改名后的稿\\n"; ta.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  await waitFor(
+    'document.querySelector(".work-tab.on")?.textContent.includes("CustomConfig") && !!document.querySelector(".work-tab.on .work-dirty-dot")'
   );
   await contextClick('#workStrips [data-work-file$="/CustomConfig"]');
   await waitFor("document.querySelector('.chip-pop[data-kind=\"work-ctx\"]') !== null");
