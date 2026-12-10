@@ -79,6 +79,17 @@ function onResponseSettled(res, settle) {
 }
 // 桥接日志每行打头的时刻
 const stamp = () => new Date().toLocaleTimeString("zh-CN", { hour12: false });
+// Host 头是不是本机的这个端口：防 DNS 重绑定——恶意域名解析到 127.0.0.1 后，它的页面对桥接发的是「同源」请求，
+// GET 不带 Origin，只看 Origin 就会被当成本机脚本放行（卷宗的取件接口能读到任意路径）。
+// http 的默认端口按 RFC 在 Host 里省略（浏览器发 `127.0.0.1` 而不是 `127.0.0.1:80`），
+// 所以端口是 80 时也认不带端口的那两个主机名——与 trustedWorkRequest 认默认端口同一口径。
+// 别的端口不能省：省了就等于「本机任意端口的页面都算本站」
+function hostMatchesPort(host, port) {
+  const value = String(host || "").toLowerCase(),
+    target = Number(port);
+  if (value === `127.0.0.1:${target}` || value === `localhost:${target}`) return true;
+  return target === 80 && (value === "127.0.0.1" || value === "localhost");
+}
 function jsonRoute(handle, describe = errorText, limit = undefined) {
   return async (req, res) => {
     try {
@@ -355,6 +366,7 @@ module.exports = {
   requestSignal,
   onResponseSettled,
   stamp,
+  hostMatchesPort,
   errorText,
   uniqueStamp,
   writeAtomic,
