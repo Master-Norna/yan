@@ -8,25 +8,38 @@ const ANTHROPIC_VERSION = "2023-06-01";
 const ANTHROPIC_BUDGETS = { minimal: 1024, low: 2048, medium: 8192, high: 16384, xhigh: 32768, max: 65536 };
 // 模型代际：4.6 起思考改为 adaptive、深浅由 effort 定（预算在 4.7 起一律 400）；4.7 起不收 temperature（也是 400），
 // 思绪默认不回、要明说 summarized；5 起不带 thinking 也照样在想；xhigh 一档 4.7 起才有。Haiku 也一样（4.5 还是预算，5.5 只收 adaptive）。
-// 认不出型号的按老模型走。output：走预算的老模型输出上限（Opus 4 / 4.1 是 32k，其余 4.x、3.7 是 64k），预算连同输出不能越过它
+// 认不出型号的按最老的处理：带 thinking 是 400（3.7 才有），输出上限按 3.5 的 8192——认成「无上限」会把默认的 32000 原样发出去，3.5 上是 400。
+// output：走预算的老模型输出上限（Opus 4 / 4.1 是 32k，其余 4.x、3.7 是 64k），预算连同输出不能越过它
 function anthropicGeneration(model) {
-  const text = String(model || "").toLowerCase(),
+  // 点号写法（claude-3.5-sonnet、claude-opus-4.5）也照它真实那一代认：只把「数字.数字」那一段里的点换成连字符，
+  // 别处的点、别的别名一概不动（`anthropic/claude-model-4.5` 这类照旧认不出，走下面的兜底）
+  const text = String(model || "")
+      .toLowerCase()
+      .replace(/(\d)\.(?=\d)/g, "$1-"),
     // 新式 claude-<族>-<代>[-<次>]（sonnet-4-5）；老式把代际放在中间 claude-<代>[-<次>]-<族>（3.x 是这种写法）——也要认，
     // 不认就成了「认不出型号」，输出上限按 0 算，「最高」档的 65536 原样发出去，3.7（64k）、3.5（8k）都被回 400
     modern = text.match(/claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d)(?!\d))?/),
     legacy = modern ? null : text.match(/claude-(\d+)(?:-(\d)(?!\d))?-(opus|sonnet|haiku|fable|mythos)/),
     family = modern ? modern[1] : legacy?.[3],
     version = modern ? Number(modern[2]) + Number(modern[3] || 0) / 10 : legacy ? Number(legacy[1]) + Number(legacy[2] || 0) / 10 : 0;
+  // 老模型的输出上限：3.0 是 4096、3.5 是 8192（Opus 3 也是 4096，要先判代际），Opus 4 / 4.1 是 32k，4.x 其余与 3.7 是 64k；
+  // 4.6 起不收这个上限（0 即不收缩）。点号已归一化、仍认不出族名的（中转别名、认不出的型号）按最老的算、取 3.5 的 8192——
+  // 认成「无上限」会把默认的 32000 原样发出去，3.5 上是 400
+  let output = 8192;
+  if (family) {
+    if (version >= 4.6) output = 0;
+    else if (version < 3.5) output = 4096;
+    else if (version < 3.7) output = 8192;
+    else output = family === "opus" && version < 4.5 ? 32000 : 64000;
+  }
   return {
     adaptive: version >= 4.6,
     noSampling: version >= 4.7,
     thinksByDefault: version >= 5,
     xhigh: version >= 4.7,
-    // 思考从 3.7 起才有：更老的带上 thinking 就是 400
-    noThinking: !!family && version < 3.7,
-    // 老模型的输出上限：3.0 是 4096、3.5 是 8192（Opus 3 也是 4096，要先判代际），Opus 4 / 4.1 是 32k，4.x 其余与 3.7 是 64k
-    output:
-      !family || version >= 4.6 ? 0 : version < 3.5 ? 4096 : version < 3.7 ? 8192 : family === "opus" && version < 4.5 ? 32000 : 64000,
+    // 思考从 3.7 起才有：更老的带上 thinking 就是 400；认不出族名的按最老的算
+    noThinking: version < 3.7,
+    output,
     version
   };
 }

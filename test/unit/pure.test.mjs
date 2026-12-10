@@ -352,7 +352,7 @@ test("repairEchartsOption：直角坐标的标签算进格子，没写格子的�
 });
 test("anthropicRequest：system 单列、工具结果并进 user、思考块回传、工具定义与思考预算换算", () => {
   const body = f.anthropicRequest({
-    model: "claude",
+    model: "claude-sonnet-4-5",
     max_tokens: 4096,
     temperature: 0.7,
     reasoning_effort: "medium",
