@@ -10,7 +10,9 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
 
-const { selectRelease, releaseName, programDirOf, sweepInstallers, downloadTo } = createRequire(import.meta.url)("../../server/update.js");
+const { selectRelease, releaseName, programDirOf, sweepInstallers, sweepOldPrograms, downloadTo } = createRequire(import.meta.url)(
+  "../../server/update.js"
+);
 const { extractZip, swap, restore, stopLaunched, gone, waitStarted, portFree, waitPortFree } = createRequire(import.meta.url)(
   "../../server/update-runner.js"
 );
@@ -574,6 +576,80 @@ test("执行器目录只回收跑完的，运行中与别的临时文件不动",
     assert.equal(fs.existsSync(running), true);
     assert.equal(fs.existsSync(other), true);
   } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// 换上新版后删不掉的旧程序目录（`<程序目录>.old-<时间戳>`）由下一次启动收：只认名字形状与里面的版本，
+// 同级正常目录、版本相同或更高的副本都不动
+test("旧程序目录只收名字对得上、版本比当前低的", () => {
+  const parent = fs.realpathSync(os.tmpdir()),
+    base = fs.mkdtempSync(path.join(parent, "yan-old-sweep-"));
+  try {
+    const program = path.join(base, "言"),
+      make = (name, version) => {
+        const dir = path.join(base, name);
+        fs.mkdirSync(dir, { recursive: true });
+        if (version) fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version }));
+        return dir;
+      };
+    fs.mkdirSync(program, { recursive: true });
+    fs.writeFileSync(path.join(program, "package.json"), JSON.stringify({ version: "1.4.18" }));
+    const older = make("言.old-1765000000000", "1.4.17"),
+      same = make("言.old-1765000000001", "1.4.18"),
+      newer = make("言.old-1765000000002", "1.4.19"),
+      noSuffix = make("言.old", "0.0.1"),
+      noTime = make("言.old-旧的一版", "0.0.1"),
+      noPackage = make("言.old-1765000000003"),
+      neighbour = make("别的目录", "1.0.0");
+    // 旧目录里那份 Node 也照原样摆着：删的是整棵树，不是只挑几个文件
+    const node = path.join(older, "node");
+    fs.mkdirSync(node, { recursive: true });
+    fs.writeFileSync(path.join(older, "言.exe"), "x");
+    assert.equal(sweepOldPrograms(program, "1.4.18"), 1);
+    assert.equal(fs.existsSync(older), false, "版本低的那一份收掉了");
+    assert.equal(fs.existsSync(node), false, "连它里面那份 Node 一起");
+    for (const kept of [program, same, newer, noSuffix, noTime, noPackage, neighbour])
+      assert.equal(fs.existsSync(kept), true, `不动：${path.basename(kept)}`);
+    // 认不出当前版本、或没有程序目录（源码里跑）时一个都不动
+    assert.equal(sweepOldPrograms(program, "main"), 0);
+    assert.equal(sweepOldPrograms("", "1.4.18"), 0);
+    assert.equal(sweepOldPrograms(path.join(parent, "没有这个目录", "言"), "1.4.18"), 0);
+  } finally {
+    if (path.dirname(fs.realpathSync(base)) !== parent || !path.basename(base).startsWith("yan-old-sweep-")) throw Error("测试清理越界");
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("旧程序目录这一回仍删不掉就跳过，下次启动再试", () => {
+  const parent = fs.realpathSync(os.tmpdir()),
+    base = fs.mkdtempSync(path.join(parent, "yan-old-busy-")),
+    program = path.join(base, "言"),
+    older = path.join(base, "言.old-1765000000000");
+  try {
+    for (const dir of [program, older]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: dir === program ? "1.4.18" : "1.4.17" }));
+    }
+    const original = fs.rmSync;
+    fs.rmSync = (target, options) => {
+      if (target === older) {
+        const error = Error("目录被占用");
+        error.code = "EBUSY";
+        throw error;
+      }
+      return original(target, options);
+    };
+    try {
+      assert.equal(sweepOldPrograms(program, "1.4.18"), 0, "删不掉不报错");
+      assert.equal(fs.existsSync(older), true);
+    } finally {
+      fs.rmSync = original;
+    }
+    assert.equal(sweepOldPrograms(program, "1.4.18"), 1, "下一次启动就收掉");
+    assert.equal(fs.existsSync(older), false);
+  } finally {
+    if (path.dirname(fs.realpathSync(base)) !== parent || !path.basename(base).startsWith("yan-old-busy-")) throw Error("测试清理越界");
     fs.rmSync(base, { recursive: true, force: true });
   }
 });

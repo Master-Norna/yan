@@ -246,9 +246,52 @@ function sweepInstallers(base = os.tmpdir()) {
   return removed;
 }
 
+// 旧目录比当前版本低吗：只比数字三段，缺一段或认不出的都算「不低」（宁可不删）
+function olderVersion(value, current) {
+  const older = versionParts(value),
+    mine = versionParts(current);
+  if (!older || !mine) return false;
+  const difference = older.findIndex((part, index) => part !== mine[index]);
+  return difference >= 0 && older[difference] < mine[difference];
+}
+// 换上新版之后删不掉的旧目录（`<程序目录>.old-<时间戳>`，就在程序目录旁边）由下一次启动收：
+// 运行的那一次杀软、索引器或资源管理器还占着它，只能留着。只认名字形状与里面 package.json 的版本——
+// 比当前版本低的才删，同级的正常目录、比当前还新的副本（用户自己解开的一份）都不碰；
+// 这一回仍删不掉就跳过，下次启动再试。
+function sweepOldPrograms(programDir, version) {
+  if (!programDir || !versionParts(version)) return 0;
+  const base = path.dirname(programDir),
+    prefix = `${path.basename(programDir)}.old-`;
+  let entries;
+  try {
+    entries = fs.readdirSync(base, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith(prefix) || !/^\d+$/.test(entry.name.slice(prefix.length))) continue;
+    const dir = path.join(base, entry.name);
+    let installed = "";
+    try {
+      installed = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version;
+    } catch {
+      continue;
+    }
+    if (!olderVersion(installed, version)) continue;
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      removed += 1;
+    } catch {}
+  }
+  return removed;
+}
+
 function routes({ version, port, storeRoot, busy }) {
   // 上一回更新留下的执行器目录：这一次启动时收掉
   sweepInstallers();
+  // 上一回更新删不掉的旧程序目录：这一次启动时再收一遍
+  sweepOldPrograms(programDirOf(), version);
   const updateDir = () => path.join(storeRoot(), "更新");
   const plan = body => {
     const wanted = releaseName(String(body?.version || "").trim());
@@ -311,5 +354,6 @@ module.exports = {
   verifyPackage,
   reusablePackage,
   versionParts,
-  sweepInstallers
+  sweepInstallers,
+  sweepOldPrograms
 };

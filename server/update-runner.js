@@ -373,7 +373,7 @@ async function main() {
       try {
         fs.rmSync(backup, { recursive: true, force: true });
       } catch (error) {
-        log(`旧目录暂时删不掉（${error.message}），留着等下次清理`);
+        log(`旧目录暂时删不掉（${error.message}），下次启动时再清理`);
       }
     }
   } catch (error) {
