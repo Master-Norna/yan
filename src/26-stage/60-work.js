@@ -1702,6 +1702,17 @@ function workViewingTarget() {
     same = !!file && !!own && workPathKey(file) === workPathKey(own);
   return { tab, file, own, same, revision: viewerRevision, borrowed: file && !same ? file : "" };
 }
+// 工具条上的「览 / 源」两枚：只在真能切的时候挂。
+// 表格与 .ipynb 的源码视图只有进了编辑才有（那时是整份纯文本的编辑框）；没进编辑时表格预览按原件开头一段
+// 解析（最多 400 行、200 万字符），交不出全份原文——挂着它只会把同一张表再画一遍，按下却什么也不变。
+function workRawToggleHtml(active, editing) {
+  if (!active || active.diff) return "";
+  const kind = fileKind(active.path).view,
+    ext = fileExtension(active.path);
+  if (kind !== "markdown" && kind !== "html" && !(editing && (kind === "table" || ext === "ipynb"))) return "";
+  const viewLabel = kind === "table" ? t("表格") : t("预览");
+  return `<button type="button" data-work-raw="false" aria-pressed="${!active.raw}" title="${viewLabel}" aria-label="${viewLabel}">${brushIcon("preview")}</button><button type="button" data-work-raw="true" aria-pressed="${active.raw}" title="${t("源码")}" aria-label="${t("源码")}">${brushIcon("code")}</button>`;
+}
 function workPaintTabs() {
   const tabs = $("#workTabs"),
     mode = $("#workDocMode");
@@ -1739,15 +1750,9 @@ function workPaintTabs() {
   );
   const active = work.tabs[work.active],
     borrowed = workViewingTarget().borrowed,
-    kind = active && fileKind(active.path).view,
-    ext = active && fileExtension(active.path),
     editing = active && !active.diff && workDrafts.has(active.path);
-  let views = "";
   // 借看的是另一份：不给原页签的「览 / 源」（那会切到别处的源码），只留它自己能做的
-  if (!borrowed && active && !active.diff && (kind === "markdown" || kind === "html" || kind === "table" || (editing && ext === "ipynb"))) {
-    const viewLabel = kind === "table" ? t("表格") : t("预览");
-    views = `<button type="button" data-work-raw="false" aria-pressed="${!active.raw}" title="${viewLabel}" aria-label="${viewLabel}">${brushIcon("preview")}</button><button type="button" data-work-raw="true" aria-pressed="${active.raw}" title="${t("源码")}" aria-label="${t("源码")}">${brushIcon("code")}</button>`;
-  }
+  let views = borrowed ? "" : workRawToggleHtml(active, editing);
   if (!borrowed && active?.diff && work.changeEntries.get(active.path)?.kind === "file")
     views = `<button type="button" data-work-current title="${t("查看当前文件")}" aria-label="${t("查看当前文件")}">${brushIcon("preview")}</button>`;
   let edit = "";
