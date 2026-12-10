@@ -15,10 +15,18 @@ const {
   resolveInside,
   pathIsInside,
   relPath,
+  canonicalPath,
   assertNoEscapingLink
 } = require("./paths.js");
+const sandbox = require("../sandbox.js");
 
-module.exports = function createArchive({ archiveHome, playable, lockFile = createLocks().lockFile, scratchBusy = () => false }) {
+module.exports = function createArchive({
+  archiveHome,
+  playable,
+  lockFile = createLocks().lockFile,
+  scratchBusy = () => false,
+  storeRoot = null
+}) {
   const failed = error => errorText(error, 300);
   // ---- 卷宗目录：页面上的卷宗即这一目录的视图。列出可见文件与子目录（跳过隐藏项、链接，受文件与目录合计条目上限约束），收入 / 取出 / 挪动 / 移出都限定在目录内 ----
   const ARCHIVE_LIST_LIMIT = 3000,
@@ -326,11 +334,26 @@ module.exports = function createArchive({ archiveHome, playable, lockFile = crea
       sendJson(res, 404, { error: failed(error) });
     }
   }
-  // 卷宗里的一项（文件或夹）：须在目录之内、不是根本身、不经链接出界
+  // 卷宗里的一项（文件或夹）：须在目录之内、不是根本身、不经链接出界；存储根里那几样与整个根也不动——
+  // 写它们早被拒（见 server/work/index.js 的 targetOf），改名与删除若放行，同一个文件就换条路丢了
   async function archiveItem(root, raw) {
     const target = archivePath(root, raw);
     if (target === root) throw Error("不能动卷宗根本身");
     await assertNoEscapingLink(root, target);
+    const storage = storeRoot ? storeRoot() : "";
+    if (storage) {
+      // 链接解出来的实际路径也可能是存储根（根本身就可能是链接），与 targetOf 一样两道都核
+      const real = await canonicalPath(target).catch(() => target),
+        realStorage = await canonicalPath(storage).catch(() => storage),
+        guarded =
+          sandbox.screenStorePath(target, storage) ||
+          sandbox.screenStoreRoot(target, storage) ||
+          sandbox.screenStorePath(real, storage) ||
+          sandbox.screenStoreRoot(real, storage) ||
+          sandbox.screenStorePath(real, realStorage) ||
+          sandbox.screenStoreRoot(real, realStorage);
+      if (guarded) throw Error(guarded);
+    }
     const stat = await fs.promises.stat(target).catch(() => null);
     if (!stat) throw Error(`卷宗里没有这一项：${raw}`);
     return { target, stat };

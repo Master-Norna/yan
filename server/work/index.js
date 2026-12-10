@@ -291,7 +291,7 @@ module.exports = function createWork({
       ...createFiles(work),
       ...createFind(work),
       ...createIntent(work),
-      ...createArchive({ archiveHome, playable, lockFile, scratchBusy })
+      ...createArchive({ archiveHome, playable, lockFile, scratchBusy, storeRoot })
     }
   };
 };
