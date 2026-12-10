@@ -344,6 +344,26 @@ function mergeConfig3(base, mine, theirs, unsettled = null, keepMemory = null) {
       (myPacks.has(id) !== oldPacks.has(id) ? myPacks : theirPacks).has(id)
     );
   }
+  // 专司两张卡与游目按一层字段合并。不是对象的旧值不能参与逐字段合并，也不能当作删掉整张卡。
+  const settingObject = (value, fallback = {}) =>
+    value === undefined ? {} : value && typeof value === "object" && !Array.isArray(value) ? value : fallback;
+  for (const key of ["dutyReview", "dutyImage", "stage"]) {
+    if (!(key in settings)) continue;
+    const old = settingObject(baseSettings[key]);
+    settings[key] = keyed(old, settingObject(mineSettings[key], old), settingObject(theirSettings[key], old));
+  }
+  // 折起的目录按增删合并；畸形旧值用基准，不把读失败当成用户展开了整个列表。
+  if (has("collapsedRepos")) {
+    const repoList = (value, fallback = []) =>
+        value === undefined ? [] : Array.isArray(value) ? value.filter(id => typeof id === "string") : fallback,
+      old = repoList(baseSettings.collapsedRepos),
+      oldRepos = new Set(old),
+      myRepos = new Set(repoList(mineSettings.collapsedRepos, old)),
+      theirRepos = new Set(repoList(theirSettings.collapsedRepos, old));
+    settings.collapsedRepos = [...new Set([...theirRepos, ...myRepos])].filter(id =>
+      (myRepos.has(id) !== oldRepos.has(id) ? myRepos : theirRepos).has(id)
+    );
+  }
   return {
     version: theirs.version ?? mine.version,
     settings,
