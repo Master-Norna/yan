@@ -6,6 +6,9 @@ defineTool({
   label: t("撮要"),
   offer: ctx => ctx.work,
   html: step => foldStepHtml(step),
+  // 重装这一答（下一问、续写、压缩转写）时照当时的样子写回：笔记一条、请它接着做一条，与当场递进去的同源
+  // （见 14-chat-engine/60-context.js 的 noteMessages）。笔记只走这里，不进行迹摘要——摘要每问都变，放进去提示缓存就断了
+  replay: step => (step.note ? noteMessages(step.note) : null),
   // 笔记记在步骤上；参数里那一份已随调用进了历史，步骤上不再存第二份。往来的替换等工具结果交回后由 runRounds 做
   run(step, args) {
     const note = String(args.note || "").trim();
