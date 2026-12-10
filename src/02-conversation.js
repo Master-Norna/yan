@@ -124,15 +124,48 @@ function draftKey(id = currentId) {
 function draftRecord(id = currentId) {
   return normalizeDraft(store.drafts?.[draftKey(id)]);
 }
+// 主输入框这一份稿的来处：对着哪个键、与配置对齐时是什么样。旁注那套同理（见 10-side-notes.js 的 syncSideDraftInput 与它的输入监听）
+let mainDraftAt = "",
+  mainDraftScope = null,
+  mainDraftSynced = "";
+// 草稿的内容：话、案上的件、引文。与上一次对齐时一样，就是这一页没动过它
+/** @param {string} text @param {Array<{ id?: string, name?: string }>} attachments @param {{ text?: string }|null} [quote] */
+function draftSignature(text, attachments, quote) {
+  return JSON.stringify([text, attachments.map(file => file.id || file.name || ""), quote?.text || ""]);
+}
+/** 记下眼前这一份为「没动过」的基准 @param {{ value?: string }|null} input */
+function markDraftSynced(input) {
+  mainDraftAt = draftKey();
+  mainDraftScope = bootstrap.store;
+  mainDraftSynced = draftSignature(input?.value || "", pendingAttachments, pendingQuote);
+}
 function persistDraft() {
   const input = currentConversation() ? $("#chatInput") : $("#welcomeInput"),
     key = draftKey(),
     text = input?.value || "",
     attachments = pendingAttachments.map(file => ({ ...file }));
+  // 这一页一个字也没添、案上也没多没少：输入框里放的是别处同步来的稿（或它还没跟上），别拿它去删掉、盖掉存储里那一份
+  if (mainDraftScope === bootstrap.store && key === mainDraftAt && draftSignature(text, attachments, pendingQuote) === mainDraftSynced)
+    return;
   store.drafts ||= {};
   if (text || attachments.length || pendingQuote) store.drafts[key] = { text, attachments, quote: pendingQuote, updatedAt: now() };
   else delete store.drafts[key];
+  markDraftSynced(input);
   saveStoreSoon();
+}
+// 配置同步可能带回另一页刚写的稿（见 01-store/20-config.js 的 adoptConfig）：只把配置投到输入框，不把旧输入框反写回去。
+// 正打着字时不投——投了就把打的字冲掉；只把基准挪到眼前这一份，此后离页、切对话都不再拿它去盖别页的稿
+function syncMainDraftInput() {
+  if (mainDraftScope !== bootstrap.store || !mainDraftAt) return;
+  const key = draftKey(),
+    input = currentConversation() ? $("#chatInput") : $("#welcomeInput");
+  if (!input || key !== mainDraftAt) return;
+  const text = normalizeDraft(store.drafts?.[key]).text;
+  if (input.value !== text && document.activeElement !== input) {
+    input.value = text;
+    grow(input);
+  }
+  markDraftSynced(input);
 }
 function restoreDraft() {
   if (view !== "chat") return;
@@ -148,6 +181,7 @@ function restoreDraft() {
   if (!input) return;
   input.value = draft.text;
   grow(input);
+  markDraftSynced(input);
 }
 function clearDraft(id = currentId) {
   store.drafts ||= {};

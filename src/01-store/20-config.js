@@ -370,7 +370,10 @@ function adoptConfig(config, savedAt, base = "", { preserveEditor = true } = {})
   store.memory = meta.memory;
   if (live) store.memory.items = store.memory.items.map(item => (item.category === editing ? live : item));
   store.drafts = meta.drafts;
+  // 草稿也换进来了：旁注与主输入框各把眼前这一格对回配置（别的页面刚写的稿投进输入框；
+  // 正打着字的不投，只把基准挪过去，此后离页、切对话都不再拿旧输入框去盖它）
   syncSideDraftInput();
+  syncMainDraftInput();
   if (!profiles().some(p => p.id === store.settings.activeProfileId)) store.settings.activeProfileId = profiles()[0]?.id || "";
   metaRevision = Math.max(metaRevision, savedAt);
   const adopted = JSON.stringify(metaOf());
