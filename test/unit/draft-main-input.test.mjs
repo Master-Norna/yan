@@ -13,6 +13,7 @@ const names = [
   "store",
   "bootstrap",
   "document",
+  `snapshot: () => ({ attachments: pendingAttachments.map(file => ({ ...file })), quote: pendingQuote })`,
   `setup: input => {
     bootstrap.store = { root: "test" };
     const c = { id: "X", messages: [] };
@@ -34,9 +35,9 @@ const names = [
 ];
 const newInput = () => ({ value: "", style: {}, scrollHeight: 40 });
 // 别页写了半句、已落进配置：这一页经 refreshConfigFromDisk 或自己的 409 合并换进来
-const otherPageWrites = (f, text) => {
+const otherPageWrites = (f, text, attachments = [], quote = null) => {
   const config = structuredClone(f.metaOf());
-  config.drafts = { ...config.drafts, X: { text, attachments: [], quote: null, updatedAt: 2 } };
+  config.drafts = { ...config.drafts, X: { text, attachments, quote, updatedAt: 2 } };
   f.adoptConfig(config, Date.now());
 };
 
@@ -110,6 +111,33 @@ test("没在打字：输入框换成别页的稿，不接着写就不算改过�
     input.value = "";
     f.persistDraft();
     assert.equal(f.store.drafts.X, undefined, "本页真清空了就删键");
+  } finally {
+    restore();
+  }
+});
+
+test("跨页更新文件和引文时，聚焦只保护文字，不把已移除的附件带回去", () => {
+  const input = newInput();
+  const f = load(names);
+  const restore = f.setup(input);
+  try {
+    const old = { id: "old", name: "old.txt" };
+    const next = { id: "new", name: "new.txt" };
+    const quote = { text: "同样的字", messageId: "", url: "https://example.test/new" };
+    otherPageWrites(f, "初稿", [old], { ...quote, url: "https://example.test/old" });
+    assert.deepEqual(f.snapshot().attachments, [old]);
+    f.document.activeElement = input;
+    otherPageWrites(f, "别页也改了字", [next], quote);
+    assert.equal(input.value, "初稿");
+    assert.deepEqual(f.snapshot().attachments, [next]);
+    assert.equal(f.snapshot().quote.url, quote.url);
+    input.value = "本页继续写";
+    f.persistDraft();
+    assert.deepEqual(f.store.drafts.X.attachments, [next]);
+    assert.equal(f.store.drafts.X.quote.url, quote.url);
+    otherPageWrites(f, "别页删掉附件与引文");
+    assert.deepEqual(f.snapshot().attachments, []);
+    assert.equal(f.snapshot().quote, null);
   } finally {
     restore();
   }

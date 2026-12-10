@@ -153,23 +153,23 @@ function persistDraft() {
   markDraftSynced(input);
   saveStoreSoon();
 }
-// 配置同步可能带回另一页刚写的稿（见 01-store/20-config.js 的 adoptConfig）：只把配置投到输入框，不把旧输入框反写回去。
-// 正打着字时不投——投了就把打的字冲掉；只把基准挪到眼前这一份，此后离页、切对话都不再拿它去盖别页的稿
+// 配置同步可能带回另一页刚写的稿（见 adoptConfig）。聚焦时只保护正在输入的文字；
+// 附件和引文仍要对齐，否则继续打字或发送会带回刚在别页移除的内容。
 function syncMainDraftInput() {
   if (mainDraftScope !== bootstrap.store || !mainDraftAt) return;
   const key = draftKey(),
     input = currentConversation() ? $("#chatInput") : $("#welcomeInput");
   if (!input || key !== mainDraftAt) return;
-  const text = normalizeDraft(store.drafts?.[key]).text;
-  if (input.value !== text && document.activeElement !== input) {
-    input.value = text;
+  const draft = draftRecord();
+  if (input.value !== draft.text && document.activeElement !== input) {
+    input.value = draft.text;
     grow(input);
   }
+  if (JSON.stringify([pendingAttachments, pendingQuote]) !== JSON.stringify([draft.attachments, draft.quote])) applyDraftExtras(draft);
   markDraftSynced(input);
 }
-function restoreDraft() {
-  if (view !== "chat") return;
-  const draft = draftRecord();
+/** @param {Draft} draft */
+function applyDraftExtras(draft) {
   pendingAttachments = draft.attachments.map(file => ({ ...file }));
   // 欢迎页也有引文框（游目圈点可引进新对话），草稿里有就照样放回
   pendingQuote = draft.quote;
@@ -177,6 +177,11 @@ function restoreDraft() {
   // 案上那几件也一并画：renderQuote 只在「引文撤了」时才顺手重画附件条，收尾把补言放回案上这条路不走整页 render，
   // 少这一下就是「话回来了、附件条里没有它」，而下一问照样会把它送出去（见 10-send.js 的 putBack）
   renderAttachments();
+}
+function restoreDraft() {
+  if (view !== "chat") return;
+  const draft = draftRecord();
+  applyDraftExtras(draft);
   const input = currentConversation() ? $("#chatInput") : $("#welcomeInput");
   if (!input) return;
   input.value = draft.text;
