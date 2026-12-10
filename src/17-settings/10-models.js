@@ -299,10 +299,14 @@ function bindModelSettings() {
     setTimeout(() => document.querySelector(`[data-profile-card="${p.id}"] [data-field="name"]`)?.focus(), 0);
   });
   document.querySelectorAll("[data-profile-card]").forEach(card => {
-    const p = profiles().find(item => item.id === card.dataset.profileCard);
-    if (!p) return;
+    // 配置随时可能被别处换进来（见 01-store/20-config.js 的 adoptConfig）：事件里按 id 现查，不攥着换配置前的那一份——
+    // 攥着的话，此后打的字静默进了脱队的对象，不存盘也不报错（与预设卡、记忆编辑器同一个写法）
+    const profile = () => profiles().find(item => item.id === card.dataset.profileCard) || null;
+    if (!profile()) return;
     card.querySelectorAll("[data-field]").forEach(input =>
       input.addEventListener("input", e => {
+        const p = profile();
+        if (!p) return;
         const field = e.target.dataset.field;
         // 温度清空即不传（Number("") 是 0，不能照转）
         if (field === "temperature" && !e.target.value.trim()) delete p.temperature;
@@ -318,10 +322,15 @@ function bindModelSettings() {
       })
     );
     // 手动输入的模型 ID：改定了（失焦或回车）探一下它认哪几档
-    card.querySelector('[data-field="model"]')?.addEventListener("change", () => void reportReasoningProbe(p, card));
+    card.querySelector('[data-field="model"]')?.addEventListener("change", () => {
+      const p = profile();
+      if (p) void reportReasoningProbe(p, card);
+    });
     const amount = card.querySelector("[data-quota-amount]"),
       unit = card.querySelector("[data-quota-unit]");
     const applyQuota = () => {
+      const p = profile();
+      if (!p) return;
       const value = amount.value.trim() ? `${amount.value.trim()}${unit.value}` : "",
         valid = !value || parseTokenLimit(value) !== null;
       if (valid) amount.removeAttribute("aria-invalid");
@@ -338,6 +347,8 @@ function bindModelSettings() {
     amount.addEventListener("input", applyQuota);
     unit.addEventListener("change", applyQuota);
     card.querySelector("[data-model-select]")?.addEventListener("change", e => {
+      const p = profile();
+      if (!p) return;
       const model = pickModel(/** @type {HTMLSelectElement} */ (e.target), card.querySelector('[data-field="model"]'));
       if (!model) return;
       p.model = model;
@@ -349,6 +360,8 @@ function bindModelSettings() {
     card.querySelectorAll("[data-toggle-field]").forEach(
       button =>
         (button.onclick = () => {
+          const p = profile();
+          if (!p) return;
           p[button.dataset.toggleField] = button.dataset.value === "true";
           saveStore();
           renderSettings();
@@ -357,7 +370,8 @@ function bindModelSettings() {
     card.querySelectorAll("[data-choice-field]").forEach(
       button =>
         (button.onclick = () => {
-          if (button.disabled) return;
+          const p = profile();
+          if (!p || button.disabled) return;
           const field = button.dataset.choiceField;
           if (field === "api") p.baseUrl = baseUrlAfterSwitch(p, button.dataset.value);
           p[field] = button.dataset.value;
@@ -368,16 +382,21 @@ function bindModelSettings() {
     // toggle 不冒泡：卡片自己的开合与里头「高级配置」的开合各听各的
     card.addEventListener("toggle", e => {
       if (e.target !== card) return;
-      if (card.open) profileOpen.add(p.id);
-      else profileOpen.delete(p.id);
+      if (card.open) profileOpen.add(card.dataset.profileCard);
+      else profileOpen.delete(card.dataset.profileCard);
     });
     card.querySelector(".profile-advanced")?.addEventListener("toggle", e => {
-      if (e.target.open) advancedOpen.add(p.id);
-      else advancedOpen.delete(p.id);
+      if (e.target.open) advancedOpen.add(card.dataset.profileCard);
+      else advancedOpen.delete(card.dataset.profileCard);
     });
-    card
-      .querySelectorAll("[data-profile-action]")
-      .forEach(button => (button.onclick = () => handleProfileAction(p, button.dataset.profileAction, card)));
+    card.querySelectorAll("[data-profile-action]").forEach(
+      button =>
+        (button.onclick = () => {
+          const p = profile();
+          // 照旧把这一次动作的 promise 交回调用方
+          return p ? handleProfileAction(p, button.dataset.profileAction, card) : undefined;
+        })
+    );
   });
   if (document.querySelector("[data-chatgpt-account]")) void refreshChatgptAccount();
 }
