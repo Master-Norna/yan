@@ -2173,6 +2173,36 @@ const DELETE_WORD = /\b(?:Remove-Item|ri|rm|del|erase|rmdir|rd)\b/i;
 // 操作数按 workdir 解析成规范路径再判：只认绝对路径的话，`Remove-Item ..\other -Recurse` 一个绝对路径都没有，
 // 审档就这么把它放过去了。$dir、cd 过去的相对路径静态看不出来，与本文件其余规则一样不猜
 const DELETE_PROGRAM = /^(?:remove-item|ri|rm|del|erase|rmdir|rd)$/i;
+// 搬走与删掉一样会让一样东西从原处消失：改名的目标、移动的来源都算「动」了它。
+// 落点不算——把一份文件挪进存储根，根还在，不该按「搬走根」拦。
+const MOVE_PROGRAM = /^(?:move-item|mi|move|mv|ren|rename|rni)$/i;
+const MOVE_WORD = /\b(?:Move-Item|mi|move|mv|ren|rename|rni)\b/i;
+/**
+ * 一条删除或搬运调用里「会被删掉或搬走的来源」：删的看全部操作数，搬的只看来源
+ * （-Destination 与第二个位置参数是落点，不算）。 @param {any} call
+ */
+function destructiveOperands(call) {
+  const values = call.args.map(arg => arg.value),
+    moving = MOVE_PROGRAM.test(call.name);
+  if (call.shell === "powershell") {
+    const operands = boundaryPsOperands(values);
+    if (!operands) return [];
+    const { positional, paths } = operands;
+    if (!moving) return paths.length ? paths : positional;
+    // 搬：-Path 或第一个位置参数是来源；-Destination 与第二个位置参数是落点
+    return paths.length ? paths : positional.slice(0, 1);
+  }
+  const words = [];
+  let options = true;
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    if (options && value === "--") options = false;
+    else if (!options || !value.startsWith("-") || value === "-") words.push(value);
+    else if (/^(?:-t|--target-directory|-S|--suffix)$/.test(value)) i++; // 带值的选项
+  }
+  if (!moving) return words;
+  return boundaryOption(values, "-t", "--target-directory") ? words : words.slice(0, -1);
+}
 // 这一段是递归删吗：cmd 与 PowerShell 的 /s（del /s、rmdir /s）、POSIX 的 --recursive、
 // PowerShell 的 -Recurse 及唯一前缀（-r、-Rec、-Recurse:$true；-Recurse:$false 不算）、
 // POSIX 短选项簇里的 r（-rf、-fr、-R）。del、erase、rm 在 PowerShell 里都是 Remove-Item 的别名，
@@ -3934,6 +3964,27 @@ function screenStorePath(full, root) {
     target = normalizeLower(path.resolve(withoutExtendedPrefix(withoutDataStream(full))));
   return STORE_SECRETS.some(name => pathIsInside(normalizeLower(path.join(base, name)), target)) ? `拒绝：${STORE_WHY}` : null;
 }
+// 整棵存储根：删掉或搬走 .yan 本身——乃至它的某一层上级——配置、对话、备份、卷宗就一起没了。
+// 与上面三样不同，这一道守的是「根本身」；根里面的正常删改（卷宗、工作目录里的东西）不动，那是日常。
+const STORE_TREE_WHY = "不删、不搬言的存储根本身（配置、对话、卷宗都在里面）；要清理请在根里的卷宗或工作目录中动手";
+/**
+ * 一个路径是不是存储根本身或它的某一层上级（相对路径按 workdir 解析）。是则返回原因
+ * @param {string} full @param {string} root @param {string} [workdir]
+ */
+function screenStoreRoot(full, root, workdir = "") {
+  if (!root) return null;
+  const P = pathFor(root),
+    base = normalizeLower(P.resolve(withoutExtendedPrefix(root)), P),
+    value = withoutDataStream(String(full || "")).trim(),
+    cwd = String(workdir || "").trim();
+  if (!value || dynamicPath(value)) return null;
+  // 盘符样的 `C:foo`、`http:` 之类不是要解析的路径（与 outsideWorkWriteWhy 同一口径）
+  if (P === path.win32 && /^(?:[a-z]:(?![\\/])|[^\\/:]+(?<!^[a-z]):)/i.test(value)) return null;
+  if (!P.isAbsolute(value) && !cwd) return null;
+  const target = normalizeLower(P.resolve(withoutExtendedPrefix(cwd || "."), withoutExtendedPrefix(value)), P);
+  // insideUnder 在两者相等时也成立：目标是根本身，或根本身在目标里面（删的是一片把根包住的上级）
+  return insideUnder(P, target, base) ? `拒绝：${STORE_TREE_WHY}` : null;
+}
 /**
  * 通配写法能不能盖住这个名字（大小写不敏感）：配置*、*.json、配置?json 都能盖住配置.json。
  * 通配不跨分隔符——* 只盖同一层里的一截。 @param {string} pattern @param {string} name
@@ -3985,7 +4036,16 @@ function screenStoreCommand(command, root, workdir) {
       insideUnder(P, rootPath, normalizeLower(P.resolve(workdir || ""), P));
   if (named && near) return `拒绝：${STORE_WHY}`;
   const tokens = raw.match(/[^\s"'`;|&<>()]+/g) || [];
-  return tokens.some(token => storeSecretHit(token, rootPath, workdir)) ? `拒绝：${STORE_WHY}` : null;
+  if (tokens.some(token => storeSecretHit(token, rootPath, workdir))) return `拒绝：${STORE_WHY}`;
+  // 删掉或搬走存储根本就不同了：`Remove-Item -Recurse ..`（在卷宗、工作里）、`ri -r .yan`（在上一层）、
+  // `mv .. 别处`——都不写「配置」这类名字，上面两道一个也认不出。这一道不再看名字，只看删/搬的目标落在哪
+  if (!DELETE_WORD.test(raw) && !MOVE_WORD.test(raw)) return null;
+  const scanned = shellText(raw, P === path.win32 ? "powershell" : "posix");
+  for (const call of commandInvocations(scanned, { keepHomeWords: true })) {
+    if (!DELETE_PROGRAM.test(call.name) && !MOVE_PROGRAM.test(call.name)) continue;
+    if (destructiveOperands(call).some(value => screenStoreRoot(value, root, workdir))) return `拒绝：${STORE_TREE_WHY}`;
+  }
+  return null;
 }
 
 module.exports = {
@@ -3998,5 +4058,6 @@ module.exports = {
   sandboxEnv,
   screenPath,
   screenStorePath,
+  screenStoreRoot,
   screenStoreCommand
 };

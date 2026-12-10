@@ -8,7 +8,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const createWork = require("../../server/work/index.js");
-const { screenStorePath, screenStoreCommand } = require("../../server/sandbox.js");
+const { screenStorePath, screenStoreRoot, screenStoreCommand } = require("../../server/sandbox.js");
 
 const win = process.platform === "win32",
   R = win ? "E:\\聊天记录\\.yan" : "/Users/a/聊天记录/.yan",
@@ -72,7 +72,7 @@ writeFileSync(path.join(root, "配置备份", "a.json"), '{"apiKey":"sk-canary"}
 writeFileSync(path.join(archive, "笔记.md"), "sk-canary 是测试用的字样\n");
 after(() => rmSync(root, { recursive: true, force: true }));
 const work = createWork({ archiveHome: () => archive, workHome: () => archive, storeRoot: () => root, toolEnv: env => env });
-async function call(route, body) {
+async function send(urlPath, body) {
   const req = Readable.from([Buffer.from(JSON.stringify({ workdir: archive, ...body }))]);
   let status = 0,
     text = "";
@@ -92,9 +92,10 @@ async function call(route, body) {
       this.writableEnded = true;
     }
   };
-  await work.routes[`POST /api/work/${route}`](req, res);
+  await work.routes[urlPath](req, res);
   return { status, data: JSON.parse(text || "{}") };
 }
+const call = (route, body) => send(`POST /api/work/${route}`, body);
 
 test("宽档、没开沙箱也拦：读、写配置，读备份", async () => {
   for (const [route, body] of [
@@ -143,3 +144,71 @@ test(
     for (const p of [j("卷宗", "a.md"), j("卷宗", "配置.json"), j("对话")]) assert.equal(screenStorePath(p, root), null, p);
   }
 );
+
+// ── 存储根本身：删掉或搬走整棵树（12-09 体检第 1 条） ──
+test("screenStoreRoot：根本身与它的上级算，根里面的不算", () => {
+  const parent = path.dirname(R),
+    J卷宗 = J("卷宗");
+  for (const p of [R, parent, `${R}${path.sep}`]) assert.ok(screenStoreRoot(p, R), p);
+  assert.ok(screenStoreRoot("..", R, J卷宗), "卷宗里的 .. 就是根");
+  assert.ok(screenStoreRoot(".." + path.sep + "..", R, J("工作")), "从上两层看，根本身在里头");
+  assert.equal(screenStoreRoot(J卷宗, R, J卷宗), null);
+  assert.equal(screenStoreRoot(J("卷宗", "a.md"), R, J卷宗), null);
+  assert.equal(screenStoreRoot(path.join(parent, "别处"), R, parent), null);
+  assert.equal(screenStoreRoot("", R, J卷宗), null);
+});
+
+test("screenStoreCommand：删或搬存储根本身整棵树都拦，宽严两档同一道", () => {
+  for (const [command, workdir] of win
+    ? [
+        ["Remove-Item -Recurse ..", J("卷宗")],
+        ["ri -r -fo ..", J("工作")],
+        ["Remove-Item -Recurse .yan", path.dirname(R)],
+        ["rd /s /q .yan", path.dirname(R)],
+        ["Move-Item .. D:\\x", J("卷宗")],
+        ["mv .. D:\\x", J("卷宗")],
+        ["ren .yan yan-旧", path.dirname(R)]
+      ]
+    : [
+        ["rm -rf ..", J("卷宗")],
+        ["rm -rf .yan", path.dirname(R)],
+        ["mv .. /tmp/x", J("卷宗")],
+        ["mv .yan yan-旧", path.dirname(R)]
+      ])
+    assert.match(screenStoreCommand(command, R, workdir) || "", /存储根/, command);
+});
+
+test("screenStoreCommand：根里面的清理、以及把东西挪进根里，照旧放行", () => {
+  for (const [command, workdir] of win
+    ? [
+        ["Remove-Item -Recurse .\\build", J("卷宗")],
+        ["Remove-Item -Recurse dist", project],
+        ["Move-Item .\\a.md ..", J("卷宗")],
+        ["Move-Item .. D:\\x", project]
+      ]
+    : [
+        ["rm -rf ./build", J("卷宗")],
+        ["rm -rf dist", project],
+        ["mv ./a.md ..", J("卷宗")],
+        // 上层不包着存储根才放行：/Users/a 是 /Users/a/聊天记录/.yan 的上级，挪它照拦（另有用例钉）
+        ["mv .. /tmp/x", "/tmp/work"]
+      ])
+    assert.equal(screenStoreCommand(command, R, workdir), null, command);
+});
+
+test("卷宗接口：改名、删除存储根本身与根里的配置都拒，卷宗里的文件照删", async () => {
+  const parent = path.dirname(root);
+  for (const [url, body] of [
+    ["POST /api/archive/remove", { root: parent, path: path.basename(root) }],
+    ["POST /api/archive/move", { root: parent, path: path.basename(root), name: "旧存储" }],
+    ["POST /api/archive/move", { root, path: "配置.json", name: "配置-改.json" }],
+    ["POST /api/archive/remove", { root, path: "配置备份" }]
+  ]) {
+    const { status, data } = await send(url, body);
+    assert.notEqual(status, 200, url);
+    assert.match(data.error, /存储根|配置与登录文件/, url);
+  }
+  writeFileSync(path.join(archive, "临时.txt"), "x");
+  const { status, data } = await send("POST /api/archive/remove", { root: archive, path: "临时.txt" });
+  assert.equal(status, 200, data.error);
+});
