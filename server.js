@@ -17,7 +17,7 @@ function currentBundler() {
   }
   return bundler;
 }
-const { sendJson, stamp } = require("./server/http.js");
+const { sendJson, stamp, hostMatchesPort } = require("./server/http.js");
 const createIdleTracker = require("./server/lifecycle.js");
 const { openUrl, systemProxy } = require("./server/platform.js");
 const { hideFromTaskbar } = require("./server/taskbar.js");
@@ -91,11 +91,9 @@ function securityHeaders(req, res) {
 function allowedOrigin(origin) {
   return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin || "");
 }
-// Host 头只认本机的这个端口：防 DNS 重绑定——恶意域名解析到 127.0.0.1 后，它的页面对桥接发的是「同源」请求，GET 不带 Origin，
-// 只看 Origin 就会被当成本机脚本放行（卷宗的取件接口能读到任意路径）
+// Host 头只认本机的这个端口：防 DNS 重绑定（判据在 server/http.js 的 hostMatchesPort，端口是 80 时也认不带端口的主机名）
 function trustedHost(req) {
-  const host = String(req.headers.host || "").toLowerCase();
-  return host === `127.0.0.1:${PORT}` || host === `localhost:${PORT}`;
+  return hostMatchesPort(req.headers.host, PORT);
 }
 function corsHeaders(req, res) {
   const origin = req.headers.origin;
