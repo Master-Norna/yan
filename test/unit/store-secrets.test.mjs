@@ -190,7 +190,8 @@ test("screenStoreCommand：根里面的清理、以及把东西挪进根里，�
         ["rm -rf ./build", J("卷宗")],
         ["rm -rf dist", project],
         ["mv ./a.md ..", J("卷宗")],
-        ["mv .. /tmp/x", project]
+        // 上层不包着存储根才放行：/Users/a 是 /Users/a/聊天记录/.yan 的上级，挪它照拦（另有用例钉）
+        ["mv .. /tmp/x", "/tmp/work"]
       ])
     assert.equal(screenStoreCommand(command, R, workdir), null, command);
 });
