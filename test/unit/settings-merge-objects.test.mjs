@@ -73,3 +73,19 @@ test("本页没动过的整份对象照旧取对方的；两边都没有的键�
   assert.equal(merged.settings.dutyImage.model, "m-theirs");
   assert.equal(merged.settings.stage, undefined, "本页没动、对方删了：不该留一个空对象");
 });
+
+test("别页的目录配置损坏时，合并不吞掉本页的有效目录和其它改动", () => {
+  const b = base(),
+    mine = derive(b, s => {
+      s.collapsedRepos = ["a", "b", "new"];
+      s.stage.search = "google";
+    }),
+    theirs = derive(b, s => {
+      s.collapsedRepos = {};
+      s.dutyImage = "legacy";
+    });
+  const merged = f.mergeConfig3(b, mine, theirs);
+  assert.deepEqual([...merged.settings.collapsedRepos], ["a", "b", "new"]);
+  assert.equal(merged.settings.stage.search, "google");
+  assert.equal(merged.settings.dutyImage.model, "m-old");
+});

@@ -344,16 +344,22 @@ function mergeConfig3(base, mine, theirs, unsettled = null, keepMemory = null) {
       (myPacks.has(id) !== oldPacks.has(id) ? myPacks : theirPacks).has(id)
     );
   }
-  // 专司两张卡与游目那份设置都是「一层字段的物件」：两页各改不同字段时按字段合并，后写者不会把别页已落盘的整份翻回去
-  // （生图卡里换了模型的那一页，不该把别页刚填的 Key 盖回旧值；游目的浏览器换来换去有版本倒退的风险）。
-  // 只在它照上面的按键规矩还留着时才细分：一页删了、另一页没动过的，就跟别的设置一样随之删去，不凭空留一个空对象
-  for (const key of ["dutyReview", "dutyImage", "stage"])
-    if (key in settings) settings[key] = keyed(baseSettings[key], mineSettings[key], theirSettings[key]);
-  // 折起的目录是一份集合：按每一处的增删分别认，与上面 env.packs 同一个写法
+  // 专司两张卡与游目按一层字段合并。不是对象的旧值不能参与逐字段合并，也不能当作删掉整张卡。
+  const settingObject = (value, fallback = {}) =>
+    value === undefined ? {} : value && typeof value === "object" && !Array.isArray(value) ? value : fallback;
+  for (const key of ["dutyReview", "dutyImage", "stage"]) {
+    if (!(key in settings)) continue;
+    const old = settingObject(baseSettings[key]);
+    settings[key] = keyed(old, settingObject(mineSettings[key], old), settingObject(theirSettings[key], old));
+  }
+  // 折起的目录按增删合并；畸形旧值用基准，不把读失败当成用户展开了整个列表。
   if (has("collapsedRepos")) {
-    const oldRepos = new Set(baseSettings.collapsedRepos || []),
-      myRepos = new Set(mineSettings.collapsedRepos || []),
-      theirRepos = new Set(theirSettings.collapsedRepos || []);
+    const repoList = (value, fallback = []) =>
+        value === undefined ? [] : Array.isArray(value) ? value.filter(id => typeof id === "string") : fallback,
+      old = repoList(baseSettings.collapsedRepos),
+      oldRepos = new Set(old),
+      myRepos = new Set(repoList(mineSettings.collapsedRepos, old)),
+      theirRepos = new Set(repoList(theirSettings.collapsedRepos, old));
     settings.collapsedRepos = [...new Set([...theirRepos, ...myRepos])].filter(id =>
       (myRepos.has(id) !== oldRepos.has(id) ? myRepos : theirRepos).has(id)
     );
