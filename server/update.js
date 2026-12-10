@@ -210,18 +210,51 @@ async function downloadOne(url, file, signal, digest, fetchImpl) {
   }
   return { file, bytes, cached: false };
 }
-// 启动执行器：复制一份临时 Node（不占用将被替换的 node.exe），把执行器与参数写到同一临时目录
-function launchInstaller({ programDir, zip, version, target, log, port }) {
+// 起一个后台进程，并把「起不来」当场判出来：spawn 失败（ENOENT、EMFILE 这类）不抛，是在下一次事件循环里
+// 发一个 'error'；只看 pid 拿不到原因，不接 'error' 又会变成 uncaughtException（server.js 只打印、不拦退出）。
+// 等这两件事里先来的那一个：'spawn' 表示起来了，'error' 表示没起来。
+async function spawnDetached(command, args, options) {
+  const child = spawn(command, args, options),
+    failure = await new Promise(resolve => {
+      child.once("error", resolve);
+      child.once("spawn", () => resolve(null));
+    });
+  if (failure) throw failure;
+  return child;
+}
+// 启动执行器：复制一份临时 Node（不占用将被替换的 node.exe），把执行器与参数写到同一临时目录。
+// 起不来（那份副本拷不过去、或 spawn 报错）就收掉临时目录、把错交出去，路由据此回 400 且不退出——
+// 照旧回「正在退出并安装」再 exit 的话，应用消失、版本没变，也没有执行器去回滚。
+async function launchInstaller({ programDir, zip, version, target, log, port }, { runtime = process.execPath } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "yan-update-"));
-  const node = path.join(temp, process.platform === "win32" ? "node.exe" : "node");
-  fs.copyFileSync(process.execPath, node);
-  if (process.platform !== "win32") fs.chmodSync(node, 0o755);
-  fs.copyFileSync(path.join(__dirname, "update-runner.js"), path.join(temp, "runner.js"));
-  const params = path.join(temp, "params.json");
-  fs.writeFileSync(params, JSON.stringify({ pid: process.pid, port, programDir, zip, version, target, log }), "utf8");
-  const child = spawn(node, [path.join(temp, "runner.js"), params], { cwd: temp, detached: true, stdio: "ignore", windowsHide: true });
-  child.unref();
-  return temp;
+  try {
+    const node = path.join(temp, process.platform === "win32" ? "node.exe" : "node");
+    fs.copyFileSync(runtime, node);
+    if (process.platform !== "win32") fs.chmodSync(node, 0o755);
+    fs.copyFileSync(path.join(__dirname, "update-runner.js"), path.join(temp, "runner.js"));
+    const params = path.join(temp, "params.json");
+    fs.writeFileSync(params, JSON.stringify({ pid: process.pid, port, programDir, zip, version, target, log }), "utf8");
+    const child = await spawnDetached(node, [path.join(temp, "runner.js"), params], {
+      cwd: temp,
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true
+    });
+    // 起来之后万一再报错：进更新日志（spawnDetached 挂着的监听已接住，不会成 uncaughtException）
+    child.once("error", error => {
+      try {
+        fs.appendFileSync(log, `执行器出错：${error.message}\n`);
+      } catch {}
+    });
+    child.unref();
+    return temp;
+  } catch (error) {
+    // 这一份临时目录（含近 90 MB 的 Node 副本）没有 finished 记号，下次启动的清扫不收，只能当场收
+    try {
+      fs.rmSync(temp, { recursive: true, force: true });
+    } catch {}
+    throw Error(`更新执行器起不来：${error.message}`);
+  }
 }
 // 执行器跑完后会在自己的目录里留一枚 finished 记号；它跑在临时目录里、还带着一份 Node（Windows 上近 90 MB）。
 // 正在跑时删不掉自己（node.exe 被占用），由下一次启动按记号回收：只认本应用建的那批目录，
@@ -337,7 +370,7 @@ function routes({ version, port, storeRoot, busy }) {
         if (!programDir) throw Error("当前不是从便携包运行，请手动下载后替换");
         if (inside(storeRoot(), programDir)) throw Error("存储位置在程序目录里，不能自动替换");
         if (!fs.existsSync(file)) throw Error("更新包还没下载好");
-        launchInstaller({
+        await launchInstaller({
           programDir,
           zip: file,
           version: clean,
@@ -358,6 +391,8 @@ module.exports = {
   releaseName,
   programDirOf,
   downloadTo,
+  launchInstaller,
+  spawnDetached,
   verifyPackage,
   reusablePackage,
   versionParts,
