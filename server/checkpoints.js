@@ -213,7 +213,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
   const INTENT_DIR = INTENT_PATH.slice(0, INTENT_PATH.lastIndexOf("/")),
     INTENT_PATHS = [INTENT_PATH, INTENT_LEGACY_PATH],
     isIntent = rel => INTENT_PATHS.includes(rel);
-  async function walk(root, visit, onUnreadable = (/** @type {string} */ _rel) => {}) {
+  async function walk(root, visit, onUnreadable = (/** @type {string} */ _rel) => {}, onSkipped = (/** @type {string} */ _rel) => {}) {
     const skipped = skip().map(dir => path.resolve(dir));
     /** @param {boolean} sealed 这一层整棵被忽略、只为收图进来：除它以外一律记「不明」 */
     const down = async (abs, rel, rules, sealed) => {
@@ -234,6 +234,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
         }
         // 只为收图而进来的这一层：别的（记忆、探针、日志、浏览器配置）一律「不明」，不下钻
         if (sealed && !(entry.isFile() && isIntent(sub))) {
+          onSkipped(sub);
           items.push(["x", entry.name]);
           continue;
         }
@@ -243,6 +244,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
             // 图还没创建也进去看一眼：确认它那一刻不存在，退回才能删掉这一答新建的。
             reenter = shut && sub === INTENT_DIR;
           if (shut && !reenter) {
+            onSkipped(sub);
             items.push(["x", entry.name]);
             continue;
           }
@@ -259,7 +261,11 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
           // 日后 .gitignore 那条规则去掉、新露出来的兄弟（日志、探针）就会被当成这一答新加的删掉
           if (reenter) items.push(["x", entry.name]);
         } else if (entry.isFile()) {
-          items.push(ignored(own, sub, false) && !isIntent(sub) ? ["x", entry.name] : await visit(full, sub, entry.name));
+          const shut = ignored(own, sub, false);
+          if (shut && !isIntent(sub)) {
+            onSkipped(sub);
+            items.push(["x", entry.name]);
+          } else items.push(await visit(full, sub, entry.name));
         }
       }
       return items;
@@ -356,6 +362,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       files = new Map(),
       dirs = new Set(),
       unknown = new Set(),
+      skipped = new Set(),
       modes = new Map();
     const tree = await walk(
       store.full,
@@ -375,7 +382,8 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
           return ["x", name];
         }
       },
-      rel => unknown.add(rel)
+      rel => unknown.add(rel),
+      rel => skipped.add(rel)
     );
     const collectDirs = (items, rel) => {
       for (const item of items) {
@@ -387,7 +395,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       }
     };
     collectDirs(tree, "");
-    return { files, dirs, unknown, modes };
+    return { files, dirs, unknown, modes, skipped };
   }
   // 要动哪几件：changed 改回、removed（此刻没有）补回、added（那一刻没有）删去。
   // 夹只在底下一件文件也不牵涉时才单列（路径带 /）：空夹建了或删了，文件那几行管不到它
@@ -403,6 +411,28 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       return false;
     };
     const unobserved = rel => under(now.unknown, rel);
+    // 那一刻记过的路径，此刻若落在忽略规则里（自己或某个祖先被挡住），扫描根本没看它：
+    // 分不清是「真的删了」还是「只是不再看」，而退回要换掉的正是它此刻的内容。
+    // 逐条查明实际状态，把现件纳入清单与确认版本——确认后再改，版本就对不上了。
+    // 确实不在的（ENOENT）仍是 removed；读不出的记作不明，退回时不动它。
+    const hidden = rel => under(now.skipped, rel);
+    for (const rel of [...then.files.keys(), ...then.dirs]) {
+      if (now.files.has(rel) || now.dirs.has(rel) || unobserved(rel) || !hidden(rel)) continue;
+      const abs = path.join(store.full, ...rel.split("/"));
+      try {
+        // 用 lstat，不跟着链接走过去：链接照规矩不算现件（扫描本来就不记它），若拿 stat 跟过去，
+        // 会把链接目标的正文读进检查点、又当作确认版本；退回时 restore 本就先 unlink 链接再补回，
+        // 这里让它照「此刻没有」走同一条路即可。
+        const stat = await fs.promises.lstat(abs);
+        if (stat.isSymbolicLink()) continue;
+        if (stat.isFile()) {
+          now.files.set(rel, await fileHash(abs));
+          if (process.platform !== "win32") now.modes.set(rel, stat.mode & 0o777);
+        } else if (stat.isDirectory()) now.dirs.add(rel);
+      } catch (error) {
+        if (error.code !== "ENOENT") now.unknown.add(rel);
+      }
+    }
     for (const [rel, hash] of then.files) {
       if (unobserved(rel)) continue;
       const mode = then.modes.get(rel);

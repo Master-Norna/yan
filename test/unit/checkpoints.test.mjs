@@ -844,6 +844,82 @@ test("检查点对照：路径前缀相似的兄弟夹不会被认成祖先", as
   }
 });
 
+test("拍摄后新增忽略规则挡住已拍路径：退回按现件内容核对，确认后再改不覆盖，真缺件仍补回", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
+    root = path.join(base, "work"),
+    { post, close } = await serve(path.join(base, "检查点")),
+    key = { root, conversation: "c1", answer: "m1" };
+  try {
+    write(root, "a.txt", "A");
+    write(root, "dir/b.txt", "B");
+    write(root, "gone.txt", "留");
+    write(root, "quiet.txt", "静");
+    write(root, ".gitignore", "quiet.txt\n");
+    assert.equal((await post("/api/checkpoint/take", key)).status, 200);
+    // 这一答之后：已拍的两件改了内容，又被新写的忽略规则挡住；一件真删了；拍摄时就忽略的不列
+    write(root, "a.txt", "B!");
+    write(root, "dir/b.txt", "B!");
+    fs.rmSync(path.join(root, "gone.txt"));
+    write(root, "quiet.txt", "静改");
+    write(root, ".gitignore", "quiet.txt\na.txt\ndir/\ngone.txt\n");
+    const first = await post("/api/checkpoint/diff", key);
+    assert.deepEqual(
+      first.changes.map(c => `${c.kind} ${c.path}`),
+      ["changed .gitignore", "changed a.txt", "changed dir/b.txt", "removed gone.txt"],
+      "被规则挡住的已拍路径仍要查明现件；拍摄时就忽略的不列"
+    );
+    write(root, "a.txt", "CCC");
+    assert.equal(
+      (await post("/api/checkpoint/restore", { ...key, version: first.version })).status,
+      400,
+      "清单之后被挡住的文件又改了，不得照旧清单覆盖"
+    );
+    assert.equal(fs.readFileSync(path.join(root, "a.txt"), "utf8"), "CCC");
+    const done = await restore(post, key);
+    assert.deepEqual([done.restored, done.removed, done.failed], [4, 0, []]);
+    assert.equal(fs.readFileSync(path.join(root, "a.txt"), "utf8"), "A");
+    assert.equal(fs.readFileSync(path.join(root, "dir/b.txt"), "utf8"), "B");
+    assert.equal(fs.readFileSync(path.join(root, "gone.txt"), "utf8"), "留", "真缺件仍补回");
+    assert.equal(fs.readFileSync(path.join(root, "quiet.txt"), "utf8"), "静改", "拍摄时就忽略的不动");
+    assert.deepEqual((await post("/api/checkpoint/diff", key)).changes, []);
+  } finally {
+    await close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("被忽略的夹里那件成了链接：不算现件，也不当作这一答新建的夹删掉", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
+    root = path.join(base, "work"),
+    outside = path.join(base, "外面"),
+    { post, close } = await serve(path.join(base, "检查点")),
+    key = { root, conversation: "c1", answer: "m1" };
+  try {
+    write(root, "vendor/a.txt", "内");
+    write(root, ".gitignore", "quiet.txt\n");
+    assert.equal((await post("/api/checkpoint/take", key)).status, 200);
+    // 这一答之后：a.txt 换成指向外面空夹的链接，整个 vendor/ 又被新写的规则挡住
+    fs.rmSync(path.join(root, "vendor/a.txt"));
+    fs.mkdirSync(outside);
+    fs.symlinkSync(outside, path.join(root, "vendor/a.txt"), "junction");
+    write(root, ".gitignore", "quiet.txt\nvendor/\n");
+    const first = await post("/api/checkpoint/diff", key);
+    assert.deepEqual(
+      first.changes.map(c => `${c.kind} ${c.path}`),
+      ["changed .gitignore", "removed vendor/a.txt"],
+      "链接不算现件：不跟着读目标，也不能当成这一答新建的空夹"
+    );
+    const done = await restore(post, key);
+    assert.deepEqual([done.restored, done.removed, done.failed], [2, 0, []]);
+    assert.equal(fs.lstatSync(path.join(root, "vendor/a.txt")).isSymbolicLink(), false);
+    assert.equal(fs.readFileSync(path.join(root, "vendor/a.txt"), "utf8"), "内");
+    assert.deepEqual(fs.readdirSync(outside), [], "链接目标一个字节不动");
+  } finally {
+    await close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("退回：确认之后文件清单或内容变化则不动任何文件", async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
     root = path.join(base, "work"),
