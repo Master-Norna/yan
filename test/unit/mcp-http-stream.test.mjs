@@ -255,7 +255,9 @@ for (const [mode, errorText] of [
         posts.map(post => post.method),
         ["initialize", "notifications/initialized"]
       );
-      assert.ok(!getSignal.aborted && posts.every(post => !post.signal.aborted));
+      // initialize 的回复已经经 GET 到了：这次投递自己那一路随即收掉（见 21：成功也要收独立响应流）；
+      // 无编号的通知没有回执，它的 POST 照旧等着
+      assert.ok(!getSignal.aborted && posts[0].signal.aborted && !posts[1].signal.aborted);
       assert.equal(status, undefined, "通知尚未收到回执，不能提前完成握手");
       if (mode === "GET 正常结束") stream.end();
       else if (mode === "GET 读取出错") stream.fail(Error(errorText));
@@ -305,3 +307,51 @@ for (const type of ["http", "sse"])
     }
     assert.equal(signals[1].aborted, true);
   });
+
+// 报告 21：结果已到、服务端仍保持这次 POST 的流。成功调用也要收掉这一路读流（不碰旧式 SSE 的共用 GET）。
+test("成功调用的独立响应流也要收掉：结果已到，服务端还挂着 POST 的流", async t => {
+  let stream, signal;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    signal = init.signal;
+    stream = fakeStream(signal);
+    return stream.response;
+  });
+  const transport = createTransport({ url: "http://127.0.0.1:1/mcp" }),
+    client = new McpClient({ name: "test", config: {}, version: "0", toolEnv: env => env });
+  client.transport = transport;
+  transport.onmessage = message => client.receive(message);
+  try {
+    const pending = client.request("tools/call", {}, 5000, 7);
+    await tick();
+    stream.write('event: message\ndata: {"jsonrpc":"2.0","id":7,"result":{"ok":true}}\n\n');
+    assert.deepEqual(await pending, { ok: true });
+    assert.equal(transport.reads.size, 0, "这一路的读流已收");
+    assert.equal(signal.aborted, true);
+  } finally {
+    transport.close();
+  }
+});
+
+test("旧式 SSE：成功后只收这次投递本身，共用 GET 不动", async t => {
+  const streams = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    const stream = init.method ? fakeStream(init.signal) : legacyStream(init.signal);
+    streams.push(stream);
+    return stream.response;
+  });
+  const transport = createTransport({ url: "http://127.0.0.1:1/mcp", type: "sse" }),
+    client = new McpClient({ name: "test", config: {}, version: "0", toolEnv: env => env });
+  await transport.start();
+  client.transport = transport;
+  transport.onmessage = message => client.receive(message);
+  try {
+    const pending = client.request("tools/call", {}, 5000, 7);
+    await tick();
+    streams[0].write('event: message\ndata: {"jsonrpc":"2.0","id":7,"result":{"ok":true}}\n\n');
+    assert.deepEqual(await pending, { ok: true });
+    assert.equal(transport.connectionAbort.signal.aborted, false, "共用 GET 没被收掉");
+    assert.equal(transport.reads.size, 0, "这次投递自己那一路已收");
+  } finally {
+    transport.close();
+  }
+});
