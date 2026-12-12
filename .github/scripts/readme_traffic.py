@@ -4,6 +4,9 @@ import datetime
 import json
 import os
 import pathlib
+import sys
+import time
+import urllib.error
 import urllib.request
 
 # Maintainer-provided GitHub Traffic screenshot, covering Nov 17–30, 2026.
@@ -11,6 +14,10 @@ import urllib.request
 BASELINE_START = "2026-11-17"
 BASELINE_END = "2026-11-30"
 BASELINE_COUNT = 16939
+
+ATTEMPTS = 3
+# A primary limit that resets later than this would outlast the job anyway.
+RETRY_WAIT_CAP = 120
 
 
 def merge_days(days, payload):
@@ -46,17 +53,73 @@ def render_badge(days, downloads):
     )
 
 
+def transient(code):
+    """Rate limits and upstream outages deserve another ask; other 4xx do not."""
+    return code in (403, 429) or 500 <= code < 600
+
+
+def describe(error):
+    """GitHub's own words and limit headers; a red run has to explain itself."""
+    headers = error.headers or {}
+    body = error.read().decode("utf-8", "replace")
+    try:
+        message = (json.loads(body) or {}).get("message") or ""
+    except (ValueError, AttributeError):
+        message = ""
+    detail = " ".join((message or body).split())[:200]
+    fields = " ".join(f"{name}={headers.get(name)!r}"
+                      for name in ("retry-after", "x-ratelimit-remaining", "x-ratelimit-reset"))
+    return f"HTTP {error.code} {error.url}: {detail} ({fields})"
+
+
+def retry_wait(error, attempt):
+    """Seconds to wait before asking again, or None when it is not worth it."""
+    headers = error.headers or {}
+
+    def seconds(name):
+        value = (headers.get(name) or "").strip()
+        return int(value) if value.isdigit() else None
+
+    wait = seconds("retry-after")
+    if wait is None and (headers.get("x-ratelimit-remaining") or "").strip() == "0":
+        reset = seconds("x-ratelimit-reset")
+        if reset is not None:
+            wait = max(0, reset - int(time.time())) + 1
+    if wait is None:
+        wait = 2 ** attempt
+    return wait if wait <= RETRY_WAIT_CAP else None
+
+
 def fetch_json(repo, path, token):
-    request = urllib.request.Request(
-        f"https://api.github.com/repos/{repo}/{path}",
-        headers={
-            "Authorization": "Bearer " + token,
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)
+    """One GET, with the retries GitHub asks of clients that get refused.
+
+    Same policy as readme_contributions.api(): a rate limited 403 or an
+    upstream 5xx has to be re-asked, and a refusal that outlasts the retries
+    has to say why. Kept here rather than shared so both workflow scripts stay
+    standalone, each with its own token and path filters.
+    """
+    url = f"https://api.github.com/repos/{repo}/{path}"
+    for attempt in range(ATTEMPTS):
+        request = urllib.request.Request(
+            url,
+            headers={
+                "Authorization": "Bearer " + token,
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            note = describe(error)
+            again = transient(error.code) and attempt + 1 < ATTEMPTS
+            wait = retry_wait(error, attempt) if again else None
+            if wait is None:
+                print(note, file=sys.stderr)
+                raise
+            print(f"{note}; retrying in {wait}s", file=sys.stderr)
+            time.sleep(wait)
 
 
 def fetch_clones(repo, token):
@@ -81,21 +144,28 @@ def fetch_downloads(repo, token):
         page += 1
 
 
-def main():
+def save_days(path, days):
+    path.write_text(json.dumps(days, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=pathlib.Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     args.output.mkdir(parents=True, exist_ok=True)
     archive = args.output / "clone-counts.json"
     days = json.loads(archive.read_text(encoding="utf-8")) if archive.exists() else {}
     repo = os.environ["GITHUB_REPOSITORY"]
-    downloads = fetch_downloads(repo, os.environ["GITHUB_TOKEN"])
     token = os.environ.get("TRAFFIC_TOKEN")
     if token:
         days = merge_days(days, fetch_clones(repo, token))
     else:
         print("::warning::YAN_TRAFFIC (or the legacy YAN_TRAFFIC_TOKEN) is not configured; retaining known clone counts.")
-    archive.write_text(json.dumps(days, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    # The traffic API only looks back 14 days, so a clone day that never lands
+    # is gone for good. Save it before the recomputable half can fail; the
+    # publish step runs either way and commits whatever was saved.
+    save_days(archive, days)
+    downloads = fetch_downloads(repo, os.environ["GITHUB_TOKEN"])
     (args.output / "downloads.svg").write_text(render_badge(days, downloads), encoding="utf-8")
 
 
