@@ -43,6 +43,7 @@ jobs:
         with:
           ref: main
       - name: Read saved counts
+        id: read
         run: |
           git fetch origin readme-contributions
           mkdir -p "$RUNNER_TEMP/traffic"
@@ -56,12 +57,19 @@ jobs:
           # 两边都没有时脚本只留已记下的克隆数并打一条 warning（见 readme_traffic.py）
           TRAFFIC_TOKEN: ${{ secrets.YAN_TRAFFIC || secrets.YAN_TRAFFIC_TOKEN }}
         run: python3 .github/scripts/readme_traffic.py "$RUNNER_TEMP/traffic"
+      # The clone archive is the only copy of data that vanishes after 14 days,
+      # so it still gets published when the download half fails. The badge is
+      # written last; without it the previous one is simply left in place.
       - name: Publish generated assets only
+        if: ${{ !cancelled() && steps.read.outcome == 'success' }}
         run: |
           set -euo pipefail
           git switch --detach FETCH_HEAD
           mkdir -p assets/readme
-          cp "$RUNNER_TEMP/traffic/"{clone-counts.json,downloads.svg} assets/readme/
+          cp "$RUNNER_TEMP/traffic/clone-counts.json" assets/readme/
+          if [ -f "$RUNNER_TEMP/traffic/downloads.svg" ]; then
+            cp "$RUNNER_TEMP/traffic/downloads.svg" assets/readme/
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add assets/readme/clone-counts.json assets/readme/downloads.svg
