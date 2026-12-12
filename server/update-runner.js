@@ -226,7 +226,7 @@ async function relaunchOld(params, log) {
     return false;
   }
   const seen = new Set(),
-    up = await waitStarted(params.port, version, 40000, seen);
+    up = await waitStarted(params.port, version, 40000, seen, Date.now());
   if (up) {
     log("旧版本已接管原端口");
     return true;
@@ -273,16 +273,24 @@ async function probeBridge(port, timeout = 1500) {
     return null;
   }
 }
-// 等版本对上的桥接站起来；见到的桥接 pid 都记进 seen。不能只看启动器的 pid：macOS 的 /usr/bin/open 立刻退出，
-// 桥接是 Terminal 经 start.command 另起的，回滚时要收的是这一个
-async function waitStarted(port, version, timeout, seen = new Set()) {
+// 这一轮启动的凭据：桥接自己报的 startedAt 不早于发起启动那一刻（启动器未必就是桥接，macOS 上尤其如此）。
+// 只比版本会把占着原端口的另一份言（同版异根、或异版但不属于这一轮）认成本轮启动的那一个
+function launchedSince(info, since) {
+  if (!since) return true;
+  const at = Number(info?.startedAt);
+  // 旧版可能不报 startedAt：那时只能按版本认
+  return Number.isFinite(at) ? at >= since - 2000 : true;
+}
+// 等版本对上的桥接站起来；见到的桥接 pid 都记进 seen，但只记本轮启动的那一个（迟到的另一份不进要收的名单）。
+// 不能只看启动器的 pid：macOS 的 /usr/bin/open 立刻退出，桥接是 Terminal 经 start.command 另起的，回滚时要收的是这一个
+async function waitStarted(port, version, timeout, seen = new Set(), since = 0) {
   const end = Date.now() + timeout;
   for (;;) {
     const info = await probeBridge(port);
-    if (info) {
+    if (info && (!version || info.version === version) && launchedSince(info, since)) {
       const pid = Number(info.pid);
       if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) seen.add(pid);
-      if (!version || info.version === version) return info;
+      return info;
     }
     if (Date.now() >= end) return null;
     await sleep(500);
@@ -380,8 +388,9 @@ async function main() {
       return;
     }
     const launched = launch(params.programDir),
-      seen = new Set();
-    if (!(await waitStarted(params.port, params.version, 40000, seen))) {
+      seen = new Set(),
+      launchedAt = Date.now();
+    if (!(await waitStarted(params.port, params.version, 40000, seen, launchedAt))) {
       // 先收回这一轮起的进程、等端口真空出来，再回滚：目录还被占着时删除与换回都会失败，
       // 旧版也会因原端口还被新版占着而起不来
       await stopLaunched(launched, log, [...seen]);

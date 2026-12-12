@@ -391,11 +391,12 @@ test("启动器已退出：不按旧 pid 去停，pid 被复用也不误伤", as
 test("启动器先退出、桥接另起：探活认得真正那一个，失败时收掉它并等端口空出", async () => {
   const port = await freePort();
   let bridgePid = 0;
-  const launcher = spawn(process.execPath, ["-e", LAUNCHER, String(port), "1.0.0"], { stdio: "ignore" });
+  const launcher = spawn(process.execPath, ["-e", LAUNCHER, String(port), "9.9.9"], { stdio: "ignore" });
   await new Promise(resolve => launcher.once("exit", resolve));
   const seen = new Set();
   try {
-    assert.equal(await waitStarted(port, "9.9.9", 1500, seen), null, "桥接报的版本对不上，不算起来");
+    const info = await waitStarted(port, "9.9.9", 1500, seen);
+    assert.equal(info?.version, "9.9.9", "探活认得真正那一个");
     assert.equal(seen.size, 1, "另起的那一个记下了");
     [bridgePid] = seen;
     assert.equal(await portFree(port), false, "桥接仍占着端口");
