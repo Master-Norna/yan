@@ -1060,6 +1060,28 @@ function serializeDelimitedRow(row, split) {
   if (row.length === 1 && String(row[0] ?? "") === "") return '""';
   return row.map(cell => serializeDelimitedCell(cell, split)).join(split);
 }
+// 把改过的记录拼回原文：记录之间与末尾的原文（物理空行、记录内的换行、原来的换行风格）照原样留着，只换有改动的那几条。
+// entries 按输出顺序给 { index, text }：index 是这条在原记录里的序号，新添的行用 -1。
+function rebuildDelimited(text, spans, entries, trailingNewline = false) {
+  let out = "",
+    prev = null,
+    kept = false;
+  for (const entry of entries) {
+    const span = entry.index >= 0 ? spans[entry.index] : null;
+    if (span) {
+      const prefix = prev == null ? (out ? "\n" : text.slice(0, span[0])) : text.slice(prev, span[0]);
+      out += prefix + entry.text;
+      prev = span[1];
+      kept = true;
+    } else {
+      out += (out ? "\n" : "") + entry.text;
+    }
+  }
+  // 末尾只接最后一个保留记录之后的换行：再往后是被删掉的那些记录，不能整段带回来
+  if (kept) out += (text.slice(prev).match(/^[\r\n]*/) || [""])[0];
+  else if (trailingNewline) out += "\n";
+  return out;
+}
 /** @param {boolean} [stop] 点的是 ×：摊着的若是正放的那一曲，一并停下；别的关法只收起，正放着的挂上顶栏接着放 */
 function closeFileViewer(stop = false) {
   viewerRevision++;

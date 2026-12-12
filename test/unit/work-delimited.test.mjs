@@ -39,3 +39,47 @@ test("CSV/TSV 的单列空记录往返后仍是一条记录，不补出额外列
     }
   }
 });
+
+// 报告 09：只改一格时整表按有效行重拼，会把记录之间的物理空行与末尾空行吞掉。
+// rebuildDelimited 按原记录跨度接回原文，未动的地方照原样留着。
+function delimitedEntries(f, text, split, edits = {}) {
+  const parsed = f.scanDelimited(text, split);
+  const entries = parsed.rows.map((row, r) => ({
+    index: r,
+    text: edits[r] ?? text.slice(parsed.spans[r][0], parsed.spans[r][1])
+  }));
+  return { parsed, entries };
+}
+
+test("改一格保留记录之间的物理空行与末尾多个空行", () => {
+  const f = load(["scanDelimited", "rebuildDelimited"]);
+  const src = "h\nA\n\nB\n\n";
+  const { parsed, entries } = delimitedEntries(f, src, ",", { 1: "new" });
+  assert.equal(f.rebuildDelimited(src, parsed.spans, entries, parsed.trailingNewline), "h\nnew\n\nB\n\n");
+  const tail = "h\nA\nB\n\n\n";
+  const t = delimitedEntries(f, tail, ",", { 1: "new" });
+  assert.equal(f.rebuildDelimited(tail, t.parsed.spans, t.entries, t.parsed.trailingNewline), "h\nnew\nB\n\n\n");
+});
+
+test("引号里的空记录与格内换行都照原样，CRLF 不被换成 LF", () => {
+  const f = load(["scanDelimited", "rebuildDelimited"]);
+  const empty = 'a\n""\nb\n';
+  const e = delimitedEntries(f, empty, ",", { 0: "x" });
+  assert.equal(f.rebuildDelimited(empty, e.parsed.spans, e.entries, e.parsed.trailingNewline), 'x\n""\nb\n');
+  const quoted = 'h\n"x\ny"\nb\n';
+  const q = delimitedEntries(f, quoted, ",", { 2: "B" });
+  assert.equal(f.rebuildDelimited(quoted, q.parsed.spans, q.entries, q.parsed.trailingNewline), 'h\n"x\ny"\nB\n');
+  const crlf = "h\r\nA\r\nB\r\n";
+  const c = delimitedEntries(f, crlf, ",", { 1: "new" });
+  assert.equal(f.rebuildDelimited(crlf, c.parsed.spans, c.entries, c.parsed.trailingNewline), "h\r\nnew\r\nB\r\n");
+});
+
+test("添一行、删一行都不把别的行带回来", () => {
+  const f = load(["scanDelimited", "rebuildDelimited"]);
+  const src = "h\nA\n\nB\n\n";
+  const add = delimitedEntries(f, src, ",");
+  const added = [...add.entries, { index: -1, text: "X" }];
+  assert.equal(f.rebuildDelimited(src, add.parsed.spans, added, add.parsed.trailingNewline), "h\nA\n\nB\nX\n\n");
+  const drop = add.entries.filter((_, r) => r !== 2);
+  assert.equal(f.rebuildDelimited(src, add.parsed.spans, drop, add.parsed.trailingNewline), "h\nA\n\n");
+});
