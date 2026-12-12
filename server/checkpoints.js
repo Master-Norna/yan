@@ -213,7 +213,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
   const INTENT_DIR = INTENT_PATH.slice(0, INTENT_PATH.lastIndexOf("/")),
     INTENT_PATHS = [INTENT_PATH, INTENT_LEGACY_PATH],
     isIntent = rel => INTENT_PATHS.includes(rel);
-  async function walk(root, visit, onUnreadable = (/** @type {string} */ _rel) => {}) {
+  async function walk(root, visit, onUnreadable = (/** @type {string} */ _rel) => {}, onSkipped = (/** @type {string} */ _rel) => {}) {
     const skipped = skip().map(dir => path.resolve(dir));
     /** @param {boolean} sealed 这一层整棵被忽略、只为收图进来：除它以外一律记「不明」 */
     const down = async (abs, rel, rules, sealed) => {
@@ -234,6 +234,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
         }
         // 只为收图而进来的这一层：别的（记忆、探针、日志、浏览器配置）一律「不明」，不下钻
         if (sealed && !(entry.isFile() && isIntent(sub))) {
+          onSkipped(sub);
           items.push(["x", entry.name]);
           continue;
         }
@@ -243,6 +244,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
             // 图还没创建也进去看一眼：确认它那一刻不存在，退回才能删掉这一答新建的。
             reenter = shut && sub === INTENT_DIR;
           if (shut && !reenter) {
+            onSkipped(sub);
             items.push(["x", entry.name]);
             continue;
           }
@@ -259,7 +261,11 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
           // 日后 .gitignore 那条规则去掉、新露出来的兄弟（日志、探针）就会被当成这一答新加的删掉
           if (reenter) items.push(["x", entry.name]);
         } else if (entry.isFile()) {
-          items.push(ignored(own, sub, false) && !isIntent(sub) ? ["x", entry.name] : await visit(full, sub, entry.name));
+          const shut = ignored(own, sub, false);
+          if (shut && !isIntent(sub)) {
+            onSkipped(sub);
+            items.push(["x", entry.name]);
+          } else items.push(await visit(full, sub, entry.name));
         }
       }
       return items;
@@ -356,6 +362,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       files = new Map(),
       dirs = new Set(),
       unknown = new Set(),
+      skipped = new Set(),
       modes = new Map();
     const tree = await walk(
       store.full,
@@ -375,7 +382,8 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
           return ["x", name];
         }
       },
-      rel => unknown.add(rel)
+      rel => unknown.add(rel),
+      rel => skipped.add(rel)
     );
     const collectDirs = (items, rel) => {
       for (const item of items) {
@@ -387,7 +395,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       }
     };
     collectDirs(tree, "");
-    return { files, dirs, unknown, modes };
+    return { files, dirs, unknown, modes, skipped };
   }
   // 要动哪几件：changed 改回、removed（此刻没有）补回、added（那一刻没有）删去。
   // 夹只在底下一件文件也不牵涉时才单列（路径带 /）：空夹建了或删了，文件那几行管不到它
@@ -403,12 +411,40 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       return false;
     };
     const unobserved = rel => under(now.unknown, rel);
+    // 那一刻记过的路径，此刻若落在忽略规则里（自己或某个祖先被挡住），扫描根本没看它：
+    // 分不清是「真的删了」还是「只是不再看」，而退回要换掉的正是它此刻的内容。
+    // 逐条查明实际状态，把现件纳入清单与确认版本——确认后再改，版本就对不上了。
+    // 确实不在的（ENOENT）仍是 removed；读不出的记作不明，退回时不动它。
+    const hidden = rel => under(now.skipped, rel);
+    for (const rel of [...then.files.keys(), ...then.dirs]) {
+      if (now.files.has(rel) || now.dirs.has(rel) || unobserved(rel) || !hidden(rel)) continue;
+      const abs = path.join(store.full, ...rel.split("/"));
+      try {
+        // 用 lstat，不跟着链接走过去：链接照规矩不算现件（扫描本来就不记它），若拿 stat 跟过去，
+        // 会把链接目标的正文读进检查点、又当作确认版本；退回时 restore 本就先 unlink 链接再补回，
+        // 这里让它照「此刻没有」走同一条路即可。
+        const stat = await fs.promises.lstat(abs);
+        if (stat.isSymbolicLink()) continue;
+        if (stat.isFile()) {
+          now.files.set(rel, await fileHash(abs));
+          if (process.platform !== "win32") now.modes.set(rel, stat.mode & 0o777);
+        } else if (stat.isDirectory()) now.dirs.add(rel);
+      } catch (error) {
+        if (error.code !== "ENOENT") now.unknown.add(rel);
+      }
+    }
     for (const [rel, hash] of then.files) {
       if (unobserved(rel)) continue;
       const mode = then.modes.get(rel);
-      if (!now.files.has(rel)) changes.push({ path: rel, kind: "removed", hash, mode });
-      else if (now.files.get(rel) !== hash || (mode !== undefined && now.modes.has(rel) && now.modes.get(rel) !== mode)) {
-        changes.push({ path: rel, kind: "changed", hash, mode });
+      if (!now.files.has(rel)) {
+        // 此刻不在读到的集合里：可能是真缺了，也可能还在、只是被新写的忽略规则（或权限）挡在扫描之外。
+        // 还在的，按它此刻的样子记下来——照旧补回，但确认之后再被改过就停在这一件上；
+        // 真缺的记 null（那一刻没有），退回时得它此刻仍然没有（或已是上一回补回的那一份）。
+        // 有但不是普通件的（夹、链接、读不出）：undefined，退回时照原样让位。
+        const target = path.join(store.full, ...rel.split("/"));
+        changes.push({ path: rel, kind: "removed", hash, mode, was: await stateOf(target) });
+      } else if (now.files.get(rel) !== hash || (mode !== undefined && now.modes.has(rel) && now.modes.get(rel) !== mode)) {
+        changes.push({ path: rel, kind: "changed", hash, mode, was: now.files.get(rel), wasMode: now.modes.get(rel) });
       }
     }
     // 那一刻读不了的（被占着的文件、进不去的夹）与忽略的，连同其下的，此刻有也不删
@@ -417,7 +453,8 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       if (isIntent(rel) && then.dirs.has(INTENT_DIR) && !then.unknown.has(rel)) return false;
       return under(then.unknown, rel);
     };
-    for (const rel of now.files.keys()) if (!then.files.has(rel) && !unclear(rel)) changes.push({ path: rel, kind: "added" });
+    for (const rel of now.files.keys())
+      if (!then.files.has(rel) && !unclear(rel)) changes.push({ path: rel, kind: "added", was: now.files.get(rel) });
     // 每棵树只索引一回有后代的夹；共享祖先已有记录时即可停。
     const parentsOf = tree => {
       const parents = new Set();
@@ -459,6 +496,47 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     }
     return dir;
   }
+  // 这一件此刻在不在、是什么：null 是没有，哈希是普通件的内容；undefined 是有、但不是能拿内容比对的普通件（夹、链接、读不出）
+  async function stateOf(target) {
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (!stat.isFile()) return undefined;
+    try {
+      return await fileHash(target);
+    } catch {
+      return undefined;
+    }
+  }
+  // 对照时这一件是什么样子（was 是哈希，null 是那一刻没有）：临时件已备好、动手之前再核一次。
+  // 确认之后又有谁写了它，就停在这一件上，不覆盖人家刚写的内容
+  async function unchangedSince(target, was, restoring = null, wasMode = undefined) {
+    // 那一刻有、但不是普通件（夹、链接、读不出）：没法比内容，照原样让位，退回本来就该把它换掉
+    if (was === undefined) return true;
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (was === null) {
+      // 对照时没有这一件：得它此刻仍然没有，才谈得上「补回不会盖掉谁」。
+      // 确认之后别人在这里新建的那份是新内容，不能拿检查点里的旧件盖掉；
+      // 上一回已经补回的那一份（同一件内容的哈希）照旧放行，免得重跑同一回时把自己挡在门外。
+      if (!stat) return true;
+      if (!stat.isFile() || restoring == null) return false;
+      try {
+        return (await fileHash(target)) === restoring;
+      } catch {
+        return false;
+      }
+    }
+    if (!stat) return true;
+    if (!stat.isFile()) return false;
+    // 内容没变、权限被改过：检查点也记着权限，退回会一并改回去，同样算「确认之后又动过」
+    if (wasMode !== undefined && process.platform !== "win32" && (stat.mode & 0o777) !== wasMode) return false;
+    try {
+      // 与对照时一样，或本就是这份检查点要恢复的那一份（重跑一回的），都不算变
+      const now = await fileHash(target);
+      return now === was || (restoring != null && now === restoring);
+    } catch {
+      return false;
+    }
+  }
   async function restore(rootDir, key, confirmed) {
     const store = storeOf(rootDir);
     return serial(store, async () => {
@@ -485,7 +563,11 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
         try {
           if (change.kind === "added") {
             if (change.path.endsWith("/")) fs.rmdirSync(target);
-            else fs.rmSync(target, { force: true });
+            else {
+              // 待删的新增件在确认之后又被写过：那是新内容，不再按「那一刻没有」删掉
+              if (!(await unchangedSince(target, change.was))) throw Error("确认之后这一件又改过，未删");
+              fs.rmSync(target, { force: true });
+            }
             removed += 1;
             // 删空了的夹，那一刻没有的一并删去（一层层往上，到根为止）
             for (let up = path.posix.dirname(rel); up !== "." && !dirs.has(up); up = path.posix.dirname(up)) {
@@ -512,6 +594,8 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
               fs.createWriteStream(temp, { flags: "wx", mode: 0o600 })
             );
             if (hash.digest("hex") !== change.hash) throw Error("检查点文件对象内容与编号不符");
+            // 临时件已备好、原件还没让位：这一刻再核一次它，确认之后被改过就停，不覆盖
+            if (!(await unchangedSince(target, change.was, change.hash, change.wasMode))) throw Error("确认之后这一件又改过，未覆盖");
             if (process.platform !== "win32") {
               const fallbackMode = stat?.isFile() ? stat.mode & 0o777 : 0o666 & ~process.umask();
               fs.chmodSync(temp, change.mode ?? fallbackMode);

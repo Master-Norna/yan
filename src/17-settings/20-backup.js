@@ -253,7 +253,7 @@ async function importData(file) {
         if (!record?.id || record.data == null) throw Error(t("缺少附件内容"));
         if (await getAttachment(record.id, { scoped: true })) continue;
         if (!sameRoot()) return;
-        files.push(await putAttachment(record, null, filesHome));
+        files.push(await putAttachment(record, null, filesHome, { onlyIfMissing: true }));
       } catch (error) {
         if (attachmentStoreMoved(error)) return rootChanged();
         failed += 1;

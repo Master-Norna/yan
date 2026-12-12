@@ -94,11 +94,31 @@ function attachmentTokens(file, latest, budget) {
 /** @typedef {{ role: "assistant", content: string } | { role: "user", step: Step, entry: Promise<Replay>|Replay }} AnswerPart */
 /** @param {{ content?: string, steps?: Step[] }} message 一答、帮手的一趟，或续写时那一答开工前的样子 @returns {AnswerPart[]} */
 function answerParts(message, budget = inlineTextBudget()) {
-  const content = String(message.content || "");
+  const content = String(message.content || ""),
+    steps = message.steps || [];
+  // 最后一次撮要把它之前的往来整个换成了笔记（见 60-context.js 的 foldByModel / keepInWindow）：重装时照那次替代的范围放。
+  // 笔记之前的正文与被它盖住的步骤不再带一遍，旧笔记也随被覆盖的那一段退场——当场看到的就是这样，往后重装也要一样；
+  // 笔记没盖住的补言、回报与工具结果照原位留着
+  let foldStep = null,
+    base = 0,
+    covered = null;
+  for (const step of steps) {
+    if (step.name !== "fold" || step.status !== "done" || !step.note) continue;
+    foldStep = step;
+    base = Math.min(content.length, Math.max(0, Number(step.fold?.until ?? step.at) || 0));
+    covered = Array.isArray(step.fold?.covered) ? new Set(step.fold.covered) : null;
+  }
+  const dropped = step => !!foldStep && step !== foldStep && (covered ? covered.has(step.id) : (Number(step.at) || 0) < base);
   /** @type {AnswerPart[]} */
   const parts = [];
   let from = 0;
-  for (const step of message.steps || []) {
+  if (foldStep) {
+    // 笔记就放在被替代那一段的位置：先它，再它之后的正文与没被盖住的步骤
+    parts.push({ role: "user", step: foldStep, entry: noteMessages(foldStep.note) });
+    from = base;
+  }
+  for (const step of steps) {
+    if (step === foldStep || dropped(step)) continue;
     const replay = step.status === "done" && TOOLS.get(step.name)?.replay,
       entry = replay && replay(step, { latest: false, budget });
     if (!entry) continue;

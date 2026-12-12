@@ -17,7 +17,7 @@ function currentBundler() {
   }
   return bundler;
 }
-const { sendJson, stamp, hostMatchesPort } = require("./server/http.js");
+const { sendJson, stamp, hostMatchesPort, pipeToResponse } = require("./server/http.js");
 const createIdleTracker = require("./server/lifecycle.js");
 const { openUrl, systemProxy } = require("./server/platform.js");
 const { hideFromTaskbar } = require("./server/taskbar.js");
@@ -396,9 +396,8 @@ function serveStatic(req, res) {
   }
   res.writeHead(200, { ...headers, "Content-Length": stat.size });
   if (req.method === "HEAD") return res.end();
-  fs.createReadStream(file)
-    .on("error", () => res.destroy())
-    .pipe(res);
+  // 客户端读到一半就走了（下大件时按「停止」、切页）：主动关掉文件流，别让描述符挂到进程退出
+  pipeToResponse(fs.createReadStream(file), res);
 }
 
 // YAN_DEBUG=1：把每个请求与异常断开都打到控制台，排查「页面说桥接没起」这类问题时用

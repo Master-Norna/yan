@@ -349,8 +349,10 @@ function intentStaleWhy(intent, id, now = {}) {
   const anchors = node.anchors.filter(key => !keepHookAnchor(node, key)),
     unbased = anchors.filter(key => !(key in seal.prints) && key in now && !(anchorParts(key)[0] === "test" && now[key] === "不过")),
     touched = Object.keys(seal.prints).filter(key => key in now && now[key] !== seal.prints[key]),
-    // 测试只比过没过：没过就直说没过——记下时就不过的也算，重记一回凭据抹不平
-    failing = anchors.filter(key => anchorParts(key)[0] === "test" && now[key] === "不过"),
+    // 测试只比过没过：没过就直说没过——记下时就不过的也算，重记一回凭据抹不平。
+    // 这一次没现取（了结的不再取指纹）的就看封印里记的那回：记的是「不过」，这一项就不算了结，
+    // 下一答照旧取它的指纹重测，不能凭一份不过的基准让整件活退出采集
+    failing = anchors.filter(key => anchorParts(key)[0] === "test" && (key in now ? now[key] === "不过" : seal.prints[key] === "不过")),
     changed = touched.filter(key => !failing.includes(key));
   return [
     failing.length ? t`${failing.map(anchorLabel).join("、")}不过` : "",

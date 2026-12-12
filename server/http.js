@@ -285,10 +285,7 @@ async function sendFile(
     // 读到一半文件没了（预览途中被删、被移走）：头已发出，只能掐断这条连接，不然页面那头一直等着
     if (res.destroyed) return;
     source = handle ? handle.createReadStream({ start, end }) : fs.createReadStream(file, { start, end });
-    const stop = () => source.destroy();
-    res.once("close", stop);
-    source.once("close", () => res.removeListener("close", stop));
-    source.on("error", () => res.destroy()).pipe(res);
+    pipeToResponse(source, res);
   } finally {
     // 预览可交进已核验的句柄；起流后由流关闭，HEAD、空文件与失败由这里关闭。
     if (!source) await handle?.close();
@@ -358,6 +355,13 @@ async function fileHash(file, signal = undefined) {
   for await (const chunk of fs.createReadStream(file, { signal })) hash.update(chunk);
   return hash.digest("hex");
 }
+// 把一份文件流交给回应：客户端中途断开时主动关掉文件流，别让描述符挂到进程退出
+function pipeToResponse(source, res) {
+  const stop = () => source.destroy();
+  res.once("close", stop);
+  source.once("close", () => res.removeListener("close", stop));
+  source.on("error", () => res.destroy()).pipe(res);
+}
 module.exports = {
   LARGE_REQUEST_LIMIT,
   sendJson,
@@ -377,5 +381,6 @@ module.exports = {
   openWithSystem,
   parseJsonText,
   readJsonFile,
-  fileHash
+  fileHash,
+  pipeToResponse
 };
