@@ -1389,6 +1389,46 @@ check(
   await evalJs('document.querySelector("#confirmOk").click(); true');
   await waitFor("!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
   check("删除非空文件夹连同子件一并移除", !existsSync(`${ROOT}/新建子夹`));
+  // 删掉多张页签所在的目录后，当前签与画面要对得上（报告 11）：夹具 [页签夹/a, 页签夹/b, 停在这里, 另一件]，
+  // 当前停在「停在这里」；删掉页签夹后应仍停在它，而不是落到下一张
+  mkdirSync(`${ROOT}/页签夹`, { recursive: true });
+  writeFileSync(`${ROOT}/页签夹/a.txt`, "A\n");
+  writeFileSync(`${ROOT}/页签夹/b.txt`, "B\n");
+  writeFileSync(`${ROOT}/停在这里.md`, "# 停在这里的正文\n");
+  writeFileSync(`${ROOT}/另一件.md`, "# 另一件\n");
+  await evalJs(
+    'if (document.querySelector(\'[data-work-mode="list"]\')?.getAttribute("aria-pressed") !== "true") document.querySelector(\'[data-work-mode="list"]\').click(); true'
+  );
+  await evalJs('document.querySelector("[data-work-refresh]")?.click(); true');
+  await waitFor(`!!document.querySelector('#workStrips [data-work-dir$="/页签夹"]')`, 8000);
+  await evalJs(`document.querySelector('#workStrips [data-work-dir$="/页签夹"]').click(); true`);
+  await waitFor(`!!document.querySelector('#workStrips [data-work-file$="/页签夹/a.txt"]')`);
+  for (const name of ["页签夹/a.txt", "页签夹/b.txt", "停在这里.md", "另一件.md"]) {
+    await evalJs(
+      `(() => { const row = document.querySelector('#workStrips [data-work-file$="/${name}"]'); row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); return true; })()`
+    );
+    await waitFor(
+      `[...document.querySelectorAll("#workTabs .work-tab")].some(tab => tab.textContent.includes(${JSON.stringify(name.split("/").pop())}))`,
+      8000
+    );
+  }
+  await evalJs("document.querySelector('#workStrips [data-work-file$=\"/停在这里.md\"]').click(); true");
+  await waitFor('document.querySelector(".work-tab.on")?.textContent.includes("停在这里")', 8000);
+  await evalJs(
+    `(() => { const row = document.querySelector('#workStrips [data-work-dir$="/页签夹"]'); row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, buttons: 2, clientX: 40, clientY: 40 })); return true; })()`
+  );
+  await waitFor('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="delete"]\') !== null');
+  await evalJs('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="delete"]\').click(); true');
+  await waitFor('!document.querySelector("#confirmModal").classList.contains("hidden")');
+  await evalJs('document.querySelector("#confirmOk").click(); true');
+  await waitFor(`!document.querySelector('#workStrips [data-work-dir$="/页签夹"]')`, 8000);
+  await waitFor('document.querySelector(".work-tab.on")?.textContent.includes("停在这里")', 8000).catch(() => {});
+  check(
+    "删掉目录后当前签与画面仍停在原来那一张",
+    (await evalJs('document.querySelector(".work-tab.on")?.textContent.includes("停在这里")')) &&
+      (await evalJs('document.querySelector("#fileViewerStage")?.textContent.includes("停在这里的正文")'))
+  );
+
   // 建件回执跨过换根（报告 10）：新建还没回话就点面包屑换到上一层；迟到的回执不能把旧根的名字拼到新根上，
   // 也不能拿旧根的文件打开页签（文件本身仍按旧根写盘）
   await evalJs(`(() => {
@@ -1413,7 +1453,8 @@ check(
   await evalJs("window.__restoreFetch?.(); true");
   check(
     "新建回执迟到、根已换：不打开旧根的页签，文件仍按旧根写盘",
-    existsSync(`${ROOT}/晚到的.txt`) && (await evalJs('document.querySelectorAll("#workTabs .work-tab").length === 0'))
+    existsSync(`${ROOT}/晚到的.txt`) &&
+      (await evalJs('![...document.querySelectorAll("#workTabs .work-tab")].some(tab => tab.textContent.includes("晚到的"))'))
   );
 }
 

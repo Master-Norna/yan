@@ -2229,6 +2229,24 @@ async function workCommitInline() {
     if (work.rootRev === rootRev) work.renameSaving = false;
   }
 }
+// 删掉若干页签之后：留下的是哪些、当前那张还在不在、新下标是哪一张。
+// 按对象数「它前面还留着几张」，不拿旧下标与逐渐变短的新数组比——那样前面删掉第二张时会漏减一次
+function workTabsAfterRemoval(tabs, active, removed) {
+  const kept = [];
+  let before = 0;
+  for (let i = 0; i < tabs.length; i++) {
+    if (removed(tabs[i])) continue;
+    if (i < active) before++;
+    kept.push(tabs[i]);
+  }
+  const current = tabs[active];
+  return {
+    tabs: kept,
+    removed: !!current && removed(current),
+    // 当前那张被删了就落到接替它的那一张（后面没有就退到最后一张）；本来就没有当前签的仍没有
+    index: !kept.length || active < 0 ? -1 : Math.min(before, kept.length - 1)
+  };
+}
 async function workDeletePath(targetPath, isDir) {
   if (!work.root || !targetPath || targetPath === work.root) return;
   const name = targetPath.split("/").pop() || targetPath,
@@ -2248,24 +2266,11 @@ async function workDeletePath(targetPath, isDir) {
       for (const path of [...work.branches.keys()]) if (workPathMatchesPrefix(path, targetPath, true)) work.branches.delete(path);
       if (work.terminalDir && workPathMatchesPrefix(work.terminalDir, targetPath, true)) work.terminalDir = "";
     }
-    const activeTab = work.tabs[work.active],
-      activeRemoved = activeTab && workPathMatchesPrefix(activeTab.path, targetPath, isDir);
-    let nextActive = work.active;
-    const kept = [];
-    for (let i = 0; i < work.tabs.length; i++) {
-      if (workPathMatchesPrefix(work.tabs[i].path, targetPath, isDir)) {
-        if (i < nextActive) nextActive--;
-      } else kept.push(work.tabs[i]);
-    }
-    work.tabs = kept;
-    if (!work.tabs.length) {
-      work.active = -1;
-      workCloseViewer();
-    } else if (activeRemoved) {
-      work.active = Math.min(Math.max(0, nextActive), work.tabs.length - 1);
-    } else {
-      work.active = nextActive;
-    }
+    const gone = workTabsAfterRemoval(work.tabs, work.active, tab => workPathMatchesPrefix(tab.path, targetPath, isDir)),
+      activeRemoved = gone.removed;
+    work.tabs = gone.tabs;
+    work.active = gone.index;
+    if (!work.tabs.length) workCloseViewer();
     await workRefresh();
     if (activeRemoved && work.active >= 0) workActivate(work.active);
   } catch (error) {
