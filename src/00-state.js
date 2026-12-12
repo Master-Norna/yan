@@ -89,6 +89,7 @@
  * @property {string} [previous] write_file 覆盖掉的原文：早先的步骤才记（过长只留开头），现在换成 diff 的旧侧摘录
  * @property {{ path: string, added: number, removed: number, created?: boolean, lines?: number }} [change] lines：这一步之后这件的行数
  * @property {number} [at] 调用发起时正文的长度（时间线分组、思绪按轮切分都靠它）
+ * @property {number} [atSeq] 这一步落定的次序：补言递上时会改 at，同一处先后落下的两步按它排先后（见 14-chat-engine/00-history.js 的 answerParts）
  * @property {number} [rat] 调用发起时思绪的长度
  * @property {string} [scope] 帮手的步骤记它所属的帮手 id
  * @property {string} [sig] 读、写、改之后这件文件的指纹（再写再改时比对，见 seenSig）
@@ -289,6 +290,13 @@ const uid = () => crypto.randomUUID?.() || `${Date.now()}-${Math.random().toStri
 const now = () => new Date().toISOString();
 /** @type {string|null} 正在看的对话 */
 let currentId = null;
+// 步骤落定（发起调用、递上补言）的先后：同一处正文偏移上可以先后落两步，重装这一答时按它排。
+// 按这一答里已有的最大序号往下数，不靠页内计数器——页面重开时计数器从零起，新递的补言会排到旧笔记前面去
+function nextStepAtSeq(message) {
+  let max = 0;
+  for (const step of message?.steps || []) max = Math.max(max, Number(step.atSeq) || 0);
+  return max + 1;
+}
 let view = "chat";
 let editingMessageId = null;
 // 改问时去掉的附件（id）：保存后新问不带它们，旧版本里原样留着

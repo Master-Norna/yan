@@ -224,6 +224,7 @@ function sendSupplement() {
     ...(user.quote ? { quote: user.quote } : {}),
     attachments: user.attachments?.length ? user.attachments : undefined,
     at: assistant.content.length,
+    atSeq: nextStepAtSeq(assistant),
     rat: String(assistant.reasoning || "").length
   };
   (job.queue ||= []).push({ user, step });
@@ -307,6 +308,7 @@ async function deliverSupplements(job, history, budget, host, options = {}) {
       // 那一步挪到递上的地方：到达之后、递上之前写下的话（想着想着起笔的一句、拟调用前的一段）是模型读到它之前写的，
       // 往后重装按 at 拆开这一答，留在到达处，模型下一问看到的先后就与当时不同
       mark.at = target.content.length;
+      mark.atSeq = nextStepAtSeq(target);
       mark.rat = String(target.reasoning || "").length;
       mark.status = "done";
       mark.result = steer ? "引路" : "";
