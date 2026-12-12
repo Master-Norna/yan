@@ -718,6 +718,36 @@ function workRenderMarkdownEditor(tab, draft, trigger = null) {
   }
   workRestorePosition(workPositions.get(tab.path));
 }
+// 一段 JSON 里的数字能不能原样转成 JS 数：大整数、长小数一转就变，整份 parse 再 stringify 会把没动过的值也改写。
+// 只扫字符串之外的数字；写成 1.0、1e3 这类转不回原样的也算「不能」
+function jsonNumbersExact(text) {
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      for (i += 1; i < text.length; i++) {
+        if (text[i] === "\\") i += 1;
+        else if (text[i] === '"') break;
+      }
+      continue;
+    }
+    if (ch !== "-" && !(ch >= "0" && ch <= "9")) continue;
+    let end = i + 1;
+    while (end < text.length && /[0-9eE+.\-]/.test(text[end])) end++;
+    const raw = text.slice(i, end);
+    if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(raw)) continue;
+    i = end - 1;
+    if (/^-?\d+$/.test(raw)) {
+      // -0 一转就成了 0：JSON 里存不住它的符号，整份 parse 再 stringify 会悄悄改写
+      if (raw === "-0") return false;
+      try {
+        if (BigInt(raw) !== BigInt(Number(raw))) return false;
+      } catch {
+        return false;
+      }
+    } else if (String(Number(raw)) !== raw) return false;
+  }
+  return true;
+}
 function workRenderNotebookEditor(tab, draft, trigger = null) {
   let book;
   try {
@@ -728,6 +758,9 @@ function workRenderNotebookEditor(tab, draft, trigger = null) {
   if (!book || typeof book !== "object" || !Array.isArray(book.cells) || book.cells.length > 200) {
     return workRenderTextEditor(tab, draft, trigger);
   }
+  // 整份 parse 再 stringify 会把没动过的数字重新写一遍：大整数一转就少一截。保不了真就只给源码编辑
+  if (!jsonNumbersExact(draft.text))
+    return workRenderTextEditor(tab, draft, trigger, t("笔记本里有 JS 不能精确表示的数字，已切换源码编辑"));
   const indentMatch = /\n([ \t]+)"cells"/.exec(draft.text),
     indent = indentMatch ? indentMatch[1] : 1,
     trailing = /\n$/.test(draft.text) ? "\n" : "";

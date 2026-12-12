@@ -1241,6 +1241,8 @@ var YAN_EN = {
   "表格过大，已切换源码编辑": "Table too large; switched to source editor",
   "内容较多，已切换源码编辑": "Document too large; switched to source editor",
   "未能对齐原文，已切换源码编辑": "Could not align with the source; switched to source editor",
+  "笔记本里有 JS 不能精确表示的数字，已切换源码编辑":
+    "The notebook has numbers JavaScript cannot represent exactly; switched to source editor",
   "继续写作…": "Continue writing…",
   代码: "Code",
   点击: "Click",
