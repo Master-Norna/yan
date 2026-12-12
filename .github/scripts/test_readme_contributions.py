@@ -1,4 +1,8 @@
+import email.message
+import io
+import time
 import unittest
+import urllib.error
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
@@ -206,6 +210,86 @@ class ContributionTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 list(feed.search("commits", "author:Agent-Yan", "committer-date"))
         self.assertEqual(len(calls), feed.INCOMPLETE_ATTEMPTS)
+
+
+def http_error(code=403, body='{"message": "Forbidden"}', headers=None):
+    message = email.message.Message()
+    for name, value in (headers or {}).items():
+        message[name] = str(value)
+    return urllib.error.HTTPError("https://api.github.com/search/commits", code,
+                                  "Forbidden", message, io.BytesIO(body.encode("utf-8")))
+
+
+class ApiRetryTests(unittest.TestCase):
+    def call_api(self, *responses):
+        calls = []
+
+        def urlopen(request, timeout):
+            calls.append(request.full_url)
+            item = responses[len(calls) - 1]
+            if isinstance(item, Exception):
+                raise item
+            return io.BytesIO(item.encode("utf-8"))
+
+        with patch.dict(feed.os.environ, {"GITHUB_TOKEN": "token"}), \
+                patch.object(feed.urllib.request, "urlopen", side_effect=urlopen), \
+                patch.object(feed.time, "sleep") as sleep, \
+                patch.object(feed.sys, "stderr", new=io.StringIO()) as log:
+            try:
+                outcome = feed.api("search/commits", q="author:Agent-Yan")
+            except urllib.error.HTTPError as error:
+                outcome = error
+        return outcome, calls, sleep, log.getvalue()
+
+    def test_retries_a_rate_limited_search(self):
+        outcome, calls, sleep, log = self.call_api(
+            http_error(403, '{"message": "You have exceeded a secondary rate limit"}',
+                       {"retry-after": "3", "x-ratelimit-remaining": "42"}),
+            '{"total_count": 1, "items": [{"id": 7}]}')
+        self.assertEqual(outcome, {"total_count": 1, "items": [{"id": 7}]})
+        self.assertEqual(len(calls), 2)
+        sleep.assert_called_once_with(3)
+        self.assertIn("secondary rate limit", log)
+        self.assertIn("retry-after='3'", log)
+
+    def test_waits_for_a_short_primary_limit_reset(self):
+        reset = int(time.time()) + 5
+        outcome, calls, sleep, _ = self.call_api(
+            http_error(403, '{"message": "API rate limit exceeded"}',
+                       {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}),
+            '{"total_count": 1, "items": []}')
+        self.assertEqual(outcome, {"total_count": 1, "items": []})
+        wait = sleep.call_args.args[0]
+        self.assertGreaterEqual(wait, 5)
+        self.assertLessEqual(wait, 7)
+
+    def test_fails_instead_of_waiting_out_a_long_limit(self):
+        reset = int(time.time()) + 3600
+        outcome, calls, sleep, log = self.call_api(
+            http_error(403, '{"message": "API rate limit exceeded"}',
+                       {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}))
+        self.assertIsInstance(outcome, urllib.error.HTTPError)
+        self.assertEqual(len(calls), 1)
+        sleep.assert_not_called()
+        self.assertIn("API rate limit exceeded", log)
+
+    def test_retries_upstream_errors_with_backoff(self):
+        outcome, calls, sleep, log = self.call_api(
+            http_error(502, "Bad Gateway"),
+            http_error(503, "No server is currently available"),
+            http_error(504, "Gateway Timeout"))
+        self.assertIsInstance(outcome, urllib.error.HTTPError)
+        self.assertEqual(outcome.code, 504)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+        self.assertIn("Gateway Timeout", log)
+
+    def test_reports_an_unretryable_client_error_immediately(self):
+        outcome, calls, sleep, log = self.call_api(
+            http_error(404, '{"message": "Not Found"}'))
+        self.assertIsInstance(outcome, urllib.error.HTTPError)
+        self.assertEqual(len(calls), 1)
+        sleep.assert_not_called()
+        self.assertIn("Not Found", log)
 
 
 if __name__ == "__main__":
