@@ -135,6 +135,22 @@ test("配置落盘成功也不能盖住对话事务中止；附件恢复失败�
   assert.ok(!f.notes.some(text => text.includes("先暂存在浏览器里")), "暂存失败时不得先说已经暂存");
 });
 
+test("查重读失败不当成缺件：不重传同 id 的原件，照实报未恢复", async t => {
+  const f = setup(t, {
+    attachments: [file("a1")],
+    incomingChats: [],
+    config: false,
+    remote: path => (path === "/api/files/get" ? response({ error: "桥接暂时读不了" }, 500) : null)
+  });
+  await f.run();
+  assert.equal(
+    f.requests.some(r => r.path === "/api/files/put"),
+    false,
+    JSON.stringify(f.requests)
+  );
+  assert.match(f.notes.at(-1), /1 件附件原件未能恢复/);
+});
+
 test("配置只在缓存、附件只在 IndexedDB 时分别按浏览器暂存算", async t => {
   const f = setup(t, { attachments: [file("a1")], remote: deny("/api/store/config/save", "/api/files/put") });
   await f.run();

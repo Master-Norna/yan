@@ -30,7 +30,8 @@ const element = () => ({
   querySelector: () => null,
   querySelectorAll: () => [],
   textContent: "",
-  innerHTML: ""
+  innerHTML: "",
+  value: ""
 });
 const stubs = {
   window: { YAN_PROMPTS: { tools: {} }, addEventListener: noop, removeEventListener: noop },
