@@ -158,9 +158,11 @@ class McpClient {
     if (!entry) return;
     this.pending.delete(id);
     clearTimeout(entry.timer);
+    // 这一问有结果了（成没成都一样）：这条请求自己那一路的读流收掉。服务端未必在回结果后关掉这次 POST 的流，
+    // 独立响应流可以一直挂着；不收就是一条连接留到关会话。旧式 SSE 的共用 GET 不归这一路管
+    if (typeof this.transport?.abort === "function") this.transport.abort(id);
     if (error) {
       // 这一问不再等了（超时、用户停止、连接已判死）：传输那头别再读——事件流可能还在往外吐，读完也没人要
-      if (typeof this.transport?.abort === "function") this.transport.abort(id);
       entry.reject(error);
     } else entry.resolve(result);
   }
