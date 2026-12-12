@@ -431,6 +431,85 @@ function workRenderMarkdownBlockHtml(tok, raw, hasLinks) {
     return renderMarkdown(raw);
   }
 }
+// 一格原文的竖线是不是转义出来的（前面连着奇数个反斜杠）
+function tableRowEscaped(line, at) {
+  let count = 0;
+  for (let i = at - 1; i >= 0 && line[i] === "\\"; i--) count++;
+  return count % 2 === 1;
+}
+// GFM 表格行里每一格在原文中的区间：掐掉首尾的竖线与两侧空白。
+// 写回时只换改到的那一格——渲染只显示表头那么多列，原文里多出来的格不能被顺手丢掉。
+function tableRowCells(line) {
+  const cells = [];
+  const span = (from, to) => {
+    let start = from,
+      end = to;
+    while (start < end && (line[start] === " " || line[start] === "\t")) start++;
+    while (end > start && (line[end - 1] === " " || line[end - 1] === "\t")) end--;
+    return { start, end, text: line.slice(start, end) };
+  };
+  let from = 0;
+  while (from < line.length && (line[from] === " " || line[from] === "\t")) from++;
+  if (line[from] === "|") from++;
+  let to = line.length;
+  while (to > from && (line[to - 1] === " " || line[to - 1] === "\t")) to--;
+  if (to > from && line[to - 1] === "|" && !tableRowEscaped(line, to - 1)) to--;
+  let start = from;
+  for (let i = from; i < to; i++) {
+    if (line[i] !== "|" || tableRowEscaped(line, i)) continue;
+    cells.push(span(start, i));
+    start = i + 1;
+  }
+  cells.push(span(start, to));
+  return cells;
+}
+// 一格文字写回原文：竖线一律转义；前面已经连着反斜杠的照数补齐成偶数，不然读回来会被当成转义、吃掉这一格；
+// 末尾落单的反斜杠同样成对写，免得它把这一格后面的竖线一起吃掉
+function tableCellText(value) {
+  const text = String(value ?? "");
+  let out = "";
+  for (const ch of text) {
+    if (ch !== "|") {
+      out += ch;
+      continue;
+    }
+    let back = 0;
+    while (out.endsWith("\\")) {
+      out = out.slice(0, -1);
+      back++;
+    }
+    out += "\\".repeat(back + (back % 2)) + "\\|";
+  }
+  let tail = 0;
+  while (out.endsWith("\\")) {
+    out = out.slice(0, -1);
+    tail++;
+  }
+  return out + "\\".repeat(tail + (tail % 2)) || " ";
+}
+// 把一格的新文字放回这一行：原有的格只换这一格，别格原样；原文没有这一格（渲染时补齐出来的空格子）就在行尾补齐，
+// 中间缺几格补几格——只补一格会把这一格挤到前面几列去
+function replaceTableCell(line, cells, c, value) {
+  const text = tableCellText(value);
+  const cell = cells[c];
+  if (cell) {
+    const next = line.slice(0, cell.start) + text + line.slice(cell.end);
+    return { line: next, cells: tableRowCells(next) };
+  }
+  const body = line.replace(/\s*$/, ""),
+    tail = body.endsWith("|") && !tableRowEscaped(body, body.length - 1),
+    pads = " |".repeat(Math.max(0, c - cells.length)),
+    next = tail ? `${body}${pads} ${text} |` : `${body}${pads} | ${text}`;
+  return { line: next, cells: tableRowCells(next) };
+}
+// 改 Markdown 表格里的一格，返回整块的新原文：只替换那一格（含需要时补出的一格），别的行、别格一字不动。
+// 对不上原文（那一行不在块里）返回 null，调用处不写回。
+function editMarkdownTableCell(text, r, c, value) {
+  const lines = text.split("\n"),
+    at = r === 0 ? 0 : r + 1;
+  if (lines[at] === undefined) return null;
+  return lines.map((line, i) => (i === at ? replaceTableCell(line, tableRowCells(line), c, value).line : line)).join("\n");
+}
 function workRenderMarkdownEditor(tab, draft, trigger = null) {
   if (!window.marked) return workRenderTextEditor(tab, draft, trigger);
   const tokens = marked.lexer(draft.text);
@@ -478,12 +557,6 @@ function workRenderMarkdownEditor(tab, draft, trigger = null) {
     const table = block.querySelector("table");
     if (!table || tok.type !== "table") return;
     const matrix = [tok.header.map(c => c.text), ...tok.rows.map(r => r.map(c => c.text))],
-      lines = draft.text.slice(Number(block.dataset.mdStart), Number(block.dataset.mdEnd)).split("\n"),
-      sepLine =
-        lines[1] ||
-        `| ${Array(matrix[0]?.length || 1)
-          .fill("---")
-          .join(" | ")} |`,
       rows = [...table.querySelectorAll("tr")];
     rows.forEach((tr, r) => {
       [...tr.children].forEach((cellEl, c) => {
@@ -519,11 +592,12 @@ function workRenderMarkdownEditor(tab, draft, trigger = null) {
         cell.addEventListener("input", () => {
           const val = cell.textContent.replace(/[\u0000-\u001f]/g, " ");
           if (val !== cell.textContent) cell.textContent = val;
+          const s = Number(block.dataset.mdStart),
+            e = Number(block.dataset.mdEnd),
+            // 只换这一格：整表从显示矩阵重建会把表头之外多出来的格、别格的行内格式一并抹掉
+            nextRaw = editMarkdownTableCell(draft.text.slice(s, e), r, c, val);
+          if (nextRaw == null) return;
           matrix[r][c] = val;
-          const formatRow = row => `| ${row.map(v => String(v || "").replace(/(?<!\\)\|/g, "\\|") || " ").join(" | ")} |`,
-            nextRaw = [formatRow(matrix[0]), sepLine, ...matrix.slice(1).map(formatRow)].join("\n"),
-            s = Number(block.dataset.mdStart),
-            e = Number(block.dataset.mdEnd);
           draft.text = draft.text.slice(0, s) + nextRaw + draft.text.slice(e);
           shiftAfter(block, nextRaw.length - (e - s));
           workPaintTabs();
