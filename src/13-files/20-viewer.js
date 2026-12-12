@@ -1062,23 +1062,29 @@ function serializeDelimitedRow(row, split) {
 }
 // 把改过的记录拼回原文：记录之间与末尾的原文（物理空行、记录内的换行、原来的换行风格）照原样留着，只换有改动的那几条。
 // entries 按输出顺序给 { index, text }：index 是这条在原记录里的序号，新添的行用 -1。
+// 接缝只认「原记录序号相邻」的那一对：两条之间隔着被删掉的记录时，隔着的原文里就夹着那些记录，不能整段抄回来。
 function rebuildDelimited(text, spans, entries, trailingNewline = false) {
   let out = "",
-    prev = null,
+    lastEmitted = -2, // 上一条写出去的原记录序号；-1 是上一条为新添的行，-2 是还没写过
+    lastOriginal = -1, // 最后一条写出去的原记录，末尾换行从它之后取
     kept = false;
   for (const entry of entries) {
-    const span = entry.index >= 0 ? spans[entry.index] : null;
-    if (span) {
-      const prefix = prev == null ? (out ? "\n" : text.slice(0, span[0])) : text.slice(prev, span[0]);
-      out += prefix + entry.text;
-      prev = span[1];
+    if (entry.index >= 0 && spans[entry.index]) {
+      let glue;
+      if (lastEmitted === -2) glue = entry.index === 0 ? text.slice(0, spans[0][0]) : "";
+      else if (lastEmitted === entry.index - 1) glue = text.slice(spans[lastEmitted][1], spans[entry.index][0]);
+      else glue = "\n";
+      out += glue + entry.text;
+      lastEmitted = entry.index;
+      lastOriginal = entry.index;
       kept = true;
     } else {
       out += (out ? "\n" : "") + entry.text;
+      lastEmitted = -1;
     }
   }
-  // 末尾只接最后一个保留记录之后的换行：再往后是被删掉的那些记录，不能整段带回来
-  if (kept) out += (text.slice(prev).match(/^[\r\n]*/) || [""])[0];
+  // 末尾只接最后一个原记录之后的换行：再往后是被删掉的那些记录，不能整段带回来
+  if (kept) out += (text.slice(spans[lastOriginal][1]).match(/^[\r\n]*/) || [""])[0];
   else if (trailingNewline) out += "\n";
   return out;
 }

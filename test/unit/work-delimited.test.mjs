@@ -83,3 +83,21 @@ test("添一行、删一行都不把别的行带回来", () => {
   const drop = add.entries.filter((_, r) => r !== 2);
   assert.equal(f.rebuildDelimited(src, add.parsed.spans, drop, add.parsed.trailingNewline), "h\nA\n\n");
 });
+
+// 接缝若按「上一条保留下来的记录到这一条之间」抄原文，被删的那几条正好夹在中间，会被一起接回来。
+test("删中间一条、删首条都不把删掉的记录带回来", () => {
+  const f = load(["scanDelimited", "rebuildDelimited"]);
+  const src = "h\nA\nB\nC";
+  const all = delimitedEntries(f, src, ",");
+  const middle = all.entries.filter((_, r) => r !== 2);
+  assert.equal(f.rebuildDelimited(src, all.parsed.spans, middle, all.parsed.trailingNewline), "h\nA\nC");
+  const head = all.entries.filter((_, r) => r !== 0);
+  assert.equal(f.rebuildDelimited(src, all.parsed.spans, head, all.parsed.trailingNewline), "A\nB\nC");
+  const allGone = all.entries.filter(() => false);
+  assert.equal(f.rebuildDelimited(src, all.parsed.spans, allGone, all.parsed.trailingNewline), "");
+  // 连着删两条、中间本就隔着物理空行：空行归被删的那一段，不再带回来
+  const gap = "h\nA\n\nB\n\nC\n";
+  const g = delimitedEntries(f, gap, ",");
+  const gapped = g.entries.filter((_, r) => r !== 2 && r !== 3);
+  assert.equal(f.rebuildDelimited(gap, g.parsed.spans, gapped, g.parsed.trailingNewline), "h\nA\n\n");
+});
