@@ -74,6 +74,14 @@ function renderReleaseFooter() {
       label.textContent = downloaded ? t("安装并重启") : waiting ? t("下载更新") : t("检查更新");
       setIcon(waiting || downloaded ? "download" : "reload");
     };
+    // 换过存储根：旧根里下的包与新位置不相干，回执与状态一并作废，别让按钮还写着「安装并重启」
+    host._releaseReset = () => {
+      waiting = null;
+      downloaded = null;
+      phase = "idle";
+      show("");
+      settle();
+    };
     const check = async () => {
       phase = "checking";
       button.disabled = true;
@@ -94,6 +102,7 @@ function renderReleaseFooter() {
       settle();
     };
     const download = async () => {
+      const scope = bootstrap.store;
       phase = "downloading";
       button.disabled = true;
       button.classList.add("checking");
@@ -105,6 +114,11 @@ function renderReleaseFooter() {
           { version: waiting.version, url: waiting.url },
           AbortSignal.timeout(15 * 60 * 1000)
         );
+        // 下载途中换过存储根：这份包落在旧根里，新位置没有，别让按钮拿它去安装
+        if (scope !== bootstrap.store) {
+          downloaded = null;
+          return show(t("存储位置已变化，请重新检查更新"));
+        }
         show(t`已下载 v${downloaded.version}，可安装`, true);
       } catch (error) {
         show(error.message || t("下载更新失败"));
@@ -113,12 +127,14 @@ function renderReleaseFooter() {
       settle();
     };
     const install = async () => {
+      const scope = bootstrap.store;
       phase = "installing";
       button.disabled = true;
       button.classList.add("checking");
       label.textContent = t("安装中");
       try {
         await bridge("/api/update/install", { version: downloaded.version }, AbortSignal.timeout(30000));
+        if (scope !== bootstrap.store) return show(t("存储位置已变化，请重新检查更新"));
         show(t("正在退出并安装，稍后重新打开"));
         return; // 桥接要退出了，按钮不再恢复
       } catch (error) {
@@ -133,6 +149,11 @@ function renderReleaseFooter() {
       else if (waiting) void download();
       else void check();
     });
+  }
+  // 换过存储根：旧根里下的包与新位置不相干，回执与状态一并作废
+  if (host._releaseScope !== bootstrap.store) {
+    host._releaseScope = bootstrap.store;
+    host._releaseReset?.();
   }
   $("#releaseVersion").textContent = `v${bootstrap.version || APP_VERSION}`;
 }
