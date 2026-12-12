@@ -648,6 +648,8 @@ function jsonNumbersExact(text) {
     if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(raw)) continue;
     i = end - 1;
     if (/^-?\d+$/.test(raw)) {
+      // -0 一转就成了 0：JSON 里存不住它的符号，整份 parse 再 stringify 会悄悄改写
+      if (raw === "-0") return false;
       try {
         if (BigInt(raw) !== BigInt(Number(raw))) return false;
       } catch {
