@@ -350,6 +350,22 @@ test("同 id 再传时元数据写入失败，旧原件和旧元数据都还在"
   assert.equal(await (await raw("replace")).text(), "new");
 });
 
+test("只补缺的上传：同 id 已有原件时原样留着，缺的照旧补上", async t => {
+  const { bridgeUpload, raw } = await serveAttachments(t),
+    record = { id: "keep", kind: "text", name: "a.txt" };
+  await bridgeUpload("/api/files/put", { record }, new Blob(["正本"]));
+  const again = await bridgeUpload("/api/files/put", { record, onlyIfMissing: true }, new Blob(["另一份"]));
+  assert.equal(again.skipped, true);
+  assert.equal(await (await raw("keep")).text(), "正本");
+  const fresh = await bridgeUpload(
+    "/api/files/put",
+    { record: { id: "fresh", kind: "text", name: "b.txt" }, onlyIfMissing: true },
+    new Blob(["新件"])
+  );
+  assert.notEqual(fresh.skipped, true);
+  assert.equal(await (await raw("fresh")).text(), "新件");
+});
+
 test("文本附件保留 GBK 与 UTF-16 原字节，正文仍可读，备份可原样恢复", async t => {
   const { bridge, bridgeUpload, raw } = await serveAttachments(t),
     f = load(["attachmentBlob"]);

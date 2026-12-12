@@ -77,12 +77,14 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
       let record = {},
         id = "",
         kind = "file",
-        file = "";
+        file = "",
+        onlyIfMissing = false;
       const { file: temp, bytes } = await receiveUpload(req, PUT_LIMIT, head => {
         if (head?.files && (path.relative(dir, String(head.files)) || path.relative(dir, filesHome())))
           throw Error("存储位置已变化，请刷新页面后重试");
         record = head?.record;
         if (!record || typeof record !== "object") throw Error("缺少附件内容");
+        onlyIfMissing = head?.onlyIfMissing === true;
         id = checkId(record.id);
         kind = ["image", "text", "file"].includes(record.kind) ? record.kind : "file";
         // 原件本身是 .json 的，与元数据同名会被元数据盖掉：另取「<id>.raw.json」（id 里没有点，不与别件相混）
@@ -97,6 +99,12 @@ module.exports = function createFiles({ filesHome, playable, route = jsonRoute, 
       // 原件先就位、元数据最后提交。已有原件时用新名字，不先覆盖仍被旧元数据引用的字节。
       const previous = rawFileOf(dir, id, readMeta(dir, id)),
         { data: _data, rawData: _rawData, ...rest } = record;
+      // 导入只补缺：查重时读不出来、这边其实有的，原样留着——同一 id 的两份内容不同的话，换掉就是丢原件
+      if (onlyIfMissing && previous) {
+        fs.rmSync(temp, { force: true });
+        sendJson(res, 200, { id, bytes, skipped: true });
+        return;
+      }
       if (previous === file) file = id + ".v-" + uniqueStamp().replace(".", "-") + extensionOf(record.name);
       const target = path.join(dir, file);
       let installed = false;
