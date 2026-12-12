@@ -86,6 +86,22 @@ function realPathTail(file) {
     }
   }
 }
+// 更新执行器留下的一次性启动口令（程序目录里的 .yan-launch.json）：由它拉起的那一只桥接开机读走即删，
+// 在 /api/bootstrap 里报回去，执行器据此认出「哪一份言是这一轮启动的」。读不到、读坏了都当作没有
+function takeLaunchToken(dir = "") {
+  if (!dir) return "";
+  const file = path.join(dir, ".yan-launch.json");
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return "";
+  }
+  try {
+    fs.rmSync(file, { force: true });
+  } catch {}
+  return typeof data?.token === "string" ? data.token : "";
+}
 // 包含判定按平台语义，不拿 resolve 后的字符串逐字比：Windows 大小写不敏感（C:\Apps\言 与 C:\apps\言 是同一处），
 // 逐字比会把同一个根判成「在外」，更新时就敢把含存储根的旧程序目录整个移走。POSIX 仍逐字。
 const inside = (child, parent) => {
@@ -409,6 +425,7 @@ module.exports = {
   selectRelease,
   releaseName,
   programDirOf,
+  takeLaunchToken,
   downloadTo,
   launchInstaller,
   spawnDetached,

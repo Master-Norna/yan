@@ -126,6 +126,9 @@ try {
 // 否则新页面对着旧桥接，接口对不上时的毛病无从查起。
 // 拼接规则（server/build.js）不在其列：currentBundler 按 mtime 自己重载它，改它不必重启（见文件开头）
 const STARTED_AT = Date.now();
+// 更新执行器留在程序目录里的一次性口令：只有它拉起的那一只桥接拿得到（开机读走即删），
+// 执行器据此把自己人与占着同一端口的另一份言分开，不必拿版本与启动时刻去猜
+const LAUNCH_TOKEN = require("./server/update.js").takeLaunchToken(ROOT);
 function bridgeStale() {
   const under = dir =>
     fs
@@ -141,6 +144,8 @@ function handleBootstrap(req, res) {
     // 更新执行器据此认得「这一轮真正启动的桥接」：启动器（open / 言.exe）未必就是它
     pid: process.pid,
     startedAt: STARTED_AT,
+    // 本轮由更新执行器拉起时才有的口令；别的一份言报不出这一份
+    launchToken: LAUNCH_TOKEN,
     stale: bridgeStale(),
     bundle: createHash("sha1").update(currentBundler().scriptStamp()).digest("base64url").slice(0, 12),
     // store：存储根的位置，fresh 是这个根还没立起来（页面据此把旧数据迁进来）
