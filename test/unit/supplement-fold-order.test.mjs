@@ -39,10 +39,12 @@ test("同一正文偏移：先撮要、后递补言，重装也照这个先后",
     noteAt = all.indexOf("工作笔记"),
     sayAt = all.indexOf("再补一句");
   assert.ok(noteAt >= 0 && sayAt >= 0, all);
+  assert.ok(!all.includes("甲乙"), all);
   assert.ok(noteAt < sayAt, `笔记应排在补言之前，实际是：${all}`);
   assert.deepEqual(
     parts.map(part => part.role),
-    ["assistant", "assistant", "user", "user"]
+    // 撮要替代了原文，重装只含笔记、续写提示和补言
+    ["assistant", "user", "user"]
   );
 });
 

@@ -124,10 +124,13 @@ function draftKey(id = currentId) {
 function draftRecord(id = currentId) {
   return normalizeDraft(store.drafts?.[draftKey(id)]);
 }
-// 主输入框这一份稿的来处：对着哪个键、与配置对齐时是什么样。旁注那套同理（见 10-side-notes.js 的 syncSideDraftInput 与它的输入监听）
+// 主输入框这一份稿的来处：对着哪个键、与配置对齐时是什么样、是哪一版（Draft.updatedAt）。
+// 旁注那套同理（见 10-side-notes.js 的 syncSideDraftInput 与它的输入监听）
 let mainDraftAt = "",
   mainDraftScope = null,
-  mainDraftSynced = "";
+  mainDraftSynced = "",
+  // 本页对每一份稿最后写下或对齐到的修订（键 → Draft.updatedAt）：寄出那一刻拿它认「存储里那份是不是别处换过的」
+  draftRevisions = Object.create(null);
 // 草稿的内容：话、案上的件、引文。与上一次对齐时一样，就是这一页没动过它
 /** @param {string} text @param {Array<{ id?: string, name?: string }>} attachments @param {{ text?: string }|null} [quote] */
 function draftSignature(text, attachments, quote) {
@@ -138,6 +141,21 @@ function markDraftSynced(input) {
   mainDraftAt = draftKey();
   mainDraftScope = bootstrap.store;
   mainDraftSynced = draftSignature(input?.value || "", pendingAttachments, pendingQuote);
+  // 只有输入框此刻与存储里那一份一致，才算对齐到了这一版。正在打字、没采用别页那份时不算：
+  // 那一份仍是要保住的别人的稿，寄出时整份留着
+  const stored = store.drafts?.[mainDraftAt];
+  if ((input?.value || "") === String(stored?.text ?? "")) noteDraftRevision(mainDraftAt);
+}
+// 记下本页对这一键已经写下/对齐到的修订
+function noteDraftRevision(key) {
+  draftRevisions[key] = String(store.drafts?.[key]?.updatedAt || "");
+}
+// 这一稿此刻在存储里的那份是不是别处换过的：修订与本页对这一键最后写下/对齐到的那一版对不上，就是人家新写的一份。
+// 按每一个键各自记，不靠一个全局开关——换过对话、寄出的还是先前那一键时照样认得出；
+// 自己写下或同步过来的那份在 markDraftSynced 里记过修订，不会被当成外来的
+function draftReplaced(key) {
+  const revision = String(store.drafts?.[key]?.updatedAt || "");
+  return !!revision && revision !== (draftRevisions[key] ?? "");
 }
 function persistDraft() {
   const input = currentConversation() ? $("#chatInput") : $("#welcomeInput"),
@@ -161,6 +179,8 @@ function syncMainDraftInput() {
     input = currentConversation() ? $("#chatInput") : $("#welcomeInput");
   if (!input || key !== mainDraftAt) return;
   const draft = draftRecord();
+  // 别处新写了一份：照样采用它（下面按内容对齐），采用之后 markDraftSynced 会记下新的修订，
+  // 于是这一份成了「本页对着的那一份」，寄出时按前缀相减、寄完清掉
   if (input.value !== draft.text && document.activeElement !== input) {
     input.value = draft.text;
     grow(input);

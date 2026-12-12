@@ -464,7 +464,7 @@ async function removeArchiveItem(path) {
   }
   if (!(await askConfirm(ask)) || scope !== bootstrap.store || root !== archiveDir()) return;
   try {
-    await bridge("/api/archive/remove", { root, path }, AbortSignal.timeout(20000));
+    await bridge("/api/archive/remove", { root, path, kind: dir ? "dir" : "file" }, AbortSignal.timeout(20000));
     toast(t("已删除"));
   } catch (error) {
     toast(t`删除失败：${String(error.message || error).slice(0, 80)}`);

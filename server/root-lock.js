@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { randomUUID, createHash } = require("node:crypto");
+const { physicalPath } = require("./work/paths.js");
 
 function alive(pid) {
   try {
@@ -15,9 +16,14 @@ function alive(pid) {
 }
 
 // 标记不放存储根里：免得被换根的非空检查、整份备份与迁移带走；按根路径取一个固定的临时目录。
+// 键用真实路径（现存祖先的链接、目录联接都算进去）：同一处换一种写法启动，锁要落在同一把上
 function lockDir(root) {
+  let actual = path.resolve(root);
+  try {
+    actual = physicalPath(root);
+  } catch {}
   const key = createHash("sha1")
-    .update(process.platform === "win32" ? path.resolve(root).toLowerCase() : path.resolve(root))
+    .update(process.platform === "win32" ? actual.toLowerCase() : actual)
     .digest("hex")
     .slice(0, 20);
   return path.join(os.tmpdir(), "yan-root-locks", key);

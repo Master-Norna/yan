@@ -56,6 +56,8 @@ jobs:
           # 仓库里配的名字是 YAN_TRAFFIC；旧名 YAN_TRAFFIC_TOKEN 也认，先取到的那个算数。
           # 两边都没有时脚本只留已记下的克隆数并打一条 warning（见 readme_traffic.py）
           TRAFFIC_TOKEN: ${{ secrets.YAN_TRAFFIC || secrets.YAN_TRAFFIC_TOKEN }}
+          # 取数最多占 150 秒：重试若会等过这一刻就不等，把余下时间留给发布步（作业共 5 分钟）
+          TRAFFIC_FETCH_BUDGET: 150
         run: python3 .github/scripts/readme_traffic.py "$RUNNER_TEMP/traffic"
       # The clone archive is the only copy of data that vanishes after 14 days,
       # so it still gets published when the download half fails. The badge is

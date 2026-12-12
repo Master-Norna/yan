@@ -22,6 +22,43 @@ function compactable(c, before = null) {
     .slice(contextIndex + 1, Math.max(contextIndex + 1, until))
     .filter(m => m.status !== "error" && m.status !== "streaming" && ["user", "assistant"].includes(m.role));
 }
+// 被撮的这几条送给模型的转写：接着写、重答、改问、换附件、添了行迹都会让这一份变样
+async function compactTranscript(messages) {
+  const clip = compactClip,
+    attached = m => (m.attachments?.length ? t`（附件：${m.attachments.map(file => file.name).join("、")}）` : "");
+  return (
+    await Promise.all(
+      messages.map(async m =>
+        m.role === "user"
+          ? // 回报（帮手、后台指令、定时）也是 user 消息，说的不是用户的话：照它各自的身份写，撮要才不把它当命
+            [t`${transcriptRoleName(m)}：${clip(m.relay?.length ? m.content : quotedText(m))}${attached(m)}`]
+          : [
+              ...(await answerForApi(m)).map(entry =>
+                entry.role === "user" ? t`途中递来：${clip(entryText(entry))}` : t`助手：${clip(entry.content)}`
+              ),
+              stepsDigest(m)
+            ].filter(Boolean)
+      )
+    )
+  ).flat();
+}
+// 摘要回来之后才插分隔：被撮的那几条还是开工时的样子才认这一份；期间被续写、重答或改过就弃掉。
+// 按 id 取此刻的那几条重新攒一遍转写，与发出去的那份逐字比——重答、改问会整个换掉消息对象，认引用认不准。
+// 期间新添的问答不在 source 里，不算，照旧留在分隔之后
+async function applyCompaction(c, source, asked, summary) {
+  const current = source.map(message => c.messages.find(m => m.id === message.id)),
+    last = current.at(-1),
+    at = last ? c.messages.indexOf(last) : -1;
+  if (at < 0) throw Error("对话在压缩期间已改动");
+  // 期间又压过一次（分隔已在这条之后）就作废，以后来的为准
+  if (c.messages.slice(at + 1).some(m => m.role === "context")) throw Error("对话在压缩期间已改动");
+  if (current.some(message => !message) || (await compactTranscript(current)).join("\n\n") !== asked)
+    throw Error("对话在撮要期间又写了新内容，请再撮一次");
+  /** @type {Message} */
+  const marker = { id: uid(), role: "context", content: "", timestamp: now(), summary, compacted: source.length };
+  c.messages.splice(at + 1, 0, marker);
+  return marker;
+}
 /** @param {Conversation} c */
 async function compactContext(c, { auto = false, before = null, profile = activeProfile(), signal = null } = {}) {
   const source = compactable(c, before);
@@ -37,49 +74,28 @@ async function compactContext(c, { auto = false, before = null, profile = active
     if (!auto) toast(t("正在撮要"));
     return false;
   }
+  // 撮的这段时间里这一答可能又被续写、重答或被改：摘要只对开工时那一段成立
   // 摘要先在外面生成，成了再一次性插进分隔（生成期间只有页面上一行「正在压缩」，不进消息、不落盘）：
   // 中途关页面不会留下半成品分隔把历史截掉；期间用户接着发的消息也不受影响——分隔插在被压缩的最后一条之后，之后的消息照旧在分隔之后
-  const lastCompacted = source.at(-1),
-    // 上一份摘要是更早前文的唯一留存：一并喂进去，新摘要才是累积的，不然再压一回早期前文就整个没了
+  const // 上一份摘要是更早前文的唯一留存：一并喂进去，新摘要才是累积的，不然再压一回早期前文就整个没了
     from = c.messages.indexOf(source[0]),
     earlier = c.messages.findLast((m, i) => i < from && m.role === "context")?.summary;
   compactingIds.add(c.id);
   renderConversation();
   try {
     // 途中递进来的补言、回报按到达的位置排进这一答（见 answerParts），摘要才分得清先后；问里的引文照送给模型的样子，附件记个名
-    const clip = compactClip,
-      attached = m => (m.attachments?.length ? t`（附件：${m.attachments.map(file => file.name).join("、")}）` : ""),
-      transcript = (
-        await Promise.all(
-          source.map(async m =>
-            m.role === "user"
-              ? // 回报（帮手、后台指令、定时）也是 user 消息，说的不是用户的话：照它各自的身份写，撮要才不把它当命
-                [t`${transcriptRoleName(m)}：${clip(m.relay?.length ? m.content : quotedText(m))}${attached(m)}`]
-              : [
-                  ...(await answerForApi(m)).map(entry =>
-                    entry.role === "user" ? t`途中递来：${clip(entryText(entry))}` : t`助手：${clip(entry.content)}`
-                  ),
-                  stepsDigest(m)
-                ].filter(Boolean)
-          )
-        )
-      ).flat();
-    if (earlier) transcript.unshift(t`更早的前文（上一份摘要）：${earlier}`);
+    const asked = (await compactTranscript(source)).join("\n\n"),
+      // 上一份摘要是更早前文的唯一留存：一并喂进去，新摘要才是累积的
+      transcript = earlier ? `${t`更早的前文（上一份摘要）：${earlier}`}\n\n${asked}` : asked;
     // 转写可能很长、模型可能先思考再写：超时给足五分钟。这段对话开了思考档位的，压缩时降到最低一档：摘要用不着深想
     const timeout = AbortSignal.timeout(300000),
       summary = await summarize(
         profile,
-        prompt("assistant.compact", { transcript: transcript.join("\n\n") }),
+        prompt("assistant.compact", { transcript }),
         signal ? AbortSignal.any([signal, timeout]) : timeout,
         c.reasoning
       );
-    const at = c.messages.indexOf(lastCompacted);
-    if (at < 0) throw Error("对话在压缩期间已改动");
-    // 期间又压过一次（分隔已在这条之后）就作废，以后来的为准
-    if (c.messages.slice(at + 1).some(m => m.role === "context")) throw Error("对话在压缩期间已改动");
-    /** @type {Message} */
-    const marker = { id: uid(), role: "context", content: "", timestamp: now(), summary, compacted: source.length };
-    c.messages.splice(at + 1, 0, marker);
+    await applyCompaction(c, source, asked, summary);
     c.updatedAt = now();
     saveStore();
     compactingIds.delete(c.id);
@@ -298,7 +314,18 @@ async function keepInWindow(profile, history, signal, overrides, { overflow = fa
     }
   }
   const task = plainContent(history.slice(0, head).findLast(m => m.role === "user")?.content).slice(0, 4000);
-  const mark = foldMark(target, { steps: region.filter(m => m.role === "tool").length, from: regionChars(region) });
+  // 这次撮要替掉的步骤与它接回正文的位置（见 00-history.js 的 answerParts）：留下的那一轮从它自己的正文起，
+  // 更早的步骤、连同先前几份笔记与被它们盖掉的步骤，都随这一段退场
+  const keptMsg = history[cut],
+    keepStep = keptMsg?.tool_calls?.[0]?.id ? target?.steps?.find(s => s.id === keptMsg.tool_calls[0].id) : null,
+    priorFolds = (target?.steps || []).filter(s => s.name === "fold" && s.note),
+    covered = [...region.flatMap(m => (m.tool_calls || []).map(c => c.id)), ...priorFolds.flatMap(s => [s.id, ...(s.fold?.covered || [])])],
+    until = keepStep
+      ? Math.max(0, (Number(keepStep.at) || 0) - plainContent(keptMsg.content).length)
+      : target
+        ? String(target.content || "").length
+        : undefined;
+  const mark = foldMark(target, { steps: region.filter(m => m.role === "tool").length, from: regionChars(region), until, covered });
   overrides.onFold?.(true);
   try {
     const note = await summarize(
@@ -332,8 +359,8 @@ const noteMessages = note => [
 // 模型自己撮要（fold 工具，见 15-tools/51-fold.js）：它在一个节点上收笔，这一答从 head 起到这一轮为止的往来换成它写的笔记——
 // 笔记出自手握全部上下文的它，不必另起一回请求重读转写。工具结果刚交回、还没接别的话时调（见 runRounds）。
 // 同一批里另有工具的，那几步连同结果接在笔记之后照旧留着：它们的结果它写笔记时还没看到
-/** @param {Array<Record<string, any>>} history @param {Record<string, any>} overrides @param {Step[]} steps 这一轮的步骤 */
-function foldByModel(history, overrides, steps) {
+/** @param {Array<Record<string, any>>} history @param {Record<string, any>} overrides @param {Step[]} steps 这一轮的步骤 @param {Message|SubAgent|null} [target] 步骤记在谁的行迹上 */
+function foldByModel(history, overrides, steps, target = null) {
   const step = steps.findLast(s => s.name === "fold" && s.status === "done" && s.note),
     head = overrides.head;
   if (!step || typeof head !== "number") return;
@@ -344,8 +371,12 @@ function foldByModel(history, overrides, steps) {
     kept = others.length
       ? [{ ...call, content: null, tool_calls: others }, ...history.slice(at + 1).filter(m => others.some(c => c.id === m.tool_call_id))]
       : [],
-    region = history.slice(head, at);
-  step.fold = { steps: region.filter(m => m.role === "tool").length, from: regionChars(region), to: step.note.length };
+    region = history.slice(head, at),
+    // 笔记替掉的步骤与它接回正文的位置（见 00-history.js 的 answerParts）：此前写下的正文、工具结果与先前的笔记都随它退场
+    priorFolds = (target?.steps || []).filter(s => s !== step && s.name === "fold" && s.note),
+    covered = [...region.flatMap(m => (m.tool_calls || []).map(c => c.id)), ...priorFolds.flatMap(s => [s.id, ...(s.fold?.covered || [])])],
+    until = Number(step.at) || 0;
+  step.fold = { steps: region.filter(m => m.role === "tool").length, from: regionChars(region), to: step.note.length, until, covered };
   history.splice(head, history.length - head, ...noteMessages(step.note), ...kept);
   invalidateRequestSize(overrides, head);
   overrides.folds = (overrides.folds || 0) + 1;
