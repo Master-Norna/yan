@@ -420,7 +420,11 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       if (now.files.has(rel) || now.dirs.has(rel) || unobserved(rel) || !hidden(rel)) continue;
       const abs = path.join(store.full, ...rel.split("/"));
       try {
-        const stat = await fs.promises.stat(abs);
+        // 用 lstat，不跟着链接走过去：链接照规矩不算现件（扫描本来就不记它），若拿 stat 跟过去，
+        // 会把链接目标的正文读进检查点、又当作确认版本；退回时 restore 本就先 unlink 链接再补回，
+        // 这里让它照「此刻没有」走同一条路即可。
+        const stat = await fs.promises.lstat(abs);
+        if (stat.isSymbolicLink()) continue;
         if (stat.isFile()) {
           now.files.set(rel, await fileHash(abs));
           if (process.platform !== "win32") now.modes.set(rel, stat.mode & 0o777);
