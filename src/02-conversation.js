@@ -124,10 +124,14 @@ function draftKey(id = currentId) {
 function draftRecord(id = currentId) {
   return normalizeDraft(store.drafts?.[draftKey(id)]);
 }
-// 主输入框这一份稿的来处：对着哪个键、与配置对齐时是什么样。旁注那套同理（见 10-side-notes.js 的 syncSideDraftInput 与它的输入监听）
+// 主输入框这一份稿的来处：对着哪个键、与配置对齐时是什么样、是哪一版（Draft.updatedAt）。
+// 旁注那套同理（见 10-side-notes.js 的 syncSideDraftInput 与它的输入监听）
 let mainDraftAt = "",
   mainDraftScope = null,
-  mainDraftSynced = "";
+  mainDraftSynced = "",
+  mainDraftRevision = "",
+  // 别页在等着开工的工夫把这一稿换成了另一份：寄出时整份留着，不按前缀相减、也不一删了之
+  mainDraftForeign = false;
 // 草稿的内容：话、案上的件、引文。与上一次对齐时一样，就是这一页没动过它
 /** @param {string} text @param {Array<{ id?: string, name?: string }>} attachments @param {{ text?: string }|null} [quote] */
 function draftSignature(text, attachments, quote) {
@@ -138,6 +142,12 @@ function markDraftSynced(input) {
   mainDraftAt = draftKey();
   mainDraftScope = bootstrap.store;
   mainDraftSynced = draftSignature(input?.value || "", pendingAttachments, pendingQuote);
+  mainDraftRevision = String(store.drafts?.[mainDraftAt]?.updatedAt || "");
+}
+// 这一稿是不是别处换过的：修订与本页上次写下/对齐到的那一版对不上，就是人家新写的一份。
+// 只在这个键仍是本页对着的那一份时成立——换了对话、换了存储根都不算
+function draftReplaced(key) {
+  return mainDraftForeign && mainDraftScope === bootstrap.store && key === mainDraftAt;
 }
 function persistDraft() {
   const input = currentConversation() ? $("#chatInput") : $("#welcomeInput"),
@@ -150,6 +160,8 @@ function persistDraft() {
   store.drafts ||= {};
   if (text || attachments.length || pendingQuote) store.drafts[key] = { text, attachments, quote: pendingQuote, updatedAt: now() };
   else delete store.drafts[key];
+  // 这一份是本页写的了：此后寄出按前缀相减，不再当作别页换进来的
+  mainDraftForeign = false;
   markDraftSynced(input);
   saveStoreSoon();
 }
@@ -161,6 +173,9 @@ function syncMainDraftInput() {
     input = currentConversation() ? $("#chatInput") : $("#welcomeInput");
   if (!input || key !== mainDraftAt) return;
   const draft = draftRecord();
+  // 别处新写了一份（修订变了）：记下来，等着开工的工夫寄出时整份留给人家的那份。
+  // 自己写的那一份在 persistDraft 里记下了修订，不会走到这里
+  if (draft.updatedAt && String(draft.updatedAt) !== mainDraftRevision) mainDraftForeign = true;
   if (input.value !== draft.text && document.activeElement !== input) {
     input.value = draft.text;
     grow(input);
