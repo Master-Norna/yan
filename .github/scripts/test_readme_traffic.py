@@ -66,7 +66,7 @@ class TrafficTests(unittest.TestCase):
 
 
 class FetchRetryTests(unittest.TestCase):
-    def call_fetch(self, *responses):
+    def call_fetch(self, *responses, deadline=None):
         calls = []
 
         def urlopen(request, timeout):
@@ -80,7 +80,7 @@ class FetchRetryTests(unittest.TestCase):
                 patch.object(traffic.time, "sleep") as sleep, \
                 patch.object(traffic.sys, "stderr", new=io.StringIO()) as log:
             try:
-                outcome = traffic.fetch_json("owner/repo", "traffic/clones?per=day", "token")
+                outcome = traffic.fetch_json("owner/repo", "traffic/clones?per=day", "token", deadline)
             except urllib.error.HTTPError as error:
                 outcome = error
         return outcome, calls, sleep, log.getvalue()
@@ -123,6 +123,27 @@ class FetchRetryTests(unittest.TestCase):
         sleep.assert_not_called()
         self.assertIn("Not Found", log)
 
+    def test_gives_up_when_the_retry_would_overrun_the_fetch_budget(self):
+        # 主限流 90 秒后才复位：等下去会挤掉发布那一步（作业总共 5 分钟），不再试
+        reset = int(time.time()) + 90
+        outcome, calls, sleep, log = self.call_fetch(
+            http_error(403, '{"message": "API rate limit exceeded"}',
+                       {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}),
+            deadline=time.time() + 30)
+        self.assertIsInstance(outcome, urllib.error.HTTPError)
+        self.assertEqual(len(calls), 1)
+        sleep.assert_not_called()
+        self.assertIn("overrun the fetch budget", log)
+
+    def test_a_short_wait_that_fits_the_budget_is_still_taken(self):
+        reset = int(time.time()) + 3
+        outcome, _, sleep, _ = self.call_fetch(
+            http_error(403, '{"message": "API rate limit exceeded"}',
+                       {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}),
+            '{"clones": []}', deadline=time.time() + 120)
+        self.assertEqual(outcome, {"clones": []})
+        sleep.assert_called_once()
+
 
 class RefreshOrderTests(unittest.TestCase):
     def run_main(self, downloads, existing=None, fails=None):
@@ -154,7 +175,7 @@ class RefreshOrderTests(unittest.TestCase):
         self.assertFalse(badge)
 
     def test_badge_renders_when_both_halves_succeed(self):
-        saved, badge = self.run_main(lambda repo, token: 7,
+        saved, badge = self.run_main(lambda repo, token, deadline=None: 7,
                                      existing={"2026-11-29": 300})
         self.assertEqual(saved, {"2026-11-29": 300, "2026-12-01": 100})
         self.assertTrue(badge)

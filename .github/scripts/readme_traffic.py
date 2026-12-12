@@ -18,6 +18,10 @@ BASELINE_COUNT = 16939
 ATTEMPTS = 3
 # A primary limit that resets later than this would outlast the job anyway.
 RETRY_WAIT_CAP = 120
+# The refresh job has five minutes in all. Fetching may use this much of it;
+# a retry that would wait past the deadline is skipped so the publish step
+# still gets to commit the clone days already saved (they expire after 14 days).
+FETCH_BUDGET = int(os.environ.get("TRAFFIC_FETCH_BUDGET", "150"))
 
 
 def merge_days(days, payload):
@@ -90,13 +94,17 @@ def retry_wait(error, attempt):
     return wait if wait <= RETRY_WAIT_CAP else None
 
 
-def fetch_json(repo, path, token):
+def fetch_json(repo, path, token, deadline=None):
     """One GET, with the retries GitHub asks of clients that get refused.
 
     Same policy as readme_contributions.api(): a rate limited 403 or an
     upstream 5xx has to be re-asked, and a refusal that outlasts the retries
     has to say why. Kept here rather than shared so both workflow scripts stay
     standalone, each with its own token and path filters.
+
+    deadline: when the retry wait would end past this, stop asking and raise.
+    The clone archive is saved before the download half runs, so the publish
+    step still commits it.
     """
     url = f"https://api.github.com/repos/{repo}/{path}"
     for attempt in range(ATTEMPTS):
@@ -115,6 +123,9 @@ def fetch_json(repo, path, token):
             note = describe(error)
             again = transient(error.code) and attempt + 1 < ATTEMPTS
             wait = retry_wait(error, attempt) if again else None
+            if wait is not None and deadline is not None and time.time() + wait > deadline:
+                print(f"{note}; retry in {wait}s would overrun the fetch budget", file=sys.stderr)
+                raise
             if wait is None:
                 print(note, file=sys.stderr)
                 raise
@@ -122,16 +133,16 @@ def fetch_json(repo, path, token):
             time.sleep(wait)
 
 
-def fetch_clones(repo, token):
-    return fetch_json(repo, "traffic/clones?per=day", token)
+def fetch_clones(repo, token, deadline=None):
+    return fetch_json(repo, "traffic/clones?per=day", token, deadline)
 
 
-def fetch_downloads(repo, token):
+def fetch_downloads(repo, token, deadline=None):
     """Sum published release asset counters across every release page."""
     total = 0
     page = 1
     while True:
-        releases = fetch_json(repo, f"releases?per_page=100&page={page}", token)
+        releases = fetch_json(repo, f"releases?per_page=100&page={page}", token, deadline)
         for release in releases:
             if not release["draft"]:
                 for asset in release["assets"]:
@@ -157,15 +168,16 @@ def main(argv=None):
     days = json.loads(archive.read_text(encoding="utf-8")) if archive.exists() else {}
     repo = os.environ["GITHUB_REPOSITORY"]
     token = os.environ.get("TRAFFIC_TOKEN")
+    deadline = time.time() + FETCH_BUDGET
     if token:
-        days = merge_days(days, fetch_clones(repo, token))
+        days = merge_days(days, fetch_clones(repo, token, deadline))
     else:
         print("::warning::YAN_TRAFFIC (or the legacy YAN_TRAFFIC_TOKEN) is not configured; retaining known clone counts.")
     # The traffic API only looks back 14 days, so a clone day that never lands
     # is gone for good. Save it before the recomputable half can fail; the
     # publish step runs either way and commits whatever was saved.
     save_days(archive, days)
-    downloads = fetch_downloads(repo, os.environ["GITHUB_TOKEN"])
+    downloads = fetch_downloads(repo, os.environ["GITHUB_TOKEN"], deadline)
     (args.output / "downloads.svg").write_text(render_badge(days, downloads), encoding="utf-8")
 
 
