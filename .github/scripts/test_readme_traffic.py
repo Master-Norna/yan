@@ -81,7 +81,7 @@ class FetchRetryTests(unittest.TestCase):
                 patch.object(traffic.sys, "stderr", new=io.StringIO()) as log:
             try:
                 outcome = traffic.fetch_json("owner/repo", "traffic/clones?per=day", "token", deadline)
-            except urllib.error.HTTPError as error:
+            except Exception as error:
                 outcome = error
         return outcome, calls, sleep, log.getvalue()
 
@@ -143,6 +143,27 @@ class FetchRetryTests(unittest.TestCase):
             '{"clones": []}', deadline=time.time() + 120)
         self.assertEqual(outcome, {"clones": []})
         sleep.assert_called_once()
+
+    def test_a_spent_budget_stops_before_asking(self):
+        # 预算是硬上限：过了那一刻连请求都不再发，别把作业的时限耗在取数上
+        outcome, calls, sleep, log = self.call_fetch('{"clones": []}', deadline=time.time() - 1)
+        self.assertEqual(calls, [])
+        self.assertIsInstance(outcome, TimeoutError)
+        sleep.assert_not_called()
+        self.assertIn("fetch budget spent", log)
+
+    def test_the_request_timeout_stays_within_the_budget(self):
+        # 单次请求的等待也不许超过余下的时间：不然一挂就是 30 秒，攒几页就吃光
+        timeouts = []
+
+        def urlopen(request, timeout):
+            timeouts.append(timeout)
+            return io.BytesIO(b'{"clones": []}')
+
+        with patch.object(traffic.urllib.request, "urlopen", side_effect=urlopen):
+            traffic.fetch_json("owner/repo", "traffic/clones?per=day", "token", time.time() + 5)
+        self.assertLessEqual(timeouts[0], 5)
+        self.assertGreater(timeouts[0], 0)
 
 
 class RefreshOrderTests(unittest.TestCase):

@@ -22,6 +22,8 @@ RETRY_WAIT_CAP = 120
 # a retry that would wait past the deadline is skipped so the publish step
 # still gets to commit the clone days already saved (they expire after 14 days).
 FETCH_BUDGET = int(os.environ.get("TRAFFIC_FETCH_BUDGET", "150"))
+# One request may not hang longer than this; with a budget it is clamped to the time left.
+REQUEST_TIMEOUT = 30
 
 
 def merge_days(days, payload):
@@ -102,12 +104,17 @@ def fetch_json(repo, path, token, deadline=None):
     has to say why. Kept here rather than shared so both workflow scripts stay
     standalone, each with its own token and path filters.
 
-    deadline: when the retry wait would end past this, stop asking and raise.
-    The clone archive is saved before the download half runs, so the publish
-    step still commits it.
+    deadline: a hard budget. No request starts once it has passed, each
+    request's own timeout is clamped to the time left, and a retry that would
+    wait past it is skipped. The clone archive is saved before the download
+    half runs, so the publish step still commits it.
     """
     url = f"https://api.github.com/repos/{repo}/{path}"
     for attempt in range(ATTEMPTS):
+        left = None if deadline is None else deadline - time.time()
+        if left is not None and left <= 0:
+            print(f"fetch budget spent before asking for {path}", file=sys.stderr)
+            raise TimeoutError(f"fetch budget spent before {path}")
         request = urllib.request.Request(
             url,
             headers={
@@ -117,7 +124,8 @@ def fetch_json(repo, path, token, deadline=None):
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT if left is None
+                                        else max(1.0, min(REQUEST_TIMEOUT, left))) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
             note = describe(error)
