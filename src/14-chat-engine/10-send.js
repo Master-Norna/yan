@@ -104,10 +104,13 @@ async function sendOrStop() {
     if (stayed) user = takeComposer(input, sendingDraftKey, snapshot);
     else {
       user = composerMessage(snapshot);
-      const rest = composerRest(normalizeDraft(store.drafts?.[sendingDraftKey]), snapshot);
-      store.drafts ||= {};
-      if (rest.text || rest.attachments.length || rest.quote) store.drafts[sendingDraftKey] = { ...rest, updatedAt: now() };
-      else delete store.drafts[sendingDraftKey];
+      // 别页在这段工夫里换过这一稿就整份留着，不按前缀相减（见 takeComposer 的同一层意思）
+      if (!draftReplaced(sendingDraftKey)) {
+        const rest = composerRest(normalizeDraft(store.drafts?.[sendingDraftKey]), snapshot);
+        store.drafts ||= {};
+        if (rest.text || rest.attachments.length || rest.quote) store.drafts[sendingDraftKey] = { ...rest, updatedAt: now() };
+        else delete store.drafts[sendingDraftKey];
+      }
     }
     return startTurn(c, user, profile);
   } finally {
@@ -137,26 +140,37 @@ function composerRest({ text, attachments, quote = null }, snapshot) {
 }
 // 把案上的东西（话、附件、引文）收成一条用户消息，输入框与草稿随之清空。
 // snapshot：点发送那一刻拍下的；等待开工的工夫里接着写的、又置入的不在其中，留在案上
+// 寄出之后把这一稿落回存储：别页在等着开工的工夫换过的（replaced）整份留着，
+// 本页接着打的只留发出之后新添的那一截。返回的是本页案上还剩的
+/** @param {string} key @param {Draft} local @param {{content: string, attachments: any[], quote: any}} snapshot */
+function settleComposerDraft(key, local, snapshot, replaced) {
+  const rest = composerRest(local, snapshot);
+  if (replaced) return rest;
+  delete store.drafts[key];
+  // 新对话在点发送后才有 id：留下的那点草稿记到它名下
+  if (rest.text || rest.attachments.length || rest.quote)
+    store.drafts[draftKey()] = {
+      text: rest.text,
+      attachments: rest.attachments.map(file => ({ ...file })),
+      quote: rest.quote,
+      updatedAt: now()
+    };
+  return rest;
+}
 /** @returns {Message} */
-function takeComposer(input, key = draftKey(), snapshot = composerSnapshot(input)) {
+function takeComposer(input, key = draftKey(), snapshot = composerSnapshot(input), { replaced = draftReplaced(key) } = {}) {
   const user = composerMessage(snapshot),
-    rest = composerRest({ text: input.value, attachments: pendingAttachments, quote: pendingQuote }, snapshot);
-  input.value = rest.text;
+    rest = settleComposerDraft(key, { text: input.value, attachments: pendingAttachments, quote: pendingQuote }, snapshot, replaced);
+  // 别页换过的稿整份留在存储里：这一页只寄走了自己那份，按前缀相减会削掉人家的前半截，一删了之更是整个抹掉
+  input.value = replaced ? "" : rest.text;
   input.style.height = "auto";
   pendingAttachments = rest.attachments;
   pendingQuote = rest.quote;
-  delete store.drafts[key];
-  // 新对话在点发送后才有 id：留下的那点草稿记到它名下
-  if (rest.text || pendingAttachments.length || pendingQuote)
-    store.drafts[draftKey()] = {
-      text: rest.text,
-      attachments: pendingAttachments.map(file => ({ ...file })),
-      quote: pendingQuote,
-      updatedAt: now()
-    };
   if (rest.text) grow(input);
   renderAttachments();
   renderQuote();
+  // 这一页此后对着的是眼下这一份：别拿旧字把存储里的稿盖回去
+  markDraftSynced(input);
   return user;
 }
 // 起一问：用户消息与待写的一答一起入册，随即向模型要回复
