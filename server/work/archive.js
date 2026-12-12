@@ -43,9 +43,12 @@ module.exports = function createArchive({
       });
     return root;
   }
+  // 已有件按原名寻址：路径原样交给 resolveInside，不 trim——允许末尾空格的文件系统上，
+  // 「report 」与「report」可以是两件（文件与夹），裁掉空格就落到另一件上。
+  // 新名字的清理由 cleanName 管，两件事分开。
   function archivePath(root, raw) {
-    const rel = String(raw || "").trim();
-    if (!rel) throw Error("请给出文件路径");
+    const rel = String(raw ?? "");
+    if (!rel.trim()) throw Error("请给出文件路径");
     return resolveInside(root, rel);
   }
   // 卷宗是资料库，构建产物也可收藏；工作区另按代码目录的规则筛选。
@@ -336,7 +339,7 @@ module.exports = function createArchive({
   }
   // 卷宗里的一项（文件或夹）：须在目录之内、不是根本身、不经链接出界；存储根里那几样与整个根也不动——
   // 写它们早被拒（见 server/work/index.js 的 targetOf），改名与删除若放行，同一个文件就换条路丢了
-  async function archiveItem(root, raw) {
+  async function archiveItem(root, raw, kind = "") {
     const target = archivePath(root, raw);
     if (target === root) throw Error("不能动卷宗根本身");
     await assertNoEscapingLink(root, target);
@@ -356,6 +359,9 @@ module.exports = function createArchive({
     }
     const stat = await fs.promises.stat(target).catch(() => null);
     if (!stat) throw Error(`卷宗里没有这一项：${raw}`);
+    // 确认框按当时看到的那一件提问；此刻它换成了别的类型就不动——按裁剪或错认的类型删，会落到另一件上
+    if (kind === "dir" && !stat.isDirectory()) throw Error(`「${raw}」此刻不是文件夹，与确认时不同`);
+    if (kind === "file" && !stat.isFile()) throw Error(`「${raw}」此刻不是文件，与确认时不同`);
     return { target, stat };
   }
   // 名字只取一段：斜杠与 Windows 不认的字符去掉；卷宗默认去掉首尾的点与空格（点起头的卷宗页不列），工作区改名/建夹许留开头的点（如 .gitignore）
@@ -394,10 +400,11 @@ module.exports = function createArchive({
     });
     return describeItem(root, to);
   }, failed);
-  // 删：文件直接删，夹连同里头的一并删
+  // 删：文件直接删，夹连同里头的一并删；kind 带着确认时的那一类（页面知道选的是件还是夹），对不上即停
   const handleArchiveRemove = jsonRoute(async body => {
     const root = await archiveRoot(body.root),
-      { target, stat } = await archiveItem(root, body.path);
+      kind = body.kind === "dir" ? "dir" : body.kind === "file" ? "file" : "",
+      { target, stat } = await archiveItem(root, body.path, kind);
     await (stat.isDirectory() ? fs.promises.rm(target, { recursive: true, maxRetries: 2 }) : fs.promises.unlink(target)).catch(error => {
       throw Error(describeFsError(error, String(body.path)));
     });
