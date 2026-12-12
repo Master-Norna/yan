@@ -1373,6 +1373,32 @@ check(
   await evalJs('document.querySelector("#confirmOk").click(); true');
   await waitFor("!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
   check("删除非空文件夹连同子件一并移除", !existsSync(`${ROOT}/新建子夹`));
+  // 建件回执跨过换根（报告 10）：新建还没回话就点面包屑换到上一层；迟到的回执不能把旧根的名字拼到新根上，
+  // 也不能拿旧根的文件打开页签（文件本身仍按旧根写盘）
+  await evalJs(`(() => {
+    const orig = window.fetch;
+    window.__restoreFetch = () => { window.fetch = orig; };
+    window.fetch = (url, opts) => {
+      const body = typeof opts?.body === "string" ? opts.body : "";
+      if (String(url).includes("/api/bus/send") && body.includes("/api/work/write")) {
+        return new Promise((resolve, reject) => setTimeout(() => orig(url, opts).then(resolve, reject), 900));
+      }
+      return orig(url, opts);
+    };
+    return true;
+  })()`);
+  await evalJs("document.querySelector('.work-bar [data-work-new=\"file\"]').click(); true");
+  await waitFor('document.activeElement?.classList.contains("work-rename")');
+  await evalJs('document.activeElement.value = "晚到的.txt"; true');
+  await keyPress("Enter", "Enter", 13);
+  await sleep(100);
+  await evalJs('(() => { const crumb = document.querySelector("#workCrumbs [data-work-dir]"); crumb?.click(); return !!crumb; })()');
+  await sleep(1500);
+  await evalJs("window.__restoreFetch?.(); true");
+  check(
+    "新建回执迟到、根已换：不打开旧根的页签，文件仍按旧根写盘",
+    existsSync(`${ROOT}/晚到的.txt`) && (await evalJs('document.querySelectorAll("#workTabs .work-tab").length === 0'))
+  );
 }
 
 check("全程没有页面异常", await evalJs(`window.__yanExceptions.length === 0`), await evalJs(`JSON.stringify(window.__yanExceptions)`));
