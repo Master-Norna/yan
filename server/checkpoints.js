@@ -406,9 +406,15 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     for (const [rel, hash] of then.files) {
       if (unobserved(rel)) continue;
       const mode = then.modes.get(rel);
-      if (!now.files.has(rel)) changes.push({ path: rel, kind: "removed", hash, mode, was: null });
-      else if (now.files.get(rel) !== hash || (mode !== undefined && now.modes.has(rel) && now.modes.get(rel) !== mode)) {
-        changes.push({ path: rel, kind: "changed", hash, mode, was: now.files.get(rel) });
+      if (!now.files.has(rel)) {
+        // 此刻不在读到的集合里：可能是真缺了，也可能还在、只是被新写的忽略规则（或权限）挡在扫描之外。
+        // 还在的，按它此刻的样子记下来——照旧补回，但确认之后再被改过就停在这一件上；
+        // 真缺的记 null（那一刻没有），退回时得它此刻仍然没有（或已是上一回补回的那一份）。
+        // 有但不是普通件的（夹、链接、读不出）：undefined，退回时照原样让位。
+        const target = path.join(store.full, ...rel.split("/"));
+        changes.push({ path: rel, kind: "removed", hash, mode, was: await stateOf(target) });
+      } else if (now.files.get(rel) !== hash || (mode !== undefined && now.modes.has(rel) && now.modes.get(rel) !== mode)) {
+        changes.push({ path: rel, kind: "changed", hash, mode, was: now.files.get(rel), wasMode: now.modes.get(rel) });
       }
     }
     // 那一刻读不了的（被占着的文件、进不去的夹）与忽略的，连同其下的，此刻有也不删
@@ -460,15 +466,39 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     }
     return dir;
   }
+  // 这一件此刻在不在、是什么：null 是没有，哈希是普通件的内容；undefined 是有、但不是能拿内容比对的普通件（夹、链接、读不出）
+  async function stateOf(target) {
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (!stat.isFile()) return undefined;
+    try {
+      return await fileHash(target);
+    } catch {
+      return undefined;
+    }
+  }
   // 对照时这一件是什么样子（was 是哈希，null 是那一刻没有）：临时件已备好、动手之前再核一次。
   // 确认之后又有谁写了它，就停在这一件上，不覆盖人家刚写的内容
-  async function unchangedSince(target, was, restoring = null) {
-    // 对照时没有这一件（was 为 null）：是它真缺、还是被新写的忽略规则挡住了，这一层分不清（见 01 的改法），
-    // 照旧补回；此刻已经不在的，补回也不会盖掉谁
-    if (was == null) return true;
+  async function unchangedSince(target, was, restoring = null, wasMode = undefined) {
+    // 那一刻有、但不是普通件（夹、链接、读不出）：没法比内容，照原样让位，退回本来就该把它换掉
+    if (was === undefined) return true;
     const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (was === null) {
+      // 对照时没有这一件：得它此刻仍然没有，才谈得上「补回不会盖掉谁」。
+      // 确认之后别人在这里新建的那份是新内容，不能拿检查点里的旧件盖掉；
+      // 上一回已经补回的那一份（同一件内容的哈希）照旧放行，免得重跑同一回时把自己挡在门外。
+      if (!stat) return true;
+      if (!stat.isFile() || restoring == null) return false;
+      try {
+        return (await fileHash(target)) === restoring;
+      } catch {
+        return false;
+      }
+    }
     if (!stat) return true;
     if (!stat.isFile()) return false;
+    // 内容没变、权限被改过：检查点也记着权限，退回会一并改回去，同样算「确认之后又动过」
+    if (wasMode !== undefined && process.platform !== "win32" && (stat.mode & 0o777) !== wasMode) return false;
     try {
       // 与对照时一样，或本就是这份检查点要恢复的那一份（重跑一回的），都不算变
       const now = await fileHash(target);
@@ -535,7 +565,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
             );
             if (hash.digest("hex") !== change.hash) throw Error("检查点文件对象内容与编号不符");
             // 临时件已备好、原件还没让位：这一刻再核一次它，确认之后被改过就停，不覆盖
-            if (!(await unchangedSince(target, change.was, change.hash))) throw Error("确认之后这一件又改过，未覆盖");
+            if (!(await unchangedSince(target, change.was, change.hash, change.wasMode))) throw Error("确认之后这一件又改过，未覆盖");
             if (process.platform !== "win32") {
               const fallbackMode = stat?.isFile() ? stat.mode & 0o777 : 0o666 & ~process.umask();
               fs.chmodSync(temp, change.mode ?? fallbackMode);
