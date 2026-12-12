@@ -79,6 +79,11 @@ writeFileSync(
     2
   ) + "\n"
 );
+// 元数据里有个超出 JS 精确表示范围的大整数：整份 parse 再 stringify 会把它改写
+writeFileSync(
+  `${ROOT}/大数.ipynb`,
+  `{\n  "cells": [{"cell_type": "markdown", "metadata": {}, "source": ["# 大数\\n"]}],\n  "metadata": {"big": 9007199254740993},\n  "nbformat": 4,\n  "nbformat_minor": 5\n}\n`
+);
 writeFileSync(`${ROOT}/子夹/深.md`, "# 深一层\n");
 // 言的运行数据（目录记忆、图）落在 .yan/：工作区照列，想读的时候点开就是，不必另开一条路
 mkdirSync(`${ROOT}/.yan`, { recursive: true });
@@ -1373,6 +1378,21 @@ check(
   await evalJs('document.querySelector("#confirmOk").click(); true');
   await waitFor("!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
   check("删除非空文件夹连同子件一并移除", !existsSync(`${ROOT}/新建子夹`));
+
+  // 笔记本里有 JS 不能精确表示的数字（报告 23）：不进格子编辑，只给源码——整份往返会把没动过的大整数改写
+  await evalJs(`document.querySelector('[data-work-file$="/大数.ipynb"]').click(); true`);
+  await waitFor(
+    `document.querySelector("#fileViewerName").textContent === "大数.ipynb" && !!document.querySelector("[data-work-edit]")`,
+    8000
+  );
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`, 8000).catch(() => {});
+  check(
+    "笔记本里有大整数：不进格子编辑，只给源码",
+    (await evalJs('document.querySelectorAll(".work-ipynb-cell").length === 0')) &&
+      (await evalJs('!!document.querySelector("#fileViewerStage .work-file-editor")')) &&
+      readFileSync(`${ROOT}/大数.ipynb`, "utf8").includes("9007199254740993")
+  );
 }
 
 check("全程没有页面异常", await evalJs(`window.__yanExceptions.length === 0`), await evalJs(`JSON.stringify(window.__yanExceptions)`));
