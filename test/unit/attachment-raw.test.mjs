@@ -350,6 +350,22 @@ test("同 id 再传时元数据写入失败，旧原件和旧元数据都还在"
   assert.equal(await (await raw("replace")).text(), "new");
 });
 
+test("只补缺的上传：同 id 已有原件时原样留着，缺的照旧补上", async t => {
+  const { bridgeUpload, raw } = await serveAttachments(t),
+    record = { id: "keep", kind: "text", name: "a.txt" };
+  await bridgeUpload("/api/files/put", { record }, new Blob(["正本"]));
+  const again = await bridgeUpload("/api/files/put", { record, onlyIfMissing: true }, new Blob(["另一份"]));
+  assert.equal(again.skipped, true);
+  assert.equal(await (await raw("keep")).text(), "正本");
+  const fresh = await bridgeUpload(
+    "/api/files/put",
+    { record: { id: "fresh", kind: "text", name: "b.txt" }, onlyIfMissing: true },
+    new Blob(["新件"])
+  );
+  assert.notEqual(fresh.skipped, true);
+  assert.equal(await (await raw("fresh")).text(), "新件");
+});
+
 test("文本附件保留 GBK 与 UTF-16 原字节，正文仍可读，备份可原样恢复", async t => {
   const { bridge, bridgeUpload, raw } = await serveAttachments(t),
     f = load(["attachmentBlob"]);
@@ -369,4 +385,20 @@ test("文本附件保留 GBK 与 UTF-16 原字节，正文仍可读，备份可�
     assert.deepEqual(Buffer.from(await (await raw(id + "-restored")).arrayBuffer()), bytes);
   }
   assert.equal(await f.attachmentBlob({ kind: "text", data: "旧备份" }).text(), "旧备份");
+});
+
+// 评审提的那一问：原件在、元数据缺了（上一回没提交完）。只补缺的上传既不能拿另一份盖掉原件，
+// 也不能就这么走掉——把元数据补上，这一件才在存储根里查得到
+test("只补缺的上传：原件在、元数据缺了，补上元数据指向原件，字节不动", async t => {
+  const { filesHome, bridgeUpload, bridge, raw } = await serveAttachments(t),
+    record = { id: "halves", kind: "text", name: "半份.txt" };
+  await bridgeUpload("/api/files/put", { record }, new Blob(["正本"]));
+  fs.rmSync(path.join(filesHome, "halves.json"));
+  const again = await bridgeUpload("/api/files/put", { record, onlyIfMissing: true }, new Blob(["另一份"]));
+  assert.equal(again.skipped, true);
+  assert.equal(await (await raw("halves")).text(), "正本", "原件没有被另一份盖掉");
+  const meta = JSON.parse(fs.readFileSync(path.join(filesHome, "halves.json"), "utf8"));
+  assert.equal(meta.name, "半份.txt");
+  assert.equal(meta.file, "halves.txt", "元数据指向原来那份原件");
+  assert.equal(meta.bytes, Buffer.byteLength("正本"), "字数记的是原件的");
 });
