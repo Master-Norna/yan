@@ -22,6 +22,28 @@ function compactable(c, before = null) {
     .slice(contextIndex + 1, Math.max(contextIndex + 1, until))
     .filter(m => m.status !== "error" && m.status !== "streaming" && ["user", "assistant"].includes(m.role));
 }
+// 这一条此刻的样子：接着写、重答、改问都会动它；撮要回来照这个对一对
+function messagePrint(message) {
+  const content = typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");
+  return `${message.id}\u0000${content}\u0000${message.status || ""}`;
+}
+// 被撮的那几条在生成期间有没有被改过（期间新添的问答不在 source 里，不算，照旧留在分隔之后）
+function compactSourceChanged(printed, source) {
+  return source.some((message, i) => messagePrint(message) !== printed[i]);
+}
+// 摘要回来之后才插分隔：被撮的那几条还是开工时的样子才认这一份；期间被续写、重答或改过就弃掉。
+// 期间新添的问答不在 source 里，不算，照旧留在分隔之后
+function applyCompaction(c, lastCompacted, source, printed, summary) {
+  const at = c.messages.indexOf(lastCompacted);
+  if (at < 0) throw Error("对话在压缩期间已改动");
+  // 期间又压过一次（分隔已在这条之后）就作废，以后来的为准
+  if (c.messages.slice(at + 1).some(m => m.role === "context")) throw Error("对话在压缩期间已改动");
+  if (compactSourceChanged(printed, source)) throw Error("对话在撮要期间又写了新内容，请再撮一次");
+  /** @type {Message} */
+  const marker = { id: uid(), role: "context", content: "", timestamp: now(), summary, compacted: source.length };
+  c.messages.splice(at + 1, 0, marker);
+  return marker;
+}
 /** @param {Conversation} c */
 async function compactContext(c, { auto = false, before = null, profile = activeProfile(), signal = null } = {}) {
   const source = compactable(c, before);
@@ -37,6 +59,8 @@ async function compactContext(c, { auto = false, before = null, profile = active
     if (!auto) toast(t("正在撮要"));
     return false;
   }
+  // 撮的这段时间里这一答可能又被续写、重答或被改：摘要只对开工时那一段成立
+  const printed = source.map(messagePrint);
   // 摘要先在外面生成，成了再一次性插进分隔（生成期间只有页面上一行「正在压缩」，不进消息、不落盘）：
   // 中途关页面不会留下半成品分隔把历史截掉；期间用户接着发的消息也不受影响——分隔插在被压缩的最后一条之后，之后的消息照旧在分隔之后
   const lastCompacted = source.at(-1),
@@ -73,13 +97,7 @@ async function compactContext(c, { auto = false, before = null, profile = active
         signal ? AbortSignal.any([signal, timeout]) : timeout,
         c.reasoning
       );
-    const at = c.messages.indexOf(lastCompacted);
-    if (at < 0) throw Error("对话在压缩期间已改动");
-    // 期间又压过一次（分隔已在这条之后）就作废，以后来的为准
-    if (c.messages.slice(at + 1).some(m => m.role === "context")) throw Error("对话在压缩期间已改动");
-    /** @type {Message} */
-    const marker = { id: uid(), role: "context", content: "", timestamp: now(), summary, compacted: source.length };
-    c.messages.splice(at + 1, 0, marker);
+    applyCompaction(c, lastCompacted, source, printed, summary);
     c.updatedAt = now();
     saveStore();
     compactingIds.delete(c.id);
