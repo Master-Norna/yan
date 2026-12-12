@@ -463,9 +463,34 @@ function tableRowCells(line) {
   cells.push(span(start, to));
   return cells;
 }
-// 把一格的新文字放回这一行：原有的格只换这一格，别格原样；原文没有这一格（渲染时补出来的空格子）就补在行尾。
+// 一格文字写回原文：竖线一律转义；前面已经连着反斜杠的照数补齐成偶数，不然读回来会被当成转义、吃掉这一格；
+// 末尾落单的反斜杠同样成对写，免得它把这一格后面的竖线一起吃掉
+function tableCellText(value) {
+  const text = String(value ?? "");
+  let out = "";
+  for (const ch of text) {
+    if (ch !== "|") {
+      out += ch;
+      continue;
+    }
+    let back = 0;
+    while (out.endsWith("\\")) {
+      out = out.slice(0, -1);
+      back++;
+    }
+    out += "\\".repeat(back + (back % 2)) + "\\|";
+  }
+  let tail = 0;
+  while (out.endsWith("\\")) {
+    out = out.slice(0, -1);
+    tail++;
+  }
+  return out + "\\".repeat(tail + (tail % 2)) || " ";
+}
+// 把一格的新文字放回这一行：原有的格只换这一格，别格原样；原文没有这一格（渲染时补齐出来的空格子）就在行尾补齐，
+// 中间缺几格补几格——只补一格会把这一格挤到前面几列去
 function replaceTableCell(line, cells, c, value) {
-  const text = String(value ?? "").replace(/(?<!\\)\|/g, "\\|") || " ";
+  const text = tableCellText(value);
   const cell = cells[c];
   if (cell) {
     const next = line.slice(0, cell.start) + text + line.slice(cell.end);
@@ -473,7 +498,8 @@ function replaceTableCell(line, cells, c, value) {
   }
   const body = line.replace(/\s*$/, ""),
     tail = body.endsWith("|") && !tableRowEscaped(body, body.length - 1),
-    next = tail ? `${body} ${text} |` : `${body}${body ? " | " : ""}${text}`;
+    pads = " |".repeat(Math.max(0, c - cells.length)),
+    next = tail ? `${body}${pads} ${text} |` : `${body}${pads} | ${text}`;
   return { line: next, cells: tableRowCells(next) };
 }
 // 改 Markdown 表格里的一格，返回整块的新原文：只替换那一格（含需要时补出的一格），别的行、别格一字不动。
