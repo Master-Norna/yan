@@ -313,7 +313,18 @@ async function keepInWindow(profile, history, signal, overrides, { overflow = fa
     }
   }
   const task = plainContent(history.slice(0, head).findLast(m => m.role === "user")?.content).slice(0, 4000);
-  const mark = foldMark(target, { steps: region.filter(m => m.role === "tool").length, from: regionChars(region) });
+  // 这次撮要替掉的步骤与它接回正文的位置（见 00-history.js 的 answerParts）：留下的那一轮从它自己的正文起，
+  // 更早的步骤、连同先前几份笔记与被它们盖掉的步骤，都随这一段退场
+  const keptMsg = history[cut],
+    keepStep = keptMsg?.tool_calls?.[0]?.id ? target?.steps?.find(s => s.id === keptMsg.tool_calls[0].id) : null,
+    priorFolds = (target?.steps || []).filter(s => s.name === "fold" && s.note),
+    covered = [...region.flatMap(m => (m.tool_calls || []).map(c => c.id)), ...priorFolds.flatMap(s => [s.id, ...(s.fold?.covered || [])])],
+    until = keepStep
+      ? Math.max(0, (Number(keepStep.at) || 0) - plainContent(keptMsg.content).length)
+      : target
+        ? String(target.content || "").length
+        : undefined;
+  const mark = foldMark(target, { steps: region.filter(m => m.role === "tool").length, from: regionChars(region), until, covered });
   overrides.onFold?.(true);
   try {
     const note = await summarize(
@@ -347,8 +358,8 @@ const noteMessages = note => [
 // 模型自己撮要（fold 工具，见 15-tools/51-fold.js）：它在一个节点上收笔，这一答从 head 起到这一轮为止的往来换成它写的笔记——
 // 笔记出自手握全部上下文的它，不必另起一回请求重读转写。工具结果刚交回、还没接别的话时调（见 runRounds）。
 // 同一批里另有工具的，那几步连同结果接在笔记之后照旧留着：它们的结果它写笔记时还没看到
-/** @param {Array<Record<string, any>>} history @param {Record<string, any>} overrides @param {Step[]} steps 这一轮的步骤 */
-function foldByModel(history, overrides, steps) {
+/** @param {Array<Record<string, any>>} history @param {Record<string, any>} overrides @param {Step[]} steps 这一轮的步骤 @param {Message|SubAgent|null} [target] 步骤记在谁的行迹上 */
+function foldByModel(history, overrides, steps, target = null) {
   const step = steps.findLast(s => s.name === "fold" && s.status === "done" && s.note),
     head = overrides.head;
   if (!step || typeof head !== "number") return;
@@ -359,8 +370,12 @@ function foldByModel(history, overrides, steps) {
     kept = others.length
       ? [{ ...call, content: null, tool_calls: others }, ...history.slice(at + 1).filter(m => others.some(c => c.id === m.tool_call_id))]
       : [],
-    region = history.slice(head, at);
-  step.fold = { steps: region.filter(m => m.role === "tool").length, from: regionChars(region), to: step.note.length };
+    region = history.slice(head, at),
+    // 笔记替掉的步骤与它接回正文的位置（见 00-history.js 的 answerParts）：此前写下的正文、工具结果与先前的笔记都随它退场
+    priorFolds = (target?.steps || []).filter(s => s !== step && s.name === "fold" && s.note),
+    covered = [...region.flatMap(m => (m.tool_calls || []).map(c => c.id)), ...priorFolds.flatMap(s => [s.id, ...(s.fold?.covered || [])])],
+    until = Number(step.at) || 0;
+  step.fold = { steps: region.filter(m => m.role === "tool").length, from: regionChars(region), to: step.note.length, until, covered };
   history.splice(head, history.length - head, ...noteMessages(step.note), ...kept);
   invalidateRequestSize(overrides, head);
   overrides.folds = (overrides.folds || 0) + 1;
