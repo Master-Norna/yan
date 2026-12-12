@@ -114,7 +114,7 @@
  * @property {string[]} [answers]
  * @property {string} [conversationId] 翻旧谈
  * @property {string} [date]
- * @property {{ steps?: number, from?: number, to?: number, head?: boolean }} [fold] 撮要：并了几步、撮前撮后各几字；head 是压的这一问之前的前文（笔记在 note）
+ * @property {{ steps?: number, from?: number, to?: number, head?: boolean, until?: number, covered?: string[] }} [fold] 撮要：并了几步、撮前撮后各几字；head 是压的这一问之前的前文（笔记在 note）；until 是笔记接回正文的位置，covered 是被这一次替掉的步骤 id（重装时照这个范围放，见 00-history.js 的 answerParts）
  */
 /**
  * 回来的是谁（细线、行迹里的「回报」一步照它画，见 relayLabel；导出、翻旧谈与撮要只分类别，见 relayClassText）：帮手（不带 kind）、后台指令结束（bg）、时刻到（timer）

@@ -108,13 +108,13 @@ function attachmentRecordSize(record) {
 // body：原件（置入的 File）；没给的照 record.data 现做——文本附件的 data 是正文，别的是 data: URL。
 // 上传不成而改存浏览器时才把 File 读成 data；导入若碰到换根则中止，不转作浏览器暂存。
 /** @param {Record<string, any>} record @param {Blob|null} [body] @param {string} [files] 预期附件目录（导入使用） */
-async function putAttachment(record, body = null, files = "") {
+async function putAttachment(record, body = null, files = "", { onlyIfMissing = false } = {}) {
   const scope = bootstrap.store,
     root = scope?.root || legacyAttachmentOwner(),
     expected = files || bootstrap.work?.files || scope?.files || "";
   uncacheAttachment(record?.id);
   try {
-    await uploadAttachment(record, body, expected);
+    await uploadAttachment(record, body, expected, onlyIfMissing);
     if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
     return "disk";
   } catch (error) {
@@ -127,12 +127,12 @@ async function putAttachment(record, body = null, files = "") {
   if (scope !== bootstrap.store) throw new DOMException("存储位置已变化", "AbortError");
   return "browser";
 }
-/** @param {Record<string, any>} record @param {Blob|null} [body] @param {string} [files] */
-function uploadAttachment(record, body = null, files = "") {
+/** @param {Record<string, any>} record @param {Blob|null} [body] @param {string} [files] @param {boolean} [onlyIfMissing] */
+function uploadAttachment(record, body = null, files = "", onlyIfMissing = false) {
   const { data: _data, rawData: _rawData, ...meta } = record;
   return bridgeUpload(
     "/api/files/put",
-    { record: meta, ...(files ? { files } : {}) },
+    { record: meta, ...(files ? { files } : {}), ...(onlyIfMissing ? { onlyIfMissing: true } : {}) },
     body || attachmentBlob(record),
     AbortSignal.timeout(120000)
   );
@@ -167,7 +167,8 @@ async function getAttachment(id, { scoped = false } = {}) {
   const scope = bootstrap.store;
   alignAttachmentCache();
   if (attachmentCache.has(id)) return attachmentCache.get(id);
-  let record = null;
+  let record = null,
+    failure = null;
   try {
     record = (await storeBridge("/api/files/get", { id }, AbortSignal.timeout(60000))).record || null;
   } catch (error) {
@@ -175,10 +176,15 @@ async function getAttachment(id, { scoped = false } = {}) {
       if (scoped) throw error;
       return null;
     }
+    // 读失败（桥接不在、超时、权限……）不是「没有这一件」：先看本浏览器暂存，再没有就照实交回。
+    // 404 是明确的缺件，不算读失败——导入查重把读失败当缺件会去重写同 id 的原件（见 20-backup.js）
+    if (error?.status !== 404) failure = error;
   }
   if (scope !== bootstrap.store) return null;
   if (!record) record = await readAttachmentSpill(id, scope?.root || legacyAttachmentOwner());
   if (scope !== bootstrap.store) return null;
+  // 读失败不当缺件：不把它记成「没有这一件」，交回给查重的人
+  if (!record && failure && scoped) throw failure;
   cacheAttachment(record);
   return record;
 }

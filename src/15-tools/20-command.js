@@ -75,10 +75,12 @@ defineTool({
     }
     if (background) {
       step.exitCode = data.exitCode ?? undefined;
-      // 还在跑的：等它结束再叫醒开它的那一个——主答（这段对话），或帮手自己（帮手手上有它就睡着等，见 90-delegate.js）
-      if (data.running) {
-        step.bg = { id: data.id, key: data.key, state: "running", started: Date.now() - (Number(data.durationMs) || 0) };
-        watchBackground(conversation, ctx.assistant, step);
+      // 还在跑的：等它结束再叫醒开它的那一个——主答（这段对话），或帮手自己（帮手手上有它就睡着等，见 90-delegate.js）。
+      // 已经结束、后面还有没领完的输出：留着编号与凭据，接着 check_command 领得到
+      const identity = backgroundIdentity(data);
+      if (identity) {
+        step.bg = identity;
+        if (identity.state === "running") watchBackground(conversation, ctx.assistant, step);
       }
       return {
         ok: data.running || commandRan(data),
@@ -94,6 +96,20 @@ defineTool({
     };
   }
 });
+
+// 后台开出去的一条：还在跑的挂上等它结束；已经结束、输出还没领完的也留住编号与凭据——
+// check_command 靠它接着领后面的输出（见 bgStepOf），但它已不会再叫，不挂唤醒
+/**
+ * @param {{ id?: string, key?: string, running?: boolean, more?: boolean, durationMs?: number }} data
+ * @returns {{ id: string, key: string, state: "running"|"done", started: number } | null}
+ */
+function backgroundIdentity(data, now = Date.now()) {
+  if (!data?.id || !data?.key) return null;
+  const started = now - (Number(data.durationMs) || 0);
+  if (data.running) return { id: data.id, key: data.key, state: "running", started };
+  if (data.more) return { id: data.id, key: data.key, state: "done", started };
+  return null;
+}
 
 // 指令跑完了没有，不论答的是什么：打叉只留给没跑成的（shell 起不来、等满作罢、被止）。
 // 退出码是指令自己的回答——gh pr checks 还有没跑完的回 8、grep 没匹配回 1、测试不过回 1——照实写在签上、交给模型，不算这一步失败；

@@ -299,6 +299,12 @@ class HttpTransport {
         void readEvents(response, (event, data) => {
           if (event === "message") this.deliver(data);
         })
+          .then(() => {
+            // 流正常收尾、这条请求却还没等到结果：别让等它的那一问干到超时。
+            // 已经回过的，上层按 id 认不出，自然不理；有副作用的调用不自动重做，只报「结果未知」
+            if (!abort.signal.aborted && message.method && message.id !== undefined)
+              this.onmessage({ jsonrpc: "2.0", id: message.id, error: { message: "事件流已结束，未收到结果（未知是否已在服务端执行）" } });
+          })
           .catch(error => {
             // 自己 close() 掐的不算；流半路断了，告诉等这条回复的那一问，别让它干等到超时（已经回过的，上层认不出这个 id，自然不理）
             if (!abort.signal.aborted && message.method && message.id !== undefined)
