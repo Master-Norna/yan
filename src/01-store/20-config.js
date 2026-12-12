@@ -10,6 +10,14 @@ let configSaveTimer = null,
 const CONFIG_BASE_KEY = "yan-config-base",
   CONFIG_SENT_KEY = "yan-config-sent";
 let configBase = "",
+  configBaseHash = "",
+  // 开页时读到的正文记着「写它时的基准指纹」与「还有没有未确认的改动」；与眼前的基准对不上，
+  // 这份正文就不算本页的编辑（见 restoreConfigBase 与 reconcileConfig）
+  configCacheMismatch = false,
+  metaCacheBase = "",
+  metaCacheRecorded = false,
+  // 开页时那份正文（hydrateStore 记）：别页在开页期间推进了基准时，它就是本页这份正文的出发点
+  metaBootText = "",
   configSaving = false,
   configSaveTask = Promise.resolve(),
   configSaveAgain = false,
@@ -31,6 +39,8 @@ function resetConfigSync() {
   clearTimeout(configSaveTimer);
   configSaveTimer = null;
   configBase = "";
+  configBaseHash = "";
+  configCacheMismatch = false;
   configSyncedAt = 0;
   configSaving = configSaveAgain = false;
   configSaveTask = Promise.resolve();
@@ -51,10 +61,15 @@ function settleSpend(spent) {
 }
 function rememberConfigBase(meta, savedAt) {
   configBase = meta;
+  configBaseHash = hashText(meta);
+  // 这次认下的基准就是本页此刻的配置时，没有未确认的改动了；合并后仍多出来的仍算改过（随后会写回）
+  metaDirty = JSON.stringify(metaOf()) !== String(meta);
   configSyncedAt = savedAt;
   try {
     localStorage.setItem(CONFIG_BASE_KEY, JSON.stringify({ root: bootstrap.store?.root || "", savedAt, meta }));
   } catch {}
+  // 正文旁记的基准指纹与 dirty 跟着更新：不然关了页面再开，会拿旧指针去对新的基准
+  writeMeta({ disk: false });
 }
 // 取回记着的基准：必须是同一个存储根的
 function restoreConfigBase() {
@@ -65,6 +80,7 @@ function restoreConfigBase() {
       const meta = JSON.parse(saved.meta);
       if (!meta || !meta.settings || typeof meta.settings !== "object" || !Array.isArray(meta.profiles)) return;
       configBase = String(saved.meta);
+      configBaseHash = hashText(configBase);
       configSyncedAt = Math.max(configSyncedAt, Number(saved.savedAt) || 0);
     }
     // 上回离页时还没确认的：没等到回音的几份，与还没确认落盘的墨
@@ -75,6 +91,11 @@ function restoreConfigBase() {
         if (item?.meta) rememberSentConfig(Number(item.savedAt) || 0, String(item.meta), item.spent || {});
     }
   } catch {}
+  // 正文与基准分键存，读取可能不是一对：正文没改过（上次写下后已确认落盘），或它记的基准指纹
+  // 不是眼前这份（别页在开页期间更新过基准、或正文已被别页的替换）——都不算本页基于眼前基准的编辑。
+  // 旧版缓存没有这个标记（metaCacheRecorded 假）时照旧判，不让升级那一回丢编辑。
+  configCacheMismatch =
+    metaCacheRecorded && configBaseHash !== "" && (!metaDirty || (metaCacheBase !== "" && metaCacheBase !== configBaseHash));
 }
 // 页面要关：还没确认的记进 localStorage，下回开页认得出磁盘上那份是自己写的、也不丢这几笔墨。
 // 累计数换成相对已确认的那一截，下回从零记起
@@ -189,10 +210,33 @@ function reconcileConfig(config, savedAt) {
   if (own && JSON.stringify(config) === own.meta) {
     settleSpend(own.spent);
     if (savedAt > configSyncedAt) rememberConfigBase(own.meta, savedAt);
+    // 磁盘上正是自己发出的那份：正文的出发点就是它，不必再判缓存与基准是否配套
+    configCacheMismatch = false;
   }
   // 基准丢了就无法判断本地缓存的默认值是不是用户刚改的。磁盘是正本；只补入本地独有的记录，
   // 再以磁盘为基准写回，免得把已装工具、模型等配置退回默认值。
   if (!configBase) return mergeUnbasedConfig(config, savedAt);
+  // 正文不是对着眼前这份基准写的（见 restoreConfigBase）。本页开页之后自己改过的，拿开页那份正文
+  // 作基准做三方合并——它就是这份正文的出发点，两边的改动都保得住；没动过的，磁盘是正本，直接换进来。
+  // 正在写的另有回执要认，交给下面的常规路径。
+  if (configCacheMismatch) {
+    configCacheMismatch = false;
+    if (!configSaving) {
+      const mineNow = JSON.stringify(metaOf());
+      if (metaBootText && mineNow !== metaBootText) {
+        const theirs3 = metaOf(normalizeStoreData({ ...config, conversations: [] })),
+          editing = editingMemoryCategory();
+        adoptConfig(
+          mergeConfig3(JSON.parse(metaBootText), JSON.parse(mineNow), theirs3, unsettledSpend, editing ? new Set([editing]) : null),
+          savedAt,
+          JSON.stringify(theirs3)
+        );
+        saveConfigNow();
+        return;
+      }
+      return adoptConfig(config, savedAt);
+    }
+  }
   const mine = JSON.stringify(metaOf()),
     changed = mine !== configBase;
   if (savedAt <= configSyncedAt) {
