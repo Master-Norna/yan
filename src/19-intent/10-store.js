@@ -148,7 +148,7 @@ async function intentGate(conversation, assistant, watch, signal) {
     result: broken.length ? `${broken.join("、")} · ${keepWhy(intent, now, broken)}` : `已立 ${standing} / ${live}`,
     ...(broken.length ? { keep: true } : {}),
     at: String(assistant.content || "").length,
-    atSeq: nextStepAtSeq(),
+    atSeq: nextStepAtSeq(assistant),
     rat: String(assistant.reasoning || "").length,
     report
   };

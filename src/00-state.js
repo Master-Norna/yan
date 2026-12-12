@@ -290,10 +290,12 @@ const uid = () => crypto.randomUUID?.() || `${Date.now()}-${Math.random().toStri
 const now = () => new Date().toISOString();
 /** @type {string|null} 正在看的对话 */
 let currentId = null;
-// 步骤落定（发起调用、递上补言）的先后：同一处正文偏移上可以先后落两步，重装这一答时按它排
-let stepAtSeq = 0;
-function nextStepAtSeq() {
-  return (stepAtSeq += 1);
+// 步骤落定（发起调用、递上补言）的先后：同一处正文偏移上可以先后落两步，重装这一答时按它排。
+// 按这一答里已有的最大序号往下数，不靠页内计数器——页面重开时计数器从零起，新递的补言会排到旧笔记前面去
+function nextStepAtSeq(message) {
+  let max = 0;
+  for (const step of message?.steps || []) max = Math.max(max, Number(step.atSeq) || 0);
+  return max + 1;
 }
 let view = "chat";
 let editingMessageId = null;

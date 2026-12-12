@@ -144,7 +144,7 @@ function tellHelper(step, args, ctx) {
       title: text.split("\n").find(Boolean)?.slice(0, 80) || "",
       note: text,
       at: sub.content.length,
-      atSeq: nextStepAtSeq(),
+      atSeq: nextStepAtSeq(sub),
       rat: String(sub.reasoning || "").length
     };
     sub.steps.push(note);

@@ -45,7 +45,7 @@ function roundSteps(calls, target, scope) {
       arguments: call.arguments || "{}",
       status: "running",
       at: target.content.length,
-      atSeq: nextStepAtSeq(),
+      atSeq: nextStepAtSeq(target),
       rat: String(target.reasoning || "").length,
       ...(scope ? { scope } : {})
     };

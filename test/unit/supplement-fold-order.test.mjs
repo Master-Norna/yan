@@ -18,12 +18,12 @@ test("同一正文偏移：先撮要、后递补言，重装也照这个先后",
     status: "running",
     note: "再补一句",
     at: 1,
-    atSeq: f.nextStepAtSeq()
+    atSeq: f.nextStepAtSeq(assistant)
   };
   assistant.steps.push(note);
   const job = { queue: [{ user: { content: "再补一句" }, step: note }] };
   // 这一轮模型自己撮了要：步骤在这一轮末尾才落定
-  const foldStep = { id: "f1", name: "fold", arguments: "{}", status: "done", note: "工作笔记", at: 2, atSeq: f.nextStepAtSeq() };
+  const foldStep = { id: "f1", name: "fold", arguments: "{}", status: "done", note: "工作笔记", at: 2, atSeq: f.nextStepAtSeq(assistant) };
   assistant.steps.push(foldStep);
   const history = [
     { role: "user", content: "问" },
@@ -48,7 +48,15 @@ test("同一正文偏移：先撮要、后递补言，重装也照这个先后",
 
 test("递上之前写下的话仍在补言之前：at 也照实更新", async () => {
   const assistant = { id: "a2", role: "assistant", content: "先说一句。", timestamp: "", steps: [] };
-  const note = { id: "n2", name: "user_note", arguments: "{}", status: "running", note: "换个做法", at: 0, atSeq: f.nextStepAtSeq() };
+  const note = {
+    id: "n2",
+    name: "user_note",
+    arguments: "{}",
+    status: "running",
+    note: "换个做法",
+    at: 0,
+    atSeq: f.nextStepAtSeq(assistant)
+  };
   assistant.steps.push(note);
   const job = { queue: [{ user: { content: "换个做法" }, step: note }] };
   const history = [];
@@ -59,4 +67,25 @@ test("递上之前写下的话仍在补言之前：at 也照实更新", async ()
     parts.map(part => (part.role === "assistant" ? text(part) : "say")),
     ["先说一句。", "say", "换好了。"]
   );
+});
+
+// 报告 14 续：序号随对话存盘。页面重开之后若从零起数，新递上的补言会排到上一回记下的笔记前面。
+test("页面重开：新递的补言仍排在旧笔记之后", async () => {
+  const assistant = {
+    id: "a3",
+    role: "assistant",
+    content: "甲乙",
+    timestamp: "",
+    // 上一回存下来的两步：序号很大，页内计数器重开时是零
+    steps: [{ id: "f0", name: "fold", arguments: "{}", status: "done", note: "上一回的笔记", at: 1, atSeq: 500 }]
+  };
+  const note = { id: "n3", name: "user_note", arguments: "{}", status: "running", note: "新补的一句", at: 1 };
+  note.atSeq = f.nextStepAtSeq(assistant);
+  assistant.steps.push(note);
+  assert.ok(note.atSeq > 500, `新递的一步要排在旧笔记之后，实际序号 ${note.atSeq}`);
+  const job = { queue: [{ user: { content: "新补的一句" }, step: note }] };
+  await f.deliverSupplements(job, [], 24000, assistant);
+  const parts = await f.answerForApi(assistant, 24000),
+    all = parts.map(text).join("\n");
+  assert.ok(all.indexOf("上一回的笔记") < all.indexOf("新补的一句"), all);
 });

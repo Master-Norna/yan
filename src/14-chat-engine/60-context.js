@@ -230,7 +230,7 @@ function foldMark(target, fold) {
     arguments: "{}",
     status: "running",
     at: String(target.content || "").length,
-    atSeq: nextStepAtSeq(),
+    atSeq: nextStepAtSeq(target),
     rat: String(target.reasoning || "").length,
     fold
   };
