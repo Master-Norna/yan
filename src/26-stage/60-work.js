@@ -2139,7 +2139,7 @@ async function workDeletePath(targetPath, isDir) {
     });
   if (!ok) return;
   try {
-    await bridge("/api/archive/remove", { root: work.root, path: targetPath }, AbortSignal.timeout(8000));
+    await bridge("/api/archive/remove", { root: work.root, path: targetPath, kind: isDir ? "dir" : "file" }, AbortSignal.timeout(8000));
     for (const key of [...workDrafts.keys()]) if (workPathMatchesPrefix(key, targetPath, isDir)) workDrafts.delete(key);
     if (isDir) {
       for (const path of [...work.expanded]) if (workPathMatchesPrefix(path, targetPath, true)) work.expanded.delete(path);
