@@ -87,6 +87,7 @@ function postRelayNote(owner, item) {
     title: relay.title,
     relay,
     at: owner.content.length,
+    atSeq: nextStepAtSeq(),
     rat: String(owner.reasoning || "").length
   };
   (owner.steps ||= []).push(note);

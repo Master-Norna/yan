@@ -94,11 +94,16 @@ function attachmentTokens(file, latest, budget) {
 /** @typedef {{ role: "assistant", content: string } | { role: "user", step: Step, entry: Promise<Replay>|Replay }} AnswerPart */
 /** @param {{ content?: string, steps?: Step[] }} message 一答、帮手的一趟，或续写时那一答开工前的样子 @returns {AnswerPart[]} */
 function answerParts(message, budget = inlineTextBudget()) {
-  const content = String(message.content || "");
+  const content = String(message.content || ""),
+    // 同一处正文偏移上可以先后落两步（拟调用期间进来的补言，递上时恰逢撮要）：按步骤落定的次序排，
+    // 才是模型当时读到的先后。只看数组里排队的位置，会把后递上的补言排到笔记前面去
+    order = (message.steps || [])
+      .map((step, index) => ({ step, index }))
+      .sort((a, b) => (Number(a.step.at) || 0) - (Number(b.step.at) || 0) || (a.step.atSeq ?? a.index) - (b.step.atSeq ?? b.index));
   /** @type {AnswerPart[]} */
   const parts = [];
   let from = 0;
-  for (const step of message.steps || []) {
+  for (const { step } of order) {
     const replay = step.status === "done" && TOOLS.get(step.name)?.replay,
       entry = replay && replay(step, { latest: false, budget });
     if (!entry) continue;
