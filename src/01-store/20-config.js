@@ -16,6 +16,8 @@ let configBase = "",
   configCacheMismatch = false,
   metaCacheBase = "",
   metaCacheRecorded = false,
+  // 开页时那份正文（hydrateStore 记）：别页在开页期间推进了基准时，它就是本页这份正文的出发点
+  metaBootText = "",
   configSaving = false,
   configSaveTask = Promise.resolve(),
   configSaveAgain = false,
@@ -90,7 +92,7 @@ function restoreConfigBase() {
     }
   } catch {}
   // 正文与基准分键存，读取可能不是一对：正文没改过（上次写下后已确认落盘），或它记的基准指纹
-  // 不是眼前这份（别页在开页期间更新过基准、或正文已被别页的替换）——都不算本页的编辑。
+  // 不是眼前这份（别页在开页期间更新过基准、或正文已被别页的替换）——都不算本页基于眼前基准的编辑。
   // 旧版缓存没有这个标记（metaCacheRecorded 假）时照旧判，不让升级那一回丢编辑。
   configCacheMismatch =
     metaCacheRecorded && configBaseHash !== "" && (!metaDirty || (metaCacheBase !== "" && metaCacheBase !== configBaseHash));
@@ -214,11 +216,26 @@ function reconcileConfig(config, savedAt) {
   // 基准丢了就无法判断本地缓存的默认值是不是用户刚改的。磁盘是正本；只补入本地独有的记录，
   // 再以磁盘为基准写回，免得把已装工具、模型等配置退回默认值。
   if (!configBase) return mergeUnbasedConfig(config, savedAt);
-  // 正文不代表本页基于眼前基准的编辑（见 restoreConfigBase）：磁盘是正本，直接换进来。
+  // 正文不是对着眼前这份基准写的（见 restoreConfigBase）。本页开页之后自己改过的，拿开页那份正文
+  // 作基准做三方合并——它就是这份正文的出发点，两边的改动都保得住；没动过的，磁盘是正本，直接换进来。
   // 正在写的另有回执要认，交给下面的常规路径。
   if (configCacheMismatch) {
     configCacheMismatch = false;
-    if (!configSaving) return adoptConfig(config, savedAt);
+    if (!configSaving) {
+      const mineNow = JSON.stringify(metaOf());
+      if (metaBootText && mineNow !== metaBootText) {
+        const theirs3 = metaOf(normalizeStoreData({ ...config, conversations: [] })),
+          editing = editingMemoryCategory();
+        adoptConfig(
+          mergeConfig3(JSON.parse(metaBootText), JSON.parse(mineNow), theirs3, unsettledSpend, editing ? new Set([editing]) : null),
+          savedAt,
+          JSON.stringify(theirs3)
+        );
+        saveConfigNow();
+        return;
+      }
+      return adoptConfig(config, savedAt);
+    }
   }
   const mine = JSON.stringify(metaOf()),
     changed = mine !== configBase;

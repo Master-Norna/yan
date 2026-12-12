@@ -725,6 +725,9 @@ async function hydrateStore() {
   store.conversations = store.conversations.filter(c => !chatDeletePending(c.id));
   // 开页时的配置就是 localStorage 里那份：记下指纹，没改动时不去写 配置.json
   metaHash = hashText(JSON.stringify(metaOf()));
+  // 一并记下开页这一份：此后配置变了（metaHash 跟着变）就说明是本页自己改的，别当成缓存里的旧正文
+  // 开页这一份正文也留着：别页在开页期间把基准推进了，它就是这份正文的出发点，三方合并拿它作基准
+  metaBootText = JSON.stringify(metaOf());
   let db = null;
   try {
     db = await openStateDb();

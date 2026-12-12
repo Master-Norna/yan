@@ -27,12 +27,12 @@ function page(shared, disk, tag) {
     "readLocalStoreRecord",
     "reload: () => { store = loadStore(); }",
     "seed: savedAt => { metaHash = hashText(JSON.stringify(metaOf())); configBase = JSON.stringify(metaOf()); configBaseHash = hashText(configBase); configSyncedAt = savedAt; metaDirty = false; localStorage.setItem('yan-store-root', 'R'); localStorage.setItem('yan-config-base', JSON.stringify({ root: 'R', savedAt, meta: configBase })); writeMeta({ disk: false }); }",
-    "readCache: () => { const local = readLocalStoreRecord(); metaCacheBase = local?.base || ''; metaDirty = local?.dirty === true; metaCacheRecorded = local?.tagged === true; }",
+    "readCache: () => { const local = readLocalStoreRecord(); metaCacheBase = local?.base || ''; metaDirty = local?.dirty === true; metaCacheRecorded = local?.tagged === true; metaHash = hashText(JSON.stringify(metaOf())); metaBootText = JSON.stringify(metaOf()); }",
     "setTheme: value => { store.settings.theme = value; }",
     "setTrail: value => { store.settings.compactTrail = value; }",
     "markDirty: () => writeMeta({ disk: false })",
     "settings: () => store.settings",
-    "cache: () => ({ dirty: metaDirty, mismatch: configCacheMismatch, tagged: metaCacheRecorded, base: metaCacheBase, syncedAt: configSyncedAt })",
+    "cache: () => ({ dirty: metaDirty, mismatch: configCacheMismatch, tagged: metaCacheRecorded, base: metaCacheBase, boot: !!metaBootText, hash: metaHash, syncedAt: configSyncedAt })",
     `setup: (ls, disk, tag) => {
       localStorage = ls;
       bootstrap = { store: { root: "R" } };
@@ -122,4 +122,47 @@ test("本页在开页期间真改了配置：仍按三方合并写回，不误�
   await mine.syncConfigWithDisk();
   assert.equal(mine.settings().theme, "dark", "本页的改动留着");
   assert.equal(mine.cache().dirty, true);
+});
+
+// 报告 04 的反面：本页在开页期间真的改了配置（还没落盘），别页这时又把基准推进了。
+// 这一份正文就是本页的编辑，不能因为「正文旁的基准指纹对不上」就整份丢掉——那几笔会被静默丢弃。
+test("本页改过、别页又推进了基准：本页的编辑不丢，别页的改动也合进来", async () => {
+  const shared = makeStorage(),
+    disk = { value: null, savedAt: 100 },
+    tag = { count: 0 },
+    seed = page(shared, disk, tag);
+  seed.setup(shared, disk, tag);
+  seed.reload();
+  seed.seed(100);
+  disk.value = JSON.parse(JSON.stringify(seed.metaOf()));
+
+  // A 先开页（与种子对齐）
+  const a = page(shared, disk, tag);
+  a.setup(shared, disk, tag);
+  a.reload();
+  await a.syncConfigWithDisk();
+  assert.equal(tag.count, 0, `对齐时不该写盘（${tag.count} 次）`);
+
+  // C 这时开页读到种子那份，随即在设置里改了主题（还没落盘）
+  const late = page(shared, disk, tag);
+  late.setup(shared, disk, tag);
+  late.reload();
+  late.readCache();
+  late.setTheme("dark");
+  late.markDirty();
+  assert.equal(late.cache().dirty, true, JSON.stringify(late.cache()));
+
+  // A 改了紧凑行迹并落盘：基准推进到新那一份
+  a.setTrail(true);
+  await a.saveConfigNow();
+  assert.equal(disk.value.settings.compactTrail, true);
+  assert.equal(disk.value.settings.theme, "light", "磁盘上还没有 C 的暗色");
+
+  // C 这时才恢复基准并对照
+  await late.syncConfigWithDisk();
+  assert.equal(late.cache().mismatch, false, JSON.stringify(late.cache()));
+  assert.equal(late.settings().theme, "dark", "本页没落盘的那一笔还在");
+  assert.equal(late.settings().compactTrail, true, "别页的改动也合进来");
+  assert.equal(disk.value.settings.theme, "dark", "合并后写回磁盘");
+  assert.equal(disk.value.settings.compactTrail, true);
 });
