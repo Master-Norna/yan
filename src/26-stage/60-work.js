@@ -2141,6 +2141,10 @@ function workRebasePath(oldPath, newPath, isDir) {
     if (file !== viewerSource.file) viewerSource = { ...viewerSource, file };
   }
 }
+// 桥接回来时，手上这一次新建还能不能接着做：根代次、根与那一次新建本身都还是原来的
+function workCreationStillCurrent(creating, scope, rootRev) {
+  return work.creating === creating && work.root === scope && work.rootRev === rootRev;
+}
 async function workCommitInline() {
   if (work.renameSaving || (!work.creating && !work.renaming)) return;
   const input = /** @type {HTMLInputElement|null} */ ($("#workStrips .work-rename")),
@@ -2186,34 +2190,43 @@ async function workCommitInline() {
     return;
   }
   if (!creating) return;
+  // 建件要跨一趟桥接往返：回来时根可能已经换了（在 A 新建、没等回话就切到 B）。
+  // 根代次、根与手上这次新建三者都对上，才接着做；清理也只清本次这一次
+  const scope = work.root,
+    rootRev = work.rootRev;
   work.renameSaving = true;
   try {
     if (creating.kind === "dir") {
-      const dirRel = relInside(work.root, creating.dir);
+      const dirRel = relInside(scope, creating.dir);
       await bridge(
         "/api/archive/mkdir",
-        { root: work.root, ...(dirRel ? { dir: dirRel } : {}), name: rawName, workspace: true, exact: true },
+        { root: scope, ...(dirRel ? { dir: dirRel } : {}), name: rawName, workspace: true, exact: true },
         AbortSignal.timeout(8000)
       );
+      if (!workCreationStillCurrent(creating, scope, rootRev)) return;
       const nextDir = joinFile(creating.dir, rawName);
       work.creating = null;
       work.expanded.add(nextDir);
       await workRefresh();
+      if (work.rootRev !== rootRev) return;
       const row = document.querySelector(`#workStrips .work-row[data-work-dir="${CSS.escape(nextDir)}"]`);
       row?.focus({ preventScroll: true });
     } else {
       const nextFile = joinFile(creating.dir, rawName),
-        rel = relInside(work.root, nextFile) || rawName;
-      await bridge("/api/work/write", { workdir: work.root, path: rel, content: "", create: true }, AbortSignal.timeout(8000));
+        rel = relInside(scope, nextFile) || rawName;
+      await bridge("/api/work/write", { workdir: scope, path: rel, content: "", create: true }, AbortSignal.timeout(8000));
+      if (!workCreationStillCurrent(creating, scope, rootRev)) return;
       work.creating = null;
       await workRefresh();
+      if (work.rootRev !== rootRev) return;
       workOpenPath(nextFile, null, true, false);
     }
   } catch (error) {
+    if (work.rootRev !== rootRev) return;
     toast(t`创建失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
     workFocusRename(false);
   } finally {
-    work.renameSaving = false;
+    if (work.rootRev === rootRev) work.renameSaving = false;
   }
 }
 async function workDeletePath(targetPath, isDir) {
