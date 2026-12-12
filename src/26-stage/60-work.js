@@ -287,7 +287,9 @@ function workRenderTextEditor(tab, draft, trigger = null, note = "") {
 }
 function workRenderTableEditor(tab, draft, trigger = null) {
   const split = fileExtension(tab.path) === "tsv" ? "\t" : ",",
-    parsed = scanDelimited(draft.text, split),
+    // 记录跨度取自打开时的原文：之后正文改短改长，再拿旧跨度切新正文就全错位了
+    source = draft.text,
+    parsed = scanDelimited(source, split),
     rawRows = parsed.rows.length ? parsed.rows : [[""]],
     cols = Math.max(1, ...rawRows.map(row => row.length));
   if (rawRows.length > 800 || cols > 50 || rawRows.length * cols > 10000) {
@@ -295,6 +297,7 @@ function workRenderTableEditor(tab, draft, trigger = null) {
   }
   const rows = rawRows.map(row => Array.from({ length: cols }, (_, i) => row[i] ?? "")),
     originals = parsed.rows.map((row, r) => ({
+      index: r,
       raw: parsed.spans[r] ? draft.text.slice(parsed.spans[r][0], parsed.spans[r][1]) : "",
       // 原行本来有几列：画面把每行补齐到等宽，但补齐只是显示的事，写回时不能凭空长出尾部的空列
       width: row.length,
@@ -308,18 +311,21 @@ function workRenderTableEditor(tab, draft, trigger = null) {
       draft.text = "";
       return workPaintTabs();
     }
-    const lines = rows.map((row, r) => {
+    const entries = rows.map((row, r) => {
       const orig = originals[r];
       // 新添的行照当前表格宽度写满；本来就在文件里的行，末尾新补出来的空格不算数据，丢掉。
       // 但至少留到原行本来有的列：原行末列是空的（如 "a,b,"）也得保住，那一列在原文里是有的
-      if (!orig) return serializeDelimitedRow(row, split);
+      if (!orig) return { index: -1, text: serializeDelimitedRow(row, split) };
       let end = row.length;
       while (end > orig.width && row[end - 1] === "") end--;
       const cells = end === row.length ? row : row.slice(0, end);
-      if (orig.key === JSON.stringify(cells)) return orig.raw;
-      return serializeDelimitedRow(cells, split);
+      return {
+        index: orig.index,
+        text: orig.key === JSON.stringify(cells) ? orig.raw : serializeDelimitedRow(cells, split)
+      };
     });
-    draft.text = lines.join("\n") + (parsed.trailingNewline ? "\n" : "");
+    // 逐条接回原文而不是 join("\n")：记录之间的物理空行、记录内的换行与原换行风格都留着
+    draft.text = rebuildDelimited(source, parsed.spans, entries, parsed.trailingNewline);
     workPaintTabs();
   };
   const render = (focusAt = null) => {
@@ -384,7 +390,12 @@ function workRenderTableEditor(tab, draft, trigger = null) {
       if (action === "add-col") {
         colCount += 1;
         for (const row of rows) row.push("");
-        originals.length = 0;
+        // 列变了，每行都要重新序列化；但仍按原记录定位，记录之间的空行不吃掉
+        originals.forEach((orig, r) => {
+          if (!orig) return;
+          orig.width = rows[r].length;
+          orig.key = null;
+        });
         syncText(true);
         return render({ r: Math.min(activeRow, rows.length - 1), c: colCount - 1 });
       }
@@ -399,7 +410,11 @@ function workRenderTableEditor(tab, draft, trigger = null) {
         const at = Math.min(activeCol, colCount - 1);
         colCount -= 1;
         for (const row of rows) row.splice(at, 1);
-        originals.length = 0;
+        originals.forEach((orig, r) => {
+          if (!orig) return;
+          orig.width = rows[r].length;
+          orig.key = null;
+        });
         syncText(true);
         return render({ r: Math.min(activeRow, rows.length - 1), c: Math.min(at, colCount - 1) });
       }
@@ -430,6 +445,85 @@ function workRenderMarkdownBlockHtml(tok, raw, hasLinks) {
   } catch {
     return renderMarkdown(raw);
   }
+}
+// 一格原文的竖线是不是转义出来的（前面连着奇数个反斜杠）
+function tableRowEscaped(line, at) {
+  let count = 0;
+  for (let i = at - 1; i >= 0 && line[i] === "\\"; i--) count++;
+  return count % 2 === 1;
+}
+// GFM 表格行里每一格在原文中的区间：掐掉首尾的竖线与两侧空白。
+// 写回时只换改到的那一格——渲染只显示表头那么多列，原文里多出来的格不能被顺手丢掉。
+function tableRowCells(line) {
+  const cells = [];
+  const span = (from, to) => {
+    let start = from,
+      end = to;
+    while (start < end && (line[start] === " " || line[start] === "\t")) start++;
+    while (end > start && (line[end - 1] === " " || line[end - 1] === "\t")) end--;
+    return { start, end, text: line.slice(start, end) };
+  };
+  let from = 0;
+  while (from < line.length && (line[from] === " " || line[from] === "\t")) from++;
+  if (line[from] === "|") from++;
+  let to = line.length;
+  while (to > from && (line[to - 1] === " " || line[to - 1] === "\t")) to--;
+  if (to > from && line[to - 1] === "|" && !tableRowEscaped(line, to - 1)) to--;
+  let start = from;
+  for (let i = from; i < to; i++) {
+    if (line[i] !== "|" || tableRowEscaped(line, i)) continue;
+    cells.push(span(start, i));
+    start = i + 1;
+  }
+  cells.push(span(start, to));
+  return cells;
+}
+// 一格文字写回原文：竖线一律转义；前面已经连着反斜杠的照数补齐成偶数，不然读回来会被当成转义、吃掉这一格；
+// 末尾落单的反斜杠同样成对写，免得它把这一格后面的竖线一起吃掉
+function tableCellText(value) {
+  const text = String(value ?? "");
+  let out = "";
+  for (const ch of text) {
+    if (ch !== "|") {
+      out += ch;
+      continue;
+    }
+    let back = 0;
+    while (out.endsWith("\\")) {
+      out = out.slice(0, -1);
+      back++;
+    }
+    out += "\\".repeat(back + (back % 2)) + "\\|";
+  }
+  let tail = 0;
+  while (out.endsWith("\\")) {
+    out = out.slice(0, -1);
+    tail++;
+  }
+  return out + "\\".repeat(tail + (tail % 2)) || " ";
+}
+// 把一格的新文字放回这一行：原有的格只换这一格，别格原样；原文没有这一格（渲染时补齐出来的空格子）就在行尾补齐，
+// 中间缺几格补几格——只补一格会把这一格挤到前面几列去
+function replaceTableCell(line, cells, c, value) {
+  const text = tableCellText(value);
+  const cell = cells[c];
+  if (cell) {
+    const next = line.slice(0, cell.start) + text + line.slice(cell.end);
+    return { line: next, cells: tableRowCells(next) };
+  }
+  const body = line.replace(/\s*$/, ""),
+    tail = body.endsWith("|") && !tableRowEscaped(body, body.length - 1),
+    pads = " |".repeat(Math.max(0, c - cells.length)),
+    next = tail ? `${body}${pads} ${text} |` : `${body}${pads} | ${text}`;
+  return { line: next, cells: tableRowCells(next) };
+}
+// 改 Markdown 表格里的一格，返回整块的新原文：只替换那一格（含需要时补出的一格），别的行、别格一字不动。
+// 对不上原文（那一行不在块里）返回 null，调用处不写回。
+function editMarkdownTableCell(text, r, c, value) {
+  const lines = text.split("\n"),
+    at = r === 0 ? 0 : r + 1;
+  if (lines[at] === undefined) return null;
+  return lines.map((line, i) => (i === at ? replaceTableCell(line, tableRowCells(line), c, value).line : line)).join("\n");
 }
 function workRenderMarkdownEditor(tab, draft, trigger = null) {
   if (!window.marked) return workRenderTextEditor(tab, draft, trigger);
@@ -478,12 +572,6 @@ function workRenderMarkdownEditor(tab, draft, trigger = null) {
     const table = block.querySelector("table");
     if (!table || tok.type !== "table") return;
     const matrix = [tok.header.map(c => c.text), ...tok.rows.map(r => r.map(c => c.text))],
-      lines = draft.text.slice(Number(block.dataset.mdStart), Number(block.dataset.mdEnd)).split("\n"),
-      sepLine =
-        lines[1] ||
-        `| ${Array(matrix[0]?.length || 1)
-          .fill("---")
-          .join(" | ")} |`,
       rows = [...table.querySelectorAll("tr")];
     rows.forEach((tr, r) => {
       [...tr.children].forEach((cellEl, c) => {
@@ -519,11 +607,12 @@ function workRenderMarkdownEditor(tab, draft, trigger = null) {
         cell.addEventListener("input", () => {
           const val = cell.textContent.replace(/[\u0000-\u001f]/g, " ");
           if (val !== cell.textContent) cell.textContent = val;
+          const s = Number(block.dataset.mdStart),
+            e = Number(block.dataset.mdEnd),
+            // 只换这一格：整表从显示矩阵重建会把表头之外多出来的格、别格的行内格式一并抹掉
+            nextRaw = editMarkdownTableCell(draft.text.slice(s, e), r, c, val);
+          if (nextRaw == null) return;
           matrix[r][c] = val;
-          const formatRow = row => `| ${row.map(v => String(v || "").replace(/(?<!\\)\|/g, "\\|") || " ").join(" | ")} |`,
-            nextRaw = [formatRow(matrix[0]), sepLine, ...matrix.slice(1).map(formatRow)].join("\n"),
-            s = Number(block.dataset.mdStart),
-            e = Number(block.dataset.mdEnd);
           draft.text = draft.text.slice(0, s) + nextRaw + draft.text.slice(e);
           shiftAfter(block, nextRaw.length - (e - s));
           workPaintTabs();
@@ -2085,6 +2174,10 @@ function workRebasePath(oldPath, newPath, isDir) {
     if (file !== viewerSource.file) viewerSource = { ...viewerSource, file };
   }
 }
+// 桥接回来时，手上这一次新建还能不能接着做：根代次、根与那一次新建本身都还是原来的
+function workCreationStillCurrent(creating, scope, rootRev) {
+  return work.creating === creating && work.root === scope && work.rootRev === rootRev;
+}
 async function workCommitInline() {
   if (work.renameSaving || (!work.creating && !work.renaming)) return;
   const input = /** @type {HTMLInputElement|null} */ ($("#workStrips .work-rename")),
@@ -2130,34 +2223,43 @@ async function workCommitInline() {
     return;
   }
   if (!creating) return;
+  // 建件要跨一趟桥接往返：回来时根可能已经换了（在 A 新建、没等回话就切到 B）。
+  // 根代次、根与手上这次新建三者都对上，才接着做；清理也只清本次这一次
+  const scope = work.root,
+    rootRev = work.rootRev;
   work.renameSaving = true;
   try {
     if (creating.kind === "dir") {
-      const dirRel = relInside(work.root, creating.dir);
+      const dirRel = relInside(scope, creating.dir);
       await bridge(
         "/api/archive/mkdir",
-        { root: work.root, ...(dirRel ? { dir: dirRel } : {}), name: rawName, workspace: true, exact: true },
+        { root: scope, ...(dirRel ? { dir: dirRel } : {}), name: rawName, workspace: true, exact: true },
         AbortSignal.timeout(8000)
       );
+      if (!workCreationStillCurrent(creating, scope, rootRev)) return;
       const nextDir = joinFile(creating.dir, rawName);
       work.creating = null;
       work.expanded.add(nextDir);
       await workRefresh();
+      if (work.rootRev !== rootRev) return;
       const row = document.querySelector(`#workStrips .work-row[data-work-dir="${CSS.escape(nextDir)}"]`);
       row?.focus({ preventScroll: true });
     } else {
       const nextFile = joinFile(creating.dir, rawName),
-        rel = relInside(work.root, nextFile) || rawName;
-      await bridge("/api/work/write", { workdir: work.root, path: rel, content: "", create: true }, AbortSignal.timeout(8000));
+        rel = relInside(scope, nextFile) || rawName;
+      await bridge("/api/work/write", { workdir: scope, path: rel, content: "", create: true }, AbortSignal.timeout(8000));
+      if (!workCreationStillCurrent(creating, scope, rootRev)) return;
       work.creating = null;
       await workRefresh();
+      if (work.rootRev !== rootRev) return;
       workOpenPath(nextFile, null, true, false);
     }
   } catch (error) {
+    if (work.rootRev !== rootRev) return;
     toast(t`创建失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
     workFocusRename(false);
   } finally {
-    work.renameSaving = false;
+    if (work.rootRev === rootRev) work.renameSaving = false;
   }
 }
 async function workDeletePath(targetPath, isDir) {
@@ -2172,7 +2274,7 @@ async function workDeletePath(targetPath, isDir) {
     });
   if (!ok) return;
   try {
-    await bridge("/api/archive/remove", { root: work.root, path: targetPath }, AbortSignal.timeout(8000));
+    await bridge("/api/archive/remove", { root: work.root, path: targetPath, kind: isDir ? "dir" : "file" }, AbortSignal.timeout(8000));
     for (const key of [...workDrafts.keys()]) if (workPathMatchesPrefix(key, targetPath, isDir)) workDrafts.delete(key);
     if (isDir) {
       for (const path of [...work.expanded]) if (workPathMatchesPrefix(path, targetPath, true)) work.expanded.delete(path);

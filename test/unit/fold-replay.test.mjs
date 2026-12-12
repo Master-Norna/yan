@@ -48,12 +48,12 @@ test("模型自己撮的笔记：answerForApi、续写、下一问三处都带�
   assert.match(text(parts[at]), /^［工作笔记］/);
   assert.equal(parts[at + 1]?.role, "user");
   assert.match(text(parts[at + 1]), /接着做/);
-  // 笔记落在它发生的那一刻：此前的话在它前面，此后的话在它后面
+  // 笔记替换了它之前那一段：被撮掉的正文不再重装一遍，否则长活越续越长
   assert.deepEqual(
     parts.map(entry => (text(entry).includes(NOTE) ? "note" : entry.role)),
-    ["assistant", "note", "user", "assistant"]
+    ["note", "user", "assistant"]
   );
-  assert.equal(text(parts[0]), before);
+  assert.ok(!text(parts[0]).includes(before), "被笔记替换掉的正文不该再带一遍");
   assert.equal(text(parts.at(-1)), "查完了，接着改。");
 
   const resumed = await f.resumeForApi(answer, 24000);
@@ -82,6 +82,13 @@ test("言替它撮的笔记（keepInWindow 那条路）：同一份重装也回�
   answer.content += "\n\n后来的话。";
 
   assert.ok(carries(await f.answerForApi(answer, 24000), auto), "自动撮的笔记重装时丢了");
+  // 笔记替掉的那一段也不再回来
+  const autoParts = await f.answerForApi(answer, 24000);
+  assert.ok(!autoParts.some(entry => text(entry).includes("答到一半")), "被自动撮要替掉的正文不该再带一遍");
+  assert.ok(
+    autoParts.some(entry => text(entry).includes("后来的话")),
+    "笔记之后的正文要留着"
+  );
   assert.ok(carries(await f.resumeForApi(answer, 24000), auto), "续写时丢了自动撮的笔记");
   assert.ok(carries(await f.historyForApi([answer, { id: "u", role: "user", content: "继续", timestamp: "" }], "u", 24000), auto));
 
@@ -104,4 +111,50 @@ test("压前文那一步（head: true）没有笔记，不重放；没撮成的�
     steps: [{ id: "f", name: "fold", arguments: "{}", status: "error", at: 0 }]
   };
   assert.deepEqual(await f.answerForApi(failed, 24000), [{ role: "assistant", content: "答。" }]);
+});
+
+// 报告 13：长活多次撮要后续写，当场后一份笔记替掉前一份，重装却把每份笔记与每段原文都带回来。
+// foldByModel 记下这次替掉的步骤与接回正文的位置，answerParts 照那次替代的范围放。
+test("连着几次撮要：只剩最后一份笔记，被它盖掉的正文与旧笔记不再回来", async () => {
+  const g = load(["foldByModel", "answerForApi"]);
+  const answer = {
+    id: "a5",
+    role: "assistant",
+    content: "甲",
+    timestamp: "",
+    steps: [{ id: "t1", name: "run_command", arguments: "{}", status: "done", at: 1 }]
+  };
+  const history = [
+    { role: "user", content: "问" },
+    { role: "assistant", content: "甲", tool_calls: [{ id: "t1", type: "function", function: { name: "run_command", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "t1", content: "结果一" },
+    { role: "assistant", content: "乙", tool_calls: [{ id: "f1", type: "function", function: { name: "fold", arguments: "{}" } }] }
+  ];
+  answer.steps.push({ id: "f1", name: "fold", arguments: "{}", status: "done", note: "第一份笔记", at: 2 });
+  g.foldByModel(history, { head: 1 }, [answer.steps[1]], answer);
+  assert.equal(history.length, 3, "第一次撮要后：问、笔记、请接着做");
+  // 接着写一段，再撮一次：这一次连第一次的笔记一起替掉
+  answer.content = "甲乙丙";
+  history.push({
+    role: "assistant",
+    content: "丙",
+    tool_calls: [{ id: "f2", type: "function", function: { name: "fold", arguments: "{}" } }]
+  });
+  answer.steps.push({ id: "f2", name: "fold", arguments: "{}", status: "done", note: "第二份笔记", at: 3 });
+  g.foldByModel(history, { head: 1 }, [answer.steps[2]], answer);
+  const parts = await g.answerForApi(answer, 24000),
+    all = parts.map(text).join("\n");
+  assert.match(all, /第二份笔记/);
+  assert.ok(!all.includes("第一份笔记"), "被后一份笔记替掉的旧笔记不该重装");
+  assert.ok(!all.includes("甲") && !all.includes("乙") && !all.includes("丙"), "被替掉的正文不该重装");
+  assert.deepEqual(
+    parts.map(part => part.role),
+    ["assistant", "user"]
+  );
+  // 笔记之后又递进来的补言要留着：它没被那次撮要盖住
+  answer.content = "甲乙丙丁";
+  answer.steps.push({ id: "n2", name: "user_note", arguments: "{}", status: "done", note: "换一条路", at: 4 });
+  const later = (await g.answerForApi(answer, 24000)).map(text).join("\n");
+  assert.match(later, /换一条路/);
+  assert.match(later, /丁/);
 });

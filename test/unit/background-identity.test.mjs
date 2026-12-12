@@ -153,3 +153,52 @@ test("停止请求成功：撤下监听，不再多叫醒一回", async () => {
   );
   assert.equal(controller.signal.aborted, true);
 });
+
+// 报告 16：后台第一批就已结束（running:false, more:true），桥接那边还留着后续输出。
+// 以前只给「还在跑」的步骤存身份，check_command 按编号找不到它，后续输出领不出来。
+test("后台第一批就已结束、还有后续输出：留下编号与凭据，接着 check_command 领得到", async () => {
+  const f = load([
+    "TOOLS",
+    "store",
+    "bgWatches",
+    `install: post => {
+      bridge = post;
+      saveStoreSoon = () => {};
+      refreshSteps = () => {};
+      renderClepsydra = () => {};
+      settleBackground = () => {};
+      askApproval = async () => true;
+    }`
+  ]);
+  const sent = [];
+  f.install(async (route, payload) => {
+    sent.push({ route, ...payload });
+    if (route === "/api/work/screen") return { ok: true };
+    if (route === "/api/work/run")
+      return { id: "bg1", key: "k1", running: false, more: true, exitCode: 0, stdout: "前一半", stderr: "", durationMs: 12 };
+    return { id: "bg1", key: "k1", running: false, more: false, exitCode: 0, stdout: "后一半", stderr: "", durationMs: 12 };
+  });
+  const step = { id: "s1", name: "run_command", arguments: "{}" },
+    answer = { id: "a", steps: [step] },
+    conversation = { id: "c", messages: [answer], commandPolicy: "auto", workdir: "/demo" };
+  f.store.conversations = [conversation];
+  await f.TOOLS.get("run_command").run(
+    step,
+    { command: "echo hi", background: true },
+    { conversation, assistant: answer, signal: new AbortController().signal }
+  );
+  assert.equal(step.bg?.id, "bg1");
+  assert.equal(step.bg?.state, "done");
+  assert.equal(step.bg?.key, "k1");
+  assert.equal(f.bgWatches.size, 0, "已结束的不挂唤醒");
+
+  const check = { id: "chk", name: "check_command", arguments: "{}" };
+  const out = await f.TOOLS.get("check_command").run(
+    check,
+    { id: "bg1" },
+    { conversation, assistant: answer, signal: new AbortController().signal }
+  );
+  assert.match(out.content, /后一半/);
+  assert.equal(sent.at(-1).route, "/api/work/check");
+  assert.equal(sent.at(-1).key, "k1");
+});

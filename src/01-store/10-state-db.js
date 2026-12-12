@@ -94,25 +94,35 @@ function nextMetaRevision() {
 // 配置上次写下时的指纹：saveStore 每几百毫秒就来一次（存对话时顺带），配置本身没变就不必动版本号、更不必排一次写 配置.json——
 // 从前每存一次对话就把整份配置写回磁盘，两个浏览器同开时，这边随手发一句话，就拿自己手上的旧配置把那边刚加的模型、记忆盖掉了
 let metaHash = "",
-  metaLocalKey = "";
+  metaLocalKey = "",
+  // 自上次确认落盘以来配置改过没有：与正文一起记进 localStorage，另开一页时才分得清
+  // 「本页的编辑」与「别页替换进来的正文」（见 20-config.js 的 restoreConfigBase 与 reconcileConfig）
+  metaDirty = false;
 /** @param {{ disk?: boolean }} [options] disk: 配置变了就排一次写 配置.json（从磁盘刚取回的就不必再写回去） */
 function writeMeta({ disk = true } = {}) {
   const hash = hashText(JSON.stringify(metaOf())),
     changed = hash !== metaHash;
   if (changed) {
     metaHash = hash;
+    metaDirty = true;
     nextMetaRevision();
   }
   // 老页面读懂的兜底：仅当独立记号没有写成时才留在配置缓存里。
   const pendingDeletes = [...pendingChatDeletes].filter(([id]) => !hasChatDeleteMarker(id)),
-    localKey = `${hash}|${JSON.stringify(pendingDeletes)}`;
+    localKey = `${hash}|${JSON.stringify(pendingDeletes)}|${configBaseHash}|${metaDirty ? 1 : 0}`;
   if (localKey !== metaLocalKey)
     try {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
           ...metaOf(),
-          [STORAGE_META_KEY]: { revision: metaRevision || nextMetaRevision(), split: true, pendingDeletes }
+          [STORAGE_META_KEY]: {
+            revision: metaRevision || nextMetaRevision(),
+            split: true,
+            pendingDeletes,
+            base: configBaseHash,
+            dirty: metaDirty
+          }
         })
       );
       metaLocalKey = localKey;

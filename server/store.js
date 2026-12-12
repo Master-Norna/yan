@@ -15,7 +15,7 @@ const { sendJson, jsonRoute, errorText, writeAtomic, parseJsonText, readJsonFile
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
-const { expandHome, pathIsInside } = require("./work/paths.js");
+const { expandHome, pathIsInside, physicalPath } = require("./work/paths.js");
 
 const MAC = process.platform === "darwin",
   PRIVATE = process.platform !== "win32",
@@ -48,17 +48,6 @@ module.exports = function createStore({
     LEGACY_POINTER = MAC ? path.join(os.homedir(), "AppData", "Roaming", "言", "位置.json") : "",
     CONFIG_FILE = "配置.json";
   // 把现存祖先的链接也算进去，避免选到旧根内部的 junction 后递归拷贝自身。
-  function physicalPath(value) {
-    let existing = path.resolve(value);
-    const tail = [];
-    while (!fs.existsSync(existing)) {
-      const parent = path.dirname(existing);
-      if (parent === existing) break;
-      tail.unshift(path.basename(existing));
-      existing = parent;
-    }
-    return path.resolve(fs.realpathSync(existing), ...tail);
-  }
   function inside(from, to) {
     return pathIsInside(physicalPath(from).toLowerCase(), physicalPath(to).toLowerCase());
   }

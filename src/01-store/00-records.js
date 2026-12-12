@@ -192,6 +192,11 @@ function readLocalStoreRecord() {
       revision: Number(meta?.revision) || 0,
       dbOnly: meta?.dbOnly === true,
       split: meta?.split === true,
+      // 正文与基准分键存：正文旁记着写它时的基准指纹与「还有没有未确认的改动」（见 20-config.js 的 rememberConfigBase）
+      base: typeof meta?.base === "string" ? meta.base : "",
+      dirty: meta?.dirty === true,
+      // 有没有这套标记：旧版缓存没写，判「正文是不是本页的编辑」时照旧按老规矩来
+      tagged: typeof meta?.dirty === "boolean",
       // 旧版是纯 id 的名单，新版是 [id, 删除时刻]：两样都认（见 30-chats.js 的 hydrateStore 与 deleteConversationStorage）
       pendingDeletes: Array.isArray(meta?.pendingDeletes)
         ? meta.pendingDeletes.filter(Boolean).map(item => (Array.isArray(item) ? [String(item[0]), Number(item[1]) || 0] : String(item)))

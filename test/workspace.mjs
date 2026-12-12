@@ -52,6 +52,7 @@ writeFileSync(`${ROOT}/数据表.csv`, '"品名",数量,备注\n藜麦,2,"原备
 // 列数不齐的 CSV：表格画面会把短行补齐到等宽，但那只是画面的事，写回时不能长出尾部的空列
 writeFileSync(`${ROOT}/不等宽.csv`, "品名,数量,备注\n香蕉,2\n苹果,1,\n");
 writeFileSync(`${ROOT}/空记录.csv`, "姓名,备注\n甲\n乙,保留\n");
+writeFileSync(`${ROOT}/空行.csv`, "h\nA\n\nB\n\n");
 writeFileSync(`${ROOT}/空记录.tsv`, "姓名\t备注\n甲\n乙\t保留\n");
 // 冲突用：编辑期间由外部改这份原件
 writeFileSync(`${ROOT}/冲突.csv`, "甲,乙\n1,2\n");
@@ -953,6 +954,21 @@ check(
     check(`${ext}：重开后空记录还在原位`, reopened === JSON.stringify(["", "乙保留"]), reopened);
   }
 
+  // 记录之间的物理空行、末尾的多个空行不因为改一格被吞掉（报告 09）
+  await evalJs(`document.querySelector('[data-work-file$="/空行.csv"]').click(); true`);
+  await waitFor(
+    `document.querySelector("#fileViewerName").textContent === "空行.csv" && !!document.querySelector("#fileViewerStage .file-viewer-table")`
+  );
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-table-editor .work-table-cell")`);
+  await evalJs(
+    `(() => { const cell = document.querySelector('.work-table-cell[data-row="1"][data-col="0"]'); cell.focus(); cell.textContent = "new"; cell.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector(".work-tab.on .work-dirty-dot")`);
+  const blankSaved = readFileSync(`${ROOT}/空行.csv`, "utf8");
+  check("CSV 改一格不吞记录之间的物理空行与末尾空行", blankSaved === "h\nnew\n\nB\n\n", JSON.stringify(blankSaved));
+
   // 原件在编辑期间被外部改过：保存不覆盖，但不能只报一句就没下文——对照两版、复制草稿、弃稿载入新版
   await evalJs(`document.querySelector('[data-work-file$="/冲突.csv"]').click(); true`);
   await waitFor(`!!document.querySelector("#fileViewerStage .file-viewer-table")`);
@@ -1111,6 +1127,21 @@ check(
   check(
     "Notebook 原地编辑保存保留原有结构与输出",
     nbSaved.cells[1].source.join("") === "print(2)\n" && nbSaved.cells[1].outputs[0].text[0] === "ok\n"
+  );
+
+  // 笔记本里有 JS 不能精确表示的数字（报告 23）：不进格子编辑，只给源码——整份往返会把没动过的大整数改写
+  await evalJs(`document.querySelector('[data-work-file$="/大数.ipynb"]').click(); true`);
+  await waitFor(
+    `document.querySelector("#fileViewerName").textContent === "大数.ipynb" && !!document.querySelector("[data-work-edit]")`,
+    8000
+  );
+  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`, 8000).catch(() => {});
+  check(
+    "笔记本里有大整数：不进格子编辑，只给源码",
+    (await evalJs('document.querySelectorAll(".work-ipynb-cell").length === 0')) &&
+      (await evalJs('!!document.querySelector("#fileViewerStage .work-file-editor")')) &&
+      readFileSync(`${ROOT}/大数.ipynb`, "utf8").includes("9007199254740993")
   );
 
   // 进编辑：等预览落定、工具条挂出那一枚；Markdown 是块内就地改，切到源码才有一整块编辑框可打字
@@ -1378,20 +1409,31 @@ check(
   await evalJs('document.querySelector("#confirmOk").click(); true');
   await waitFor("!document.querySelector('#workStrips [data-work-dir$=\"/新建子夹\"]')");
   check("删除非空文件夹连同子件一并移除", !existsSync(`${ROOT}/新建子夹`));
-
-  // 笔记本里有 JS 不能精确表示的数字（报告 23）：不进格子编辑，只给源码——整份往返会把没动过的大整数改写
-  await evalJs(`document.querySelector('[data-work-file$="/大数.ipynb"]').click(); true`);
-  await waitFor(
-    `document.querySelector("#fileViewerName").textContent === "大数.ipynb" && !!document.querySelector("[data-work-edit]")`,
-    8000
-  );
-  await evalJs(`document.querySelector("[data-work-edit]").click(); true`);
-  await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`, 8000).catch(() => {});
+  // 建件回执跨过换根（报告 10）：新建还没回话就点面包屑换到上一层；迟到的回执不能把旧根的名字拼到新根上，
+  // 也不能拿旧根的文件打开页签（文件本身仍按旧根写盘）
+  await evalJs(`(() => {
+    const orig = window.fetch;
+    window.__restoreFetch = () => { window.fetch = orig; };
+    window.fetch = (url, opts) => {
+      const body = typeof opts?.body === "string" ? opts.body : "";
+      if (String(url).includes("/api/bus/send") && body.includes("/api/work/write")) {
+        return new Promise((resolve, reject) => setTimeout(() => orig(url, opts).then(resolve, reject), 900));
+      }
+      return orig(url, opts);
+    };
+    return true;
+  })()`);
+  await evalJs("document.querySelector('.work-bar [data-work-new=\"file\"]').click(); true");
+  await waitFor('document.activeElement?.classList.contains("work-rename")');
+  await evalJs('document.activeElement.value = "晚到的.txt"; true');
+  await keyPress("Enter", "Enter", 13);
+  await sleep(100);
+  await evalJs('(() => { const crumb = document.querySelector("#workCrumbs [data-work-dir]"); crumb?.click(); return !!crumb; })()');
+  await sleep(1500);
+  await evalJs("window.__restoreFetch?.(); true");
   check(
-    "笔记本里有大整数：不进格子编辑，只给源码",
-    (await evalJs('document.querySelectorAll(".work-ipynb-cell").length === 0')) &&
-      (await evalJs('!!document.querySelector("#fileViewerStage .work-file-editor")')) &&
-      readFileSync(`${ROOT}/大数.ipynb`, "utf8").includes("9007199254740993")
+    "新建回执迟到、根已换：不打开旧根的页签，文件仍按旧根写盘",
+    existsSync(`${ROOT}/晚到的.txt`) && (await evalJs('document.querySelectorAll("#workTabs .work-tab").length === 0'))
   );
 }
 
