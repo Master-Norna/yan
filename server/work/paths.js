@@ -138,6 +138,19 @@ async function canonicalPath(file) {
     }
   }
 }
+// 与 canonicalPath 同一个口径的同步版：现存祖先的链接也算进去，末端不存在的部分原样接回。
+// 启动时取存储根的锁要在这之前完成，等不了 Promise
+function physicalPath(value) {
+  let existing = path.resolve(value);
+  const rest = [];
+  while (!fs.existsSync(existing)) {
+    const up = path.dirname(existing);
+    if (up === existing) break;
+    rest.unshift(path.basename(existing));
+    existing = up;
+  }
+  return path.resolve(fs.realpathSync(existing), ...rest);
+}
 function relPath(workdir, file) {
   return path.relative(workdir, file).split(path.sep).join("/");
 }
@@ -157,6 +170,7 @@ module.exports = {
   resolveTarget,
   assertReachable,
   canonicalPath,
+  physicalPath,
   assertNoEscapingLink,
   relPath
 };
