@@ -714,6 +714,11 @@ async function hydrateStore() {
   const local = readLocalStoreRecord();
   freshBrowser = !local;
   localSeeded = !!local && !local.managed;
+  // 正文与基准分键存：记下正文旁写着的基准指纹与「有没有未确认的改动」，
+  // syncConfigWithDisk 时判它是不是本页的编辑（见 20-config.js 的 restoreConfigBase）
+  metaCacheBase = local?.base || "";
+  metaDirty = local?.dirty === true;
+  metaCacheRecorded = local?.tagged === true;
   // 老记录有纯 id 的，也有 [id, 删除时刻]；第一次接到目录时补记它的来源。
   rememberLegacyChatDir();
   readChatDeleteMarkers(local?.pendingDeletes || []);
