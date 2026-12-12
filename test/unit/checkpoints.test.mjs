@@ -947,3 +947,128 @@ test("退回：确认之后文件清单或内容变化则不动任何文件", as
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+// 报告 05：版本比对之后才开始预验对象、写临时件；这一段空当里目标又被改过，旧清单照样覆盖。
+test("退回：临时件备好、原件还没让位时又被改过，停在这一件上不覆盖", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
+    root = path.join(base, "work"),
+    { post, close } = await serve(path.join(base, "检查点")),
+    key = { root, conversation: "c1", answer: "m1" },
+    original = fs.createWriteStream;
+  try {
+    write(root, "a.txt", "A");
+    assert.equal((await post("/api/checkpoint/take", key)).status, 200);
+    write(root, "a.txt", "B");
+    let injected = false;
+    fs.createWriteStream = (file, ...rest) => {
+      if (!injected && String(file).includes(".yan-restore-")) {
+        injected = true;
+        // 就在写临时件这一刻，别处把目标改成了 CCC
+        fs.writeFileSync(path.join(root, "a.txt"), "CCC");
+      }
+      return original(file, ...rest);
+    };
+    const done = await restore(post, key);
+    assert.equal(done.status, 200, JSON.stringify(done));
+    assert.equal(injected, true);
+    assert.equal(done.restored, 0);
+    assert.match(done.failed.join("；"), /又改过/);
+    assert.equal(fs.readFileSync(path.join(root, "a.txt"), "utf8"), "CCC");
+  } finally {
+    fs.createWriteStream = original;
+    await close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("退回：待删的新增件确认之后又被写过，不删", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
+    root = path.join(base, "work"),
+    { post, close } = await serve(path.join(base, "检查点")),
+    key = { root, conversation: "c1", answer: "m1" },
+    target = path.join(root, "new.txt"),
+    original = fs.lstatSync;
+  try {
+    write(root, "a.txt", "A");
+    assert.equal((await post("/api/checkpoint/take", key)).status, 200);
+    write(root, "new.txt", "新");
+    let injected = false;
+    fs.lstatSync = (file, ...rest) => {
+      if (!injected && String(file) === target) {
+        injected = true;
+        // 删它之前的一刻，别处又往这一件里写了字
+        fs.writeFileSync(target, "CCC");
+      }
+      return original(file, ...rest);
+    };
+    const done = await restore(post, key);
+    assert.equal(done.status, 200, JSON.stringify(done));
+    assert.equal(injected, true);
+    assert.equal(done.removed, 0);
+    assert.match(done.failed.join("；"), /又改过/);
+    assert.equal(fs.readFileSync(target, "utf8"), "CCC");
+  } finally {
+    fs.lstatSync = original;
+    await close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// 报告 05 续：对照时「那时没有」不等于「此刻仍没有」。真缺件在确认之后被别人建了出来，
+// 补回旧件就会盖掉人家刚写的那份；这一件要停下来，不许照「那一刻没有」一路放行。
+test("退回：真缺件在确认之后被新建，补回不覆盖新内容", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
+    root = path.join(base, "work"),
+    { post, close } = await serve(path.join(base, "检查点")),
+    key = { root, conversation: "c1", answer: "m1" },
+    target = path.join(root, "a.txt"),
+    original = fs.createWriteStream;
+  try {
+    write(root, "a.txt", "A");
+    assert.equal((await post("/api/checkpoint/take", key)).status, 200);
+    fs.rmSync(target);
+    let injected = false;
+    fs.createWriteStream = (file, ...rest) => {
+      if (!injected && String(file).includes(".yan-restore-")) {
+        injected = true;
+        // 临时件刚备好，别处在这里建了一份新内容
+        fs.writeFileSync(target, "B");
+      }
+      return original(file, ...rest);
+    };
+    const done = await restore(post, key);
+    assert.equal(done.status, 200, JSON.stringify(done));
+    assert.equal(injected, true);
+    assert.equal(done.restored, 0);
+    assert.match(done.failed.join("；"), /又改过/);
+    assert.equal(fs.readFileSync(target, "utf8"), "B");
+  } finally {
+    fs.createWriteStream = original;
+    await close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// 同一件没被改过时，重跑同一回要照旧补回（自己刚补回的那份不算「别人动过」）
+test("退回：真缺件由上一回补回后重跑，仍过得去", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
+    root = path.join(base, "work"),
+    { post, close } = await serve(path.join(base, "检查点")),
+    key = { root, conversation: "c1", answer: "m1" };
+  try {
+    write(root, "a.txt", "A");
+    assert.equal((await post("/api/checkpoint/take", key)).status, 200);
+    fs.rmSync(path.join(root, "a.txt"));
+    const first = await restore(post, key);
+    assert.equal(first.restored, 1, JSON.stringify(first));
+    assert.equal(fs.readFileSync(path.join(root, "a.txt"), "utf8"), "A");
+    // 再原样跑一遍：盘上已是检查点里的那份，不该被当成「确认之后又改过」
+    fs.rmSync(path.join(root, "a.txt"));
+    const again = await restore(post, key);
+    assert.equal(again.failed.length, 0, JSON.stringify(again));
+    assert.equal(fs.readFileSync(path.join(root, "a.txt"), "utf8"), "A");
+  } finally {
+    await close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
