@@ -406,9 +406,9 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     for (const [rel, hash] of then.files) {
       if (unobserved(rel)) continue;
       const mode = then.modes.get(rel);
-      if (!now.files.has(rel)) changes.push({ path: rel, kind: "removed", hash, mode });
+      if (!now.files.has(rel)) changes.push({ path: rel, kind: "removed", hash, mode, was: null });
       else if (now.files.get(rel) !== hash || (mode !== undefined && now.modes.has(rel) && now.modes.get(rel) !== mode)) {
-        changes.push({ path: rel, kind: "changed", hash, mode });
+        changes.push({ path: rel, kind: "changed", hash, mode, was: now.files.get(rel) });
       }
     }
     // 那一刻读不了的（被占着的文件、进不去的夹）与忽略的，连同其下的，此刻有也不删
@@ -417,7 +417,8 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       if (isIntent(rel) && then.dirs.has(INTENT_DIR) && !then.unknown.has(rel)) return false;
       return under(then.unknown, rel);
     };
-    for (const rel of now.files.keys()) if (!then.files.has(rel) && !unclear(rel)) changes.push({ path: rel, kind: "added" });
+    for (const rel of now.files.keys())
+      if (!then.files.has(rel) && !unclear(rel)) changes.push({ path: rel, kind: "added", was: now.files.get(rel) });
     // 每棵树只索引一回有后代的夹；共享祖先已有记录时即可停。
     const parentsOf = tree => {
       const parents = new Set();
@@ -459,6 +460,23 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     }
     return dir;
   }
+  // 对照时这一件是什么样子（was 是哈希，null 是那一刻没有）：临时件已备好、动手之前再核一次。
+  // 确认之后又有谁写了它，就停在这一件上，不覆盖人家刚写的内容
+  async function unchangedSince(target, was, restoring = null) {
+    // 对照时没有这一件（was 为 null）：是它真缺、还是被新写的忽略规则挡住了，这一层分不清（见 01 的改法），
+    // 照旧补回；此刻已经不在的，补回也不会盖掉谁
+    if (was == null) return true;
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (!stat) return true;
+    if (!stat.isFile()) return false;
+    try {
+      // 与对照时一样，或本就是这份检查点要恢复的那一份（重跑一回的），都不算变
+      const now = await fileHash(target);
+      return now === was || (restoring != null && now === restoring);
+    } catch {
+      return false;
+    }
+  }
   async function restore(rootDir, key, confirmed) {
     const store = storeOf(rootDir);
     return serial(store, async () => {
@@ -485,7 +503,11 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
         try {
           if (change.kind === "added") {
             if (change.path.endsWith("/")) fs.rmdirSync(target);
-            else fs.rmSync(target, { force: true });
+            else {
+              // 待删的新增件在确认之后又被写过：那是新内容，不再按「那一刻没有」删掉
+              if (!(await unchangedSince(target, change.was))) throw Error("确认之后这一件又改过，未删");
+              fs.rmSync(target, { force: true });
+            }
             removed += 1;
             // 删空了的夹，那一刻没有的一并删去（一层层往上，到根为止）
             for (let up = path.posix.dirname(rel); up !== "." && !dirs.has(up); up = path.posix.dirname(up)) {
@@ -512,6 +534,8 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
               fs.createWriteStream(temp, { flags: "wx", mode: 0o600 })
             );
             if (hash.digest("hex") !== change.hash) throw Error("检查点文件对象内容与编号不符");
+            // 临时件已备好、原件还没让位：这一刻再核一次它，确认之后被改过就停，不覆盖
+            if (!(await unchangedSince(target, change.was, change.hash))) throw Error("确认之后这一件又改过，未覆盖");
             if (process.platform !== "win32") {
               const fallbackMode = stat?.isFile() ? stat.mode & 0o777 : 0o666 & ~process.umask();
               fs.chmodSync(temp, change.mode ?? fallbackMode);

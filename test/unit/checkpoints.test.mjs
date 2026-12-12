@@ -871,3 +871,69 @@ test("退回：确认之后文件清单或内容变化则不动任何文件", as
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+// 报告 05：版本比对之后才开始预验对象、写临时件；这一段空当里目标又被改过，旧清单照样覆盖。
+test("退回：临时件备好、原件还没让位时又被改过，停在这一件上不覆盖", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
+    root = path.join(base, "work"),
+    { post, close } = await serve(path.join(base, "检查点")),
+    key = { root, conversation: "c1", answer: "m1" },
+    original = fs.createWriteStream;
+  try {
+    write(root, "a.txt", "A");
+    assert.equal((await post("/api/checkpoint/take", key)).status, 200);
+    write(root, "a.txt", "B");
+    let injected = false;
+    fs.createWriteStream = (file, ...rest) => {
+      if (!injected && String(file).includes(".yan-restore-")) {
+        injected = true;
+        // 就在写临时件这一刻，别处把目标改成了 CCC
+        fs.writeFileSync(path.join(root, "a.txt"), "CCC");
+      }
+      return original(file, ...rest);
+    };
+    const done = await restore(post, key);
+    assert.equal(done.status, 200, JSON.stringify(done));
+    assert.equal(injected, true);
+    assert.equal(done.restored, 0);
+    assert.match(done.failed.join("；"), /又改过/);
+    assert.equal(fs.readFileSync(path.join(root, "a.txt"), "utf8"), "CCC");
+  } finally {
+    fs.createWriteStream = original;
+    await close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("退回：待删的新增件确认之后又被写过，不删", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
+    root = path.join(base, "work"),
+    { post, close } = await serve(path.join(base, "检查点")),
+    key = { root, conversation: "c1", answer: "m1" },
+    target = path.join(root, "new.txt"),
+    original = fs.lstatSync;
+  try {
+    write(root, "a.txt", "A");
+    assert.equal((await post("/api/checkpoint/take", key)).status, 200);
+    write(root, "new.txt", "新");
+    let injected = false;
+    fs.lstatSync = (file, ...rest) => {
+      if (!injected && String(file) === target) {
+        injected = true;
+        // 删它之前的一刻，别处又往这一件里写了字
+        fs.writeFileSync(target, "CCC");
+      }
+      return original(file, ...rest);
+    };
+    const done = await restore(post, key);
+    assert.equal(done.status, 200, JSON.stringify(done));
+    assert.equal(injected, true);
+    assert.equal(done.removed, 0);
+    assert.match(done.failed.join("；"), /又改过/);
+    assert.equal(fs.readFileSync(target, "utf8"), "CCC");
+  } finally {
+    fs.lstatSync = original;
+    await close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
