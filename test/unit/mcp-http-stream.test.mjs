@@ -305,3 +305,47 @@ for (const type of ["http", "sse"])
     }
     assert.equal(signals[1].aborted, true);
   });
+
+// 报告 17：HTTP POST 的事件流正常 EOF、尚无对应结果，读取资源已经释放，请求却仍挂到十分钟超时
+test("事件流正常收尾却没等到结果：请求当场结清，不干等到超时", async t => {
+  let stream;
+  t.mock.method(globalThis, "fetch", async () => {
+    stream = fakeStream();
+    setTimeout(() => stream.end(), 10);
+    return stream.response;
+  });
+  const transport = createTransport({ url: "http://127.0.0.1:1/mcp" }),
+    client = new McpClient({ name: "test", config: {}, version: "0", toolEnv: env => env });
+  client.transport = transport;
+  transport.onmessage = message => client.receive(message);
+  try {
+    const started = Date.now();
+    await assert.rejects(client.request("tools/call", {}, 5000, 7), /事件流已结束，未收到结果/);
+    assert.ok(Date.now() - started < 1000, "不等超时");
+    assert.equal(client.pending.size, 0);
+  } finally {
+    transport.close();
+  }
+});
+
+test("事件流收尾前已经回过这条：结果照收，不再补报「未收到结果」", async t => {
+  let stream;
+  t.mock.method(globalThis, "fetch", async () => {
+    stream = fakeStream();
+    stream.write('event: message\ndata: {"jsonrpc":"2.0","id":7,"result":{"ok":true}}\n\n');
+    setTimeout(() => stream.end(), 10);
+    return stream.response;
+  });
+  const transport = createTransport({ url: "http://127.0.0.1:1/mcp" }),
+    client = new McpClient({ name: "test", config: {}, version: "0", toolEnv: env => env });
+  client.transport = transport;
+  transport.onmessage = message => client.receive(message);
+  try {
+    const result = await client.request("tools/call", {}, 5000, 7);
+    assert.deepEqual(result, { ok: true });
+    await tick();
+    assert.equal(client.pending.size, 0);
+  } finally {
+    transport.close();
+  }
+});
