@@ -71,10 +71,29 @@ function programDirOf(execPath = process.execPath, platform = process.platform, 
   } catch {}
   return "";
 }
+// 路径目前的真实拼写：从整条路往上找第一段存在的祖先，换成真实路径再接回尚不存在的尾巴。
+// 目录联接、符号链接指回程序目录的存储根，不能因为字面在路上就当成外置。
+function realPathTail(file) {
+  const tail = [];
+  for (let at = path.resolve(file); ; ) {
+    try {
+      return path.join(fs.realpathSync.native(at), ...tail);
+    } catch {
+      const up = path.dirname(at);
+      if (up === at) return path.resolve(file);
+      tail.unshift(path.basename(at));
+      at = up;
+    }
+  }
+}
+// 包含判定按平台语义，不拿 resolve 后的字符串逐字比：Windows 大小写不敏感（C:\Apps\言 与 C:\apps\言 是同一处），
+// 逐字比会把同一个根判成「在外」，更新时就敢把含存储根的旧程序目录整个移走。POSIX 仍逐字。
 const inside = (child, parent) => {
-  const from = path.resolve(parent),
-    to = path.resolve(child);
-  return to === from || to.startsWith(from.endsWith(path.sep) ? from : from + path.sep);
+  const from = realPathTail(parent),
+    to = realPathTail(child),
+    key = value => (process.platform === "win32" ? value.toLowerCase() : value),
+    rel = path.relative(key(from), key(to));
+  return !rel || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 };
 // 发布信息（Release 的 JSON）有大小上限，过了一律不认
 async function readReleaseJson(response) {
@@ -327,11 +346,11 @@ function sweepOldPrograms(programDir, version) {
   return removed;
 }
 
-function routes({ version, port, storeRoot, busy }) {
+function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf }) {
   // 上一回更新留下的执行器目录：这一次启动时收掉
   sweepInstallers();
   // 上一回更新删不掉的旧程序目录：这一次启动时再收一遍
-  sweepOldPrograms(programDirOf(), version);
+  sweepOldPrograms(findProgramDir(), version);
   const updateDir = () => path.join(storeRoot(), "更新");
   const plan = body => {
     const wanted = releaseName(String(body?.version || "").trim());
@@ -366,7 +385,7 @@ function routes({ version, port, storeRoot, busy }) {
         const { file, version: clean, target } = plan(body);
         const blocked = busy();
         if (blocked) throw Error(blocked);
-        const programDir = programDirOf();
+        const programDir = findProgramDir();
         if (!programDir) throw Error("当前不是从便携包运行，请手动下载后替换");
         if (inside(storeRoot(), programDir)) throw Error("存储位置在程序目录里，不能自动替换");
         if (!fs.existsSync(file)) throw Error("更新包还没下载好");
@@ -397,5 +416,6 @@ module.exports = {
   reusablePackage,
   versionParts,
   sweepInstallers,
-  sweepOldPrograms
+  sweepOldPrograms,
+  inside
 };
