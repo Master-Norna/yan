@@ -692,3 +692,23 @@ test("执行器失败退出也留完成记号", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// 报告 19：本轮启动的凭据是执行器留在安装目录里的一次性口令，桥接开机读走即删、在 bootstrap 里报回去
+test("启动口令：读到即删，只认一次；没有、坏掉都当作没有", async () => {
+  const { takeLaunchToken } = createRequire(import.meta.url)("../../server/update.js"),
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-token-"));
+  try {
+    assert.equal(takeLaunchToken(dir), "", "没有口令文件时为空");
+    assert.equal(takeLaunchToken(""), "", "程序目录不明时为空");
+    fs.writeFileSync(path.join(dir, ".yan-launch.json"), JSON.stringify({ token: "abc123", at: Date.now() }));
+    assert.equal(takeLaunchToken(dir), "abc123");
+    assert.equal(fs.existsSync(path.join(dir, ".yan-launch.json")), false, "读过就删，只管一次");
+    assert.equal(takeLaunchToken(dir), "", "删掉之后再来一次就没了");
+    fs.writeFileSync(path.join(dir, ".yan-launch.json"), "{ 不是 JSON");
+    assert.equal(takeLaunchToken(dir), "", "坏掉的不认");
+    fs.writeFileSync(path.join(dir, ".yan-launch.json"), JSON.stringify({ token: 42 }));
+    assert.equal(takeLaunchToken(dir), "", "不是字符串的不认");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

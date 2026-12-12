@@ -71,6 +71,22 @@ function programDirOf(execPath = process.execPath, platform = process.platform, 
   } catch {}
   return "";
 }
+// 更新执行器留下的一次性启动口令（程序目录里的 .yan-launch.json）：由它拉起的那一只桥接开机读走即删，
+// 在 /api/bootstrap 里报回去，执行器据此认出「哪一份言是这一轮启动的」。读不到、读坏了都当作没有
+function takeLaunchToken(dir = "") {
+  if (!dir) return "";
+  const file = path.join(dir, ".yan-launch.json");
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return "";
+  }
+  try {
+    fs.rmSync(file, { force: true });
+  } catch {}
+  return typeof data?.token === "string" ? data.token : "";
+}
 const inside = (child, parent) => {
   const from = path.resolve(parent),
     to = path.resolve(child);
@@ -390,6 +406,7 @@ module.exports = {
   selectRelease,
   releaseName,
   programDirOf,
+  takeLaunchToken,
   downloadTo,
   launchInstaller,
   spawnDetached,

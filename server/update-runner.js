@@ -8,6 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
 const net = require("node:net");
+const crypto = require("node:crypto");
 const { spawn, spawnSync } = require("node:child_process");
 
 const isWindows = process.platform === "win32";
@@ -273,24 +274,37 @@ async function probeBridge(port, timeout = 1500) {
     return null;
   }
 }
-// 这一轮启动的凭据：桥接自己报的 startedAt 不早于发起启动那一刻（启动器未必就是桥接，macOS 上尤其如此）。
-// 只比版本会把占着原端口的另一份言（同版异根、或异版但不属于这一轮）认成本轮启动的那一个
-function launchedSince(info, since) {
+// 这一轮启动的凭据：执行器在安装目录里留一个一次性口令，桥接开机读走即删、在 /api/bootstrap 里报回来。
+// 比启动时刻可靠——另一份言纵使同版、同一秒起，也拿不到这个口令。写不进去（目录只读等）才退回按启动时刻认
+function ours(info, token, since) {
+  if (!info || typeof info !== "object") return false;
+  if (token) return info.launchToken === token;
   if (!since) return true;
-  const at = Number(info?.startedAt);
+  const at = Number(info.startedAt);
   // 旧版可能不报 startedAt：那时只能按版本认
   return Number.isFinite(at) ? at >= since - 2000 : true;
 }
+// 把口令留在安装目录里（新桥接开机读走即删）。写不成返回空串，这一轮退回按启动时刻认
+function writeLaunchToken(programDir) {
+  const token = crypto.randomBytes(16).toString("hex");
+  try {
+    fs.writeFileSync(path.join(programDir, ".yan-launch.json"), JSON.stringify({ token, at: Date.now() }), { mode: 0o600 });
+    return token;
+  } catch {
+    return "";
+  }
+}
 // 等版本对上的桥接站起来；见到的桥接 pid 都记进 seen，但只记本轮启动的那一个（迟到的另一份不进要收的名单）。
+// 口令对得上、版本对不上的也算本轮启动的（那是我们自己拉起来的，回滚时要收掉），只是不算「起来了」。
 // 不能只看启动器的 pid：macOS 的 /usr/bin/open 立刻退出，桥接是 Terminal 经 start.command 另起的，回滚时要收的是这一个
-async function waitStarted(port, version, timeout, seen = new Set(), since = 0) {
+async function waitStarted(port, version, timeout, seen = new Set(), since = 0, token = "") {
   const end = Date.now() + timeout;
   for (;;) {
     const info = await probeBridge(port);
-    if (info && (!version || info.version === version) && launchedSince(info, since)) {
+    if (ours(info, token, since)) {
       const pid = Number(info.pid);
       if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) seen.add(pid);
-      return info;
+      if (!version || info.version === version) return info;
     }
     if (Date.now() >= end) return null;
     await sleep(500);
@@ -387,10 +401,13 @@ async function main() {
       log("测试模式：不启动新版本");
       return;
     }
+    // 一次性口令先留在安装目录里，再拉起来：口令对不上的言，纵使版本与启动时刻都对，也不是这一轮启动的那一只
+    const token = writeLaunchToken(params.programDir);
+    if (!token) log("没能把启动凭据留在安装目录里，这一轮只能按版本与启动时刻认");
     const launched = launch(params.programDir),
       seen = new Set(),
       launchedAt = Date.now();
-    if (!(await waitStarted(params.port, params.version, 40000, seen, launchedAt))) {
+    if (!(await waitStarted(params.port, params.version, 40000, seen, launchedAt, token))) {
       // 先收回这一轮起的进程、等端口真空出来，再回滚：目录还被占着时删除与换回都会失败，
       // 旧版也会因原端口还被新版占着而起不来
       await stopLaunched(launched, log, [...seen]);
@@ -398,6 +415,10 @@ async function main() {
       throw Error("新版本没有起来");
     }
     log("新版本已起来");
+    // 桥接开机已经读走并删掉了；它没能删就补一刀，别把口令留在安装目录里
+    try {
+      fs.rmSync(path.join(params.programDir, ".yan-launch.json"), { force: true });
+    } catch {}
     if (backup) retireBackup(backup, params.programDir, log);
   } catch (error) {
     log(`更新失败：${error.message}`);
