@@ -287,7 +287,9 @@ function workRenderTextEditor(tab, draft, trigger = null, note = "") {
 }
 function workRenderTableEditor(tab, draft, trigger = null) {
   const split = fileExtension(tab.path) === "tsv" ? "\t" : ",",
-    parsed = scanDelimited(draft.text, split),
+    // 记录跨度取自打开时的原文：之后正文改短改长，再拿旧跨度切新正文就全错位了
+    source = draft.text,
+    parsed = scanDelimited(source, split),
     rawRows = parsed.rows.length ? parsed.rows : [[""]],
     cols = Math.max(1, ...rawRows.map(row => row.length));
   if (rawRows.length > 800 || cols > 50 || rawRows.length * cols > 10000) {
@@ -295,6 +297,7 @@ function workRenderTableEditor(tab, draft, trigger = null) {
   }
   const rows = rawRows.map(row => Array.from({ length: cols }, (_, i) => row[i] ?? "")),
     originals = parsed.rows.map((row, r) => ({
+      index: r,
       raw: parsed.spans[r] ? draft.text.slice(parsed.spans[r][0], parsed.spans[r][1]) : "",
       // 原行本来有几列：画面把每行补齐到等宽，但补齐只是显示的事，写回时不能凭空长出尾部的空列
       width: row.length,
@@ -308,18 +311,21 @@ function workRenderTableEditor(tab, draft, trigger = null) {
       draft.text = "";
       return workPaintTabs();
     }
-    const lines = rows.map((row, r) => {
+    const entries = rows.map((row, r) => {
       const orig = originals[r];
       // 新添的行照当前表格宽度写满；本来就在文件里的行，末尾新补出来的空格不算数据，丢掉。
       // 但至少留到原行本来有的列：原行末列是空的（如 "a,b,"）也得保住，那一列在原文里是有的
-      if (!orig) return serializeDelimitedRow(row, split);
+      if (!orig) return { index: -1, text: serializeDelimitedRow(row, split) };
       let end = row.length;
       while (end > orig.width && row[end - 1] === "") end--;
       const cells = end === row.length ? row : row.slice(0, end);
-      if (orig.key === JSON.stringify(cells)) return orig.raw;
-      return serializeDelimitedRow(cells, split);
+      return {
+        index: orig.index,
+        text: orig.key === JSON.stringify(cells) ? orig.raw : serializeDelimitedRow(cells, split)
+      };
     });
-    draft.text = lines.join("\n") + (parsed.trailingNewline ? "\n" : "");
+    // 逐条接回原文而不是 join("\n")：记录之间的物理空行、记录内的换行与原换行风格都留着
+    draft.text = rebuildDelimited(source, parsed.spans, entries, parsed.trailingNewline);
     workPaintTabs();
   };
   const render = (focusAt = null) => {
@@ -384,7 +390,12 @@ function workRenderTableEditor(tab, draft, trigger = null) {
       if (action === "add-col") {
         colCount += 1;
         for (const row of rows) row.push("");
-        originals.length = 0;
+        // 列变了，每行都要重新序列化；但仍按原记录定位，记录之间的空行不吃掉
+        originals.forEach((orig, r) => {
+          if (!orig) return;
+          orig.width = rows[r].length;
+          orig.key = null;
+        });
         syncText(true);
         return render({ r: Math.min(activeRow, rows.length - 1), c: colCount - 1 });
       }
@@ -399,7 +410,11 @@ function workRenderTableEditor(tab, draft, trigger = null) {
         const at = Math.min(activeCol, colCount - 1);
         colCount -= 1;
         for (const row of rows) row.splice(at, 1);
-        originals.length = 0;
+        originals.forEach((orig, r) => {
+          if (!orig) return;
+          orig.width = rows[r].length;
+          orig.key = null;
+        });
         syncText(true);
         return render({ r: Math.min(activeRow, rows.length - 1), c: Math.min(at, colCount - 1) });
       }
