@@ -158,3 +158,36 @@ test("连着几次撮要：只剩最后一份笔记，被它盖掉的正文与�
   assert.match(later, /换一条路/);
   assert.match(later, /丁/);
 });
+
+// 报告 01：撮要盖住的补言与回报，重装时不该再当新话递一次。covered 记的是工具调用与旧笔记的 id，
+// 补言在 history 里是普通一条用户消息、没有 tool_call id，`dropped` 只按 covered 判就把它漏了过去：
+// 笔记之后又递一遍「不用了，我来」，模型会把早已执行完的旧话当成这一问的吩咐。
+test("撮要之前递上的补言被盖住：重装不再递第二遍，撮要之后递上的照旧留着", async () => {
+  const answer = {
+    id: "a6",
+    role: "assistant",
+    content: "先查了一遍。改好了。",
+    timestamp: "",
+    steps: [
+      { id: "n1", name: "user_note", arguments: "{}", status: "done", note: "不用了，我来", at: 3 },
+      {
+        id: "f1",
+        name: "fold",
+        arguments: "{}",
+        status: "done",
+        note: NOTE,
+        at: 6,
+        // keepInWindow 在这段区域里没有工具调用时的样子：covered 只有先前笔记，补言的 id 不在里面
+        fold: { steps: 0, from: 4200, to: NOTE.length, until: 6, covered: [] }
+      },
+      { id: "n2", name: "user_note", arguments: "{}", status: "done", note: "改走另一条路", at: 10 }
+    ]
+  };
+  const parts = await f.answerForApi(answer, 24000),
+    all = parts.map(text).join("\n");
+  assert.match(all, /工作笔记/);
+  assert.ok(!all.includes("不用了，我来"), `被笔记盖住的补言不该再递一遍，实际是：${all}`);
+  assert.match(all, /改好了/);
+  assert.match(all, /改走另一条路/, "撮要之后才递上的补言要留着");
+  assert.ok(all.indexOf("工作笔记") < all.indexOf("改走另一条路"), all);
+});
