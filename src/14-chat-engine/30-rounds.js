@@ -380,7 +380,13 @@ function prepareReplyHistory(history, profile, overrides, blind) {
 function trimReply(target) {
   const lead = target.content.match(/^\n*/)[0].length;
   target.content = target.content.replace(/^\n+|\n+$/g, "");
-  if (lead) for (const step of target.steps || []) if (typeof step.at === "number") step.at = Math.max(0, step.at - lead);
+  // 正文偏移有两种：步骤落点 step.at 与撮要接回点 fold.until。裁掉开头几行时一起回移，
+  // 不然重装时 base 比真实边界晚 lead 个字符，笔记接回正文处会啃掉这几个字（见报告 09）
+  if (lead)
+    for (const step of target.steps || []) {
+      if (typeof step.at === "number") step.at = Math.max(0, step.at - lead);
+      if (typeof step.fold?.until === "number") step.fold.until = Math.max(0, step.fold.until - lead);
+    }
   return lead;
 }
 // 向模型要一轮回复，写进 target（正文、思绪、工具调用、用量）。桥接交回的都是事件流（整份回来的它也摆成一块，见 server/model/index.js 的 eventBody）
