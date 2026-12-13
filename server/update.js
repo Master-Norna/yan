@@ -156,6 +156,21 @@ async function sha256Of(file) {
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
   return hash.digest("hex");
 }
+const digestRecord = file => `${file}.sha256`;
+// 下载核过的摘要就地记一笔：安装那一步离下载可能隔了几小时，只按「更新/里有个同名文件」认包不够。
+// 记录跟包放在一处；写不成也不挡下载（安装时会照发布信息再取一次）
+function rememberDigest(file, digest) {
+  if (!/^[0-9a-f]{64}$/.test(String(digest || ""))) return;
+  const temp = `${digestRecord(file)}.part-${process.pid}`;
+  try {
+    fs.writeFileSync(temp, `${digest}\n`);
+    fs.renameSync(temp, digestRecord(file));
+  } catch {
+    try {
+      fs.rmSync(temp, { force: true });
+    } catch {}
+  }
+}
 // 手里这一份对不对：ZIP 头、长度、发布方给的 SHA-256。缓存里翻出来的也照这套判，不看「文件在、非空」就复用
 async function verifyPackage(file, { expected = 0, digest = "" } = {}) {
   const head = Buffer.alloc(4),
@@ -178,7 +193,32 @@ async function reusablePackage(file, digest) {
     return await verifyPackage(file, { digest });
   } catch {
     fs.rmSync(file, { force: true });
+    fs.rmSync(digestRecord(file), { force: true });
     return 0;
+  }
+}
+// 安装前再核一次：必须与下载时验过的那份摘要一致。旧版本下下来的包没有这份记录，
+// 就照下载那一路的逻辑再向发布信息取一次；取不到就不装——宁可不装，也不装一份不知来历的包。
+// 对不上就删包，页面重新下载即可。
+/** @param {string} file @param {{ refetch?: () => Promise<string> }} [options] */
+async function verifyInstalledPackage(file, { refetch } = {}) {
+  let digest = "";
+  try {
+    digest = fs.readFileSync(digestRecord(file), "utf8").trim();
+  } catch {}
+  if (!/^[0-9a-f]{64}$/.test(digest)) {
+    if (typeof refetch !== "function") throw Error("更新包缺少下载时核对过的校验值，请重新下载");
+    digest = String((await refetch()) || "");
+    if (!/^[0-9a-f]{64}$/.test(digest)) throw Error("发布信息里没有这个更新包的校验值，请手动下载");
+  }
+  try {
+    const bytes = await verifyPackage(file, { digest });
+    rememberDigest(file, digest);
+    return bytes;
+  } catch (error) {
+    fs.rmSync(file, { force: true });
+    fs.rmSync(digestRecord(file), { force: true });
+    throw Error(`${error.message}，已删除，请重新下载`);
   }
 }
 // 同一目标的下载排队：两页同时点「下载更新」，后一路等前一路落定，再核缓存、复用已验好的那份；
@@ -215,7 +255,10 @@ async function downloadOne(url, file, signal, digest, fetchImpl) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const cached = await reusablePackage(file, digest);
   signal?.throwIfAborted();
-  if (cached) return { file, bytes: cached, cached: true };
+  if (cached) {
+    rememberDigest(file, digest);
+    return { file, bytes: cached, cached: true };
+  }
   const { response } = await fetchImpl(url, { signal, timeout: DOWNLOAD_TIMEOUT });
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
@@ -239,6 +282,7 @@ async function downloadOne(url, file, signal, digest, fetchImpl) {
     const written = await verifyPackage(temp, { expected, digest });
     if (!written) throw Error("更新包是空的");
     fs.renameSync(temp, file);
+    rememberDigest(file, digest);
   } catch (error) {
     fs.rmSync(temp, { force: true });
     throw error;
@@ -398,13 +442,15 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
         return { ok: true, version: clean, name, file, bytes: result.bytes, cached: result.cached };
       }),
       "POST /api/update/install": jsonRoute(async (body, _req, res) => {
-        const { file, version: clean, target } = plan(body);
+        const { file, version: clean, name, url, target } = plan(body);
         const blocked = busy();
         if (blocked) throw Error(blocked);
         const programDir = findProgramDir();
         if (!programDir) throw Error("当前不是从便携包运行，请手动下载后替换");
         if (inside(storeRoot(), programDir)) throw Error("存储位置在程序目录里，不能自动替换");
         if (!fs.existsSync(file)) throw Error("更新包还没下载好");
+        // 下载与安装可能隔了几小时：装上之前，按下载时验过的同一份摘要再核一次
+        await verifyInstalledPackage(file, { refetch: () => releaseDigest(clean, name, url, requestSignal(res)) });
         await launchInstaller({
           programDir,
           zip: file,
@@ -430,6 +476,7 @@ module.exports = {
   launchInstaller,
   spawnDetached,
   verifyPackage,
+  verifyInstalledPackage,
   reusablePackage,
   versionParts,
   sweepInstallers,
