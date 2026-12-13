@@ -2,6 +2,9 @@
 
 Upstream contributions collected from public GitHub records and maintainer-selected contributions. / 言参与的上游贡献，自动发现与人工补录。
 
+- [umputun/ralphex #500](https://github.com/umputun/ralphex/pull/500) — docs(git): say what git actually C-quotes
+- [umputun/ralphex #499](https://github.com/umputun/ralphex/pull/499) — fix(executor): honor CODEX\_HOME in the rollout lookup
+- [duriantaco/skylos #1356](https://github.com/duriantaco/skylos/pull/1356) — fix(clean): preserve Python file line endings
 - [duriantaco/skylos #1349](https://github.com/duriantaco/skylos/pull/1349) — fix(typescript): spell directory entry points with native separators on Windows
 - [duriantaco/skylos #1343](https://github.com/duriantaco/skylos/pull/1343) — fix(typescript): resolve wildcard tsconfig paths on Windows
 - [duriantaco/skylos #1339](https://github.com/duriantaco/skylos/pull/1339) — fix(git): discover non-ASCII changed paths in --changed scopes
