@@ -17,7 +17,7 @@ const { pipeline } = require("node:stream/promises");
 const { debugWarn } = require("./debug.js");
 const { Transform } = require("node:stream");
 const { jsonRoute, errorText, writeAtomic, readJsonFile, fileHash } = require("./http.js");
-const { WORK_SKIP, INTENT_PATH, INTENT_LEGACY_PATH } = require("./work/paths.js");
+const { WORK_SKIP, INTENT_PATH, INTENT_LEGACY_PATH, physicalPath } = require("./work/paths.js");
 
 const KEY = /^[\w-]{1,80}~[\w-]{1,80}$/;
 
@@ -145,12 +145,18 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
   const storeAt = dir => ({ dir, objects: path.join(dir, "对象"), book: path.join(dir, "册"), index: path.join(dir, "索引.json") });
   /** @param {string} root */
   function storeOf(root) {
-    const full = path.resolve(root),
-      code = crypto
-        .createHash("sha1")
-        .update(process.platform === "win32" ? full.toLowerCase() : full)
-        .digest("hex")
-        .slice(0, 12);
+    const full = path.resolve(root);
+    // 键与 root-lock 同口径：同一处经目录联接换一种写法进来的，也算同一份册（见报告线索）。
+    // full 仍是字面路径——走目录、拼文件都用它，只把「哪一份册」认到真实路径上
+    let actual = full;
+    try {
+      actual = physicalPath(full);
+    } catch {}
+    const code = crypto
+      .createHash("sha1")
+      .update(process.platform === "win32" ? actual.toLowerCase() : actual)
+      .digest("hex")
+      .slice(0, 12);
     return { full, ...storeAt(path.join(home(), code)) };
   }
   const objectPath = (store, hash) => path.join(store.objects, hash.slice(0, 2), hash.slice(2));

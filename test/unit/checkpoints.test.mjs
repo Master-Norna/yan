@@ -41,6 +41,34 @@ const write = (root, rel, text) => {
   fs.writeFileSync(path.join(root, rel), text);
 };
 
+// 报告线索：检查点按目录取短码时用的是字面路径，root-lock 用的是真实路径。
+// 同一处经目录联接换一种写法进来，会算成另一份册，旧检查点就看不见了。
+test("同一目录经目录联接换一种写法：检查点落在同一份册里", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-link-")),
+    root = path.join(base, "真身"),
+    link = path.join(base, "链进来的"),
+    home = path.join(base, "检查点");
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, "a.txt"), "一");
+  fs.symlinkSync(root, link, process.platform === "win32" ? "junction" : "dir");
+  const { post, close } = await serve(home);
+  try {
+    assert.equal((await post("/api/checkpoint/take", { root, conversation: "c1", answer: "m1" })).status, 200);
+    assert.equal((await post("/api/checkpoint/take", { root: link, conversation: "c1", answer: "m1" })).status, 200);
+    assert.deepEqual(fs.readdirSync(home), [fs.readdirSync(home)[0]], "同一处只该有一份册");
+    // 从任一写法都对得上那一刻
+    fs.writeFileSync(path.join(root, "a.txt"), "二");
+    const { changes } = await post("/api/checkpoint/diff", { root: link, conversation: "c1", answer: "m1" });
+    assert.deepEqual(
+      changes.map(c => `${c.kind} ${c.path}`),
+      ["changed a.txt"]
+    );
+  } finally {
+    await close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("记下、对照、退回：改了的改回、删了的补回、新出的删去（连同新出的空夹），忽略的不动", async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
     root = path.join(base, "work"),
