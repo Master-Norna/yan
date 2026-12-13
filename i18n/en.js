@@ -771,9 +771,11 @@ var YAN_EN = {
   答复与标题用的字: "Font for replies and titles",
   沿用该处原有数据: "Using the data already there",
   旧处原样保留: "The old location is left as is",
-  "存储已迁至 {0}；{1}{2}": "Storage moved to {0}; {1}{2}",
+  "存储已迁至 {0}；{1}{2}{3}": "Storage moved to {0}; {1}{2}{3}",
   "；{0} 个文件正被占用未拷（如 {1}），可从旧处补拷":
     "; {0} {0|file was|files were} in use and not copied (e.g. {1}); copy them over from the old location",
+  "；{0} 个链接未随迁（如 {1}），需要时请在旧处重建":
+    "; {0} {0|link was|links were} not moved (e.g. {1}); recreate {0|it|them} under the old location if needed",
   "清空全部对话？": "Clear all chats?",
   "{0} 段对话将被移除，无法撤销；模型配置、个性化与卷宗将保留。":
     "{0} {0|chat|chats} will be removed. This can't be undone; models, personalization and Files are kept.",

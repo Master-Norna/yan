@@ -387,7 +387,7 @@ function bindGeneralSettings() {
       toast(
         t`存储已迁至 ${pathTail(data.root)}；${data.adopted ? t("沿用该处原有数据") : t("旧处原样保留")}${
           data.busyCount ? t`；${data.busyCount} 个文件正被占用未拷（如 ${data.busy[0]}），可从旧处补拷` : ""
-        }`
+        }${data.linkCount ? t`；${data.linkCount} 个链接未随迁（如 ${data.links[0]}），需要时请在旧处重建` : ""}`
       );
     };
   };

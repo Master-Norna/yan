@@ -208,8 +208,10 @@ module.exports = function createStore({
   // 不用 fs.cpSync：Node 22 在 Windows 上拿它拷中文路径会把目录名拷成乱码、进程随之崩掉。
   // 只允许游目被占用的文件跳过：核心数据复制失败时不提交迁移。
   function copyInto(from, to, skip = new Set()) {
-    const busy = [];
-    if (!from || !fs.existsSync(from) || path.resolve(from).toLowerCase() === path.resolve(to).toLowerCase()) return { count: 0, busy };
+    const busy = [],
+      links = [];
+    if (!from || !fs.existsSync(from) || path.resolve(from).toLowerCase() === path.resolve(to).toLowerCase())
+      return { count: 0, busy, links };
     if (inside(from, to)) throw Error("目标目录不能位于来源目录内");
     let count = 0;
     const walk = (source, target, top) => {
@@ -228,10 +230,13 @@ module.exports = function createStore({
             if (relative.split(path.sep)[0] !== "游目" || !["EBUSY", "EPERM", "EACCES"].includes(error.code)) throw error;
             busy.push(relative);
           }
+        // 目录联接、符号链接（以及管道之类）既不是文件也不是目录：不跟进去，但要说出来。
+        // 静默跳过等于告诉用户「旧处可以删了」，删完这些引用就没了（见报告 03）
+        else if (!entry.isFile() && !entry.isDirectory()) links.push(path.relative(from, a));
       }
     };
     walk(from, to, true);
-    return { count, busy };
+    return { count, busy, links };
   }
   // 尚未保存过配置的根可能只有初始化目录和本地环境；这两处都没有核心数据时，切回不必搬任何文件。
   function freshShell(dir) {
@@ -265,6 +270,7 @@ module.exports = function createStore({
         previous = root;
       let existing = false,
         locked = [],
+        skippedLinks = [],
         adoptedConfig = null;
       try {
         // 把已接收、尚未落盘的用量等批次先交代在旧根；后面拷贝与切换全程同步。
@@ -280,7 +286,7 @@ module.exports = function createStore({
           const stage = fs.mkdtempSync(path.join(path.dirname(next), ".yan-move-"));
           try {
             // 环境不拷：虚拟环境里记着绝对路径，搬过去就坏了；到新处重新准备
-            ({ busy: locked } = copyInto(root, stage, new Set(["位置.json", "环境"])));
+            ({ busy: locked, links: skippedLinks } = copyInto(root, stage, new Set(["位置.json", "环境"])));
             if (fs.existsSync(next)) fs.rmdirSync(next);
             fs.renameSync(stage, next);
           } finally {
@@ -307,7 +313,9 @@ module.exports = function createStore({
         ...(existing ? { adoptedConfig } : {}),
         previous,
         busy: locked.slice(0, 20),
-        busyCount: locked.length
+        busyCount: locked.length,
+        links: skippedLinks.slice(0, 20),
+        linkCount: skippedLinks.length
       };
     },
     error => `存储位置未能更换：${errorText(error, 200)}`

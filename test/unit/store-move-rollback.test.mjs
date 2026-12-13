@@ -158,6 +158,26 @@ test("核心文件被占用时不暴露半份新根，重试复制当前版本",
   });
 });
 
+// 报告 03：卷宗里的目录联接/符号链接既不随迁，也不该悄悄消失。回执要把它报出来，
+// 用户才知道旧处不能直接删、需要时得自己重建。
+test("目录联接不拷贝，但在回执里报出来", async () => {
+  await withStore(async ({ base, home, post }) => {
+    const target = path.join(base, "链到的地方");
+    fs.mkdirSync(target);
+    fs.writeFileSync(path.join(target, "data.txt"), "在目标里");
+    fs.symlinkSync(target, path.join(home, "卷宗", "链进来的夹"), process.platform === "win32" ? "junction" : "dir");
+    const parent = path.join(base, "新处"),
+      moved = await post("/api/store/move", { parent });
+    assert.equal(moved.status, 200);
+    assert.equal(moved.data.moved, true);
+    assert.equal(moved.data.linkCount, 1);
+    assert.match(moved.data.links[0], /链进来的夹/);
+    // 链接本身仍不随迁（没有重建），目标数据原样留在原处
+    assert.equal(fs.existsSync(path.join(parent, ".yan", "卷宗", "链进来的夹")), false);
+    assert.equal(fs.readFileSync(path.join(target, "data.txt"), "utf8"), "在目标里");
+  });
+});
+
 test("未保存配置的空壳根可往返，环境原地保留", async () => {
   await withStore(async ({ store, base, home, post }) => {
     fs.unlinkSync(path.join(home, "配置.json"));
