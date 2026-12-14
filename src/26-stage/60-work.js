@@ -53,6 +53,9 @@ const work = {
   /** @type {string} */
   renaming: "",
   renameSaving: false,
+  // 每一趟「新建 / 改名」各领一个号：回执回来只清自己那一趟的标记。
+  // 不认号的话，先前那一趟迟到的回执会把后来这一趟刚立起的标记抹掉（见 workDropInlineTicket）
+  inlineTicket: 0,
   searchDir: "",
   /** 画着的是哪一副样子（""/list/empty）：壳子只在换样子时重画 */
   rev: 0
@@ -1237,7 +1240,7 @@ function workResetWorkspace() {
   workTextFiles.clear();
   work.creating = null;
   work.renaming = "";
-  work.renameSaving = false;
+  workDropInlineTicket();
   work.searchDir = "";
   for (const [path, draft] of workDrafts) if (!workDirty(path) && !draft.saving) workDrafts.delete(path);
   work.tabs = [];
@@ -1906,6 +1909,9 @@ function workRestoreFocus(key) {
     : document.querySelector(`#workStrips .work-row[data-work-dir="${CSS.escape(key.dir)}"]`);
   row?.focus({ preventScroll: true });
 }
+// 目录排序可能挪动正在编辑的那行：同步列表引起的失焦不是用户提交。
+/** @type {HTMLInputElement|null} */
+let workInlineRepaint = null;
 function workPaint() {
   const box = $("#stageWork");
   if (!box) return;
@@ -1947,7 +1953,19 @@ function workPaint() {
       : [{ key: "empty", sig: empty, html: () => `<small class="work-tree-note">${escapeHtml(empty)}</small>` }]),
     ...(notice ? [{ key: "notice", sig: notice, html: () => `<small class="work-tree-note">${escapeHtml(notice)}</small>` }] : [])
   ];
-  syncList($("#workStrips"), parts);
+  const inline = /** @type {HTMLInputElement|null} */ ($("#workStrips .work-rename:focus")),
+    inlineTicket = work.inlineTicket,
+    selection = inline && { start: inline.selectionStart, end: inline.selectionEnd, direction: inline.selectionDirection };
+  workInlineRepaint = inline;
+  try {
+    syncList($("#workStrips"), parts);
+  } finally {
+    workInlineRepaint = null;
+  }
+  if (inline?.isConnected && inlineTicket === work.inlineTicket && document.activeElement !== inline) {
+    inline.focus({ preventScroll: true });
+    if (selection) inline.setSelectionRange(selection.start, selection.end, selection.direction || undefined);
+  }
   // 选中态就地更新：首次点击不能替换目录行，否则浏览器可能丢掉紧随的双击。
   const active = work.tabs[work.active];
   for (const row of document.querySelectorAll("#workStrips [data-work-file]")) {
@@ -2079,13 +2097,20 @@ function workTargetCreateDir() {
   if (row?.dataset.workFile) return parentDir(row.dataset.workFile) || work.root;
   return work.root;
 }
+// 作废手上这一趟「新建 / 改名」：在飞那一次的回执从此不再管标记，标记归零。
+// 只把标记清掉了、号却不作废的话，先前那一趟迟到的回执回来仍以为自己是当前这一趟，
+// 会把后来这一趟刚立起的标记也清掉——输入框失焦或再按一次回车就重复发一遍。
+function workDropInlineTicket() {
+  work.inlineTicket++;
+  work.renameSaving = false;
+}
 function workStartCreate(dir, kind) {
   if (work.mode !== "list" || !work.root) return;
   const targetDir = dir || workTargetCreateDir();
   if (!targetDir) return;
   work.collapsed = false;
   work.renaming = "";
-  work.renameSaving = false;
+  workDropInlineTicket();
   work.creating = { dir: targetDir, kind };
   if (targetDir !== work.root && !work.expanded.has(targetDir)) {
     work.expanded.add(targetDir);
@@ -2098,7 +2123,7 @@ function workStartCreate(dir, kind) {
 function workStartRename(path) {
   if (work.mode !== "list" || !work.root || !path || path === work.root) return;
   work.creating = null;
-  work.renameSaving = false;
+  workDropInlineTicket();
   work.renaming = path;
   workPaint();
   const el = document.querySelector(`#workStrips .work-row[data-work-file="${CSS.escape(path)}"]`);
@@ -2109,7 +2134,7 @@ function workCancelInline(restoreFocusPath = "") {
   const back = restoreFocusPath || work.renaming;
   work.creating = null;
   work.renaming = "";
-  work.renameSaving = false;
+  workDropInlineTicket();
   workPaint();
   if (back) {
     const row =
@@ -2180,6 +2205,9 @@ function workCreationStillCurrent(creating, scope, rootRev) {
 }
 async function workCommitInline() {
   if (work.renameSaving || (!work.creating && !work.renaming)) return;
+  // 这一趟自己的号：回执回来只认它，别把后来那一趟的标记一起清了
+  const ticket = ++work.inlineTicket,
+    ownsInline = () => work.inlineTicket === ticket;
   const input = /** @type {HTMLInputElement|null} */ ($("#workStrips .work-rename")),
     rawName = input ? input.value.trim() : "";
   if (!rawName) return workCancelInline();
@@ -2206,19 +2234,20 @@ async function workCommitInline() {
       // 换过根（哪怕又回到同一路径）后，旧回执不能清新输入或重键新页签与稿。
       if (work.rootRev !== rootRev) return;
       const nextPath = workMovedPath(scope, res.path, parentDir(renaming) || scope, rawName);
-      work.renaming = "";
+      // 同根的旧操作仍要同步已经落盘的改名；输入与焦点只由当前那一趟收尾。
+      if (ownsInline()) work.renaming = "";
       workRebasePath(renaming, nextPath, isDir);
       await workRefresh();
-      if (work.rootRev !== rootRev) return;
+      if (work.rootRev !== rootRev || !ownsInline()) return;
       const active = work.tabs[work.active];
       if (active && workPathMatchesPrefix(active.path, nextPath, isDir)) workActivate(work.active);
       else workPaintTabs();
     } catch (error) {
-      if (work.rootRev !== rootRev) return;
+      if (work.rootRev !== rootRev || !ownsInline()) return;
       toast(t`重命名失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
       workFocusRename(!isDir);
     } finally {
-      if (work.rootRev === rootRev) work.renameSaving = false;
+      if (ownsInline()) work.renameSaving = false;
     }
     return;
   }
@@ -2241,7 +2270,7 @@ async function workCommitInline() {
       work.creating = null;
       work.expanded.add(nextDir);
       await workRefresh();
-      if (work.rootRev !== rootRev) return;
+      if (work.rootRev !== rootRev || !ownsInline()) return;
       const row = document.querySelector(`#workStrips .work-row[data-work-dir="${CSS.escape(nextDir)}"]`);
       row?.focus({ preventScroll: true });
     } else {
@@ -2251,15 +2280,15 @@ async function workCommitInline() {
       if (!workCreationStillCurrent(creating, scope, rootRev)) return;
       work.creating = null;
       await workRefresh();
-      if (work.rootRev !== rootRev) return;
+      if (work.rootRev !== rootRev || !ownsInline()) return;
       workOpenPath(nextFile, null, true, false);
     }
   } catch (error) {
-    if (work.rootRev !== rootRev) return;
+    if (work.rootRev !== rootRev || !ownsInline()) return;
     toast(t`创建失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
     workFocusRename(false);
   } finally {
-    if (work.rootRev === rootRev) work.renameSaving = false;
+    if (ownsInline()) work.renameSaving = false;
   }
 }
 // 删掉若干页签之后：留下的是哪些、当前那张还在不在、新下标是哪一张。
@@ -2704,7 +2733,7 @@ function bindWork() {
   box.addEventListener("contextmenu", workContextMenu);
   box.addEventListener("focusout", event => {
     const input = /** @type {HTMLElement} */ (event.target);
-    if (!input.classList.contains("work-rename") || work.renameSaving) return;
+    if (!input.classList.contains("work-rename") || input === workInlineRepaint || work.renameSaving) return;
     if (!work.creating && !work.renaming) return;
     void workCommitInline();
   });

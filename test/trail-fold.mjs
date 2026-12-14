@@ -181,8 +181,19 @@ await evalJs(`document.querySelector(".message.assistant .tool-run > summary").c
 
 // 翻到行迹中间：顶栏右侧、对话列右缘处浮出「收起行迹」；左边的书眉照旧是题名
 const foldShown = () => evalJs(`document.querySelector("#trailFold").classList.contains("shown")`);
-await evalJs(`(h => { h.scrollTop = 0; h.dispatchEvent(new Event("scroll")); })(document.querySelector("#chatScroll")); true`);
-await sleep(200);
+// 先等读件折叠结束再定位，避免动效或滚动锚定把测试滚到行迹中间。
+await waitFor(`(run => !run.open && !run._motionAnimation)(document.querySelector(".message.assistant .tool-run"))`, 5000);
+await evalJs(`(h => { h.scrollTo({ top: 0, behavior: "instant" }); })(document.querySelector("#chatScroll")); true`);
+await waitFor(
+  `(() => {
+    const host = document.querySelector("#chatScroll").getBoundingClientRect(),
+      summary = document.querySelector(".message.assistant .tool-stack > summary").getBoundingClientRect();
+    return summary.bottom >= host.top + 8 && summary.top < host.bottom;
+  })()`,
+  5000
+);
+// 确认前提是题头真的可见，再同步滚动监听并独立检查按钮，不能等待按钮消失来掩盖回归。
+await evalJs(`document.querySelector("#chatScroll").dispatchEvent(new Event("scroll")); true`);
 check("while the trail head is on screen no fold button floats", !(await foldShown()));
 await evalJs(
   `(() => { const host = document.querySelector("#chatScroll"), summary = document.querySelector(".message.assistant .tool-stack > summary"); host.scrollTop += summary.getBoundingClientRect().top - host.getBoundingClientRect().top + 160; host.dispatchEvent(new Event("scroll")); })(); true`
