@@ -314,6 +314,31 @@ function sweepInstallers(base = os.tmpdir()) {
   return removed;
 }
 
+// 下载更新时先写 `${file}.part-<pid>-<时间戳>-<随机>`，整份到了才改名。桥接在下载途中被强杀
+// （Ctrl+C、任务管理器、便携包自退）就把它留在了 更新/ 里——单份最大 300 MB，还会随换根一并拷到新处。
+// 下一次启动收一遍：只认本模块起的名字，且放过一天以上的，正在下的那一路不会被扫掉。
+const PART_ALIVE_MS = 24 * 60 * 60 * 1000;
+function sweepPartialPackages(dir, now = Date.now()) {
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of names) {
+    if (!name.includes(".part-")) continue;
+    const file = path.join(dir, name);
+    try {
+      if (fs.statSync(file).isDirectory()) continue;
+      if (now - fs.statSync(file).mtimeMs < PART_ALIVE_MS) continue;
+      fs.unlinkSync(file);
+      removed += 1;
+    } catch {}
+  }
+  return removed;
+}
+
 // 旧目录比当前版本低吗：只比数字三段，缺一段或认不出的都算「不低」（宁可不删）
 function olderVersion(value, current) {
   const older = versionParts(value),
@@ -368,6 +393,8 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
   // 上一回更新删不掉的旧程序目录：这一次启动时再收一遍
   sweepOldPrograms(findProgramDir(), version);
   const updateDir = () => path.join(storeRoot(), "更新");
+  // 上一回更新没下完的残件：这一次启动时收掉（放过一天以上的，正在下的那一路不受影响）
+  sweepPartialPackages(updateDir());
   const plan = body => {
     const wanted = releaseName(String(body?.version || "").trim());
     const file = path.join(updateDir(), wanted.name);
@@ -434,5 +461,6 @@ module.exports = {
   versionParts,
   sweepInstallers,
   sweepOldPrograms,
+  sweepPartialPackages,
   inside
 };

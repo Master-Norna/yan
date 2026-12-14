@@ -10,9 +10,9 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
 
-const { selectRelease, releaseName, programDirOf, sweepInstallers, sweepOldPrograms, downloadTo } = createRequire(import.meta.url)(
-  "../../server/update.js"
-);
+const { selectRelease, releaseName, programDirOf, sweepInstallers, sweepOldPrograms, sweepPartialPackages, downloadTo } = createRequire(
+  import.meta.url
+)("../../server/update.js");
 const { extractZip, swap, restore, retireBackup, stopLaunched, gone, waitStarted, portFree, waitPortFree } = createRequire(import.meta.url)(
   "../../server/update-runner.js"
 );
@@ -708,6 +708,26 @@ test("启动口令：读到即删，只认一次；没有、坏掉都当作没�
     assert.equal(takeLaunchToken(dir), "", "坏掉的不认");
     fs.writeFileSync(path.join(dir, ".yan-launch.json"), JSON.stringify({ token: 42 }));
     assert.equal(takeLaunchToken(dir), "", "不是字符串的不认");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("更新目录里下了一半的残件：放过一天以上的收掉，新的留着", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-part-"));
+  try {
+    const old = path.join(dir, "yan-1.10.0-win-x64.zip.part-42-abc123-deadbeef"),
+      fresh = path.join(dir, "yan-1.11.0-win-x64.zip.part-43-def456-cafebabe"),
+      whole = path.join(dir, "yan-1.9.0-win-x64.zip");
+    for (const file of [old, fresh, whole]) fs.writeFileSync(file, "x");
+    const day = 24 * 60 * 60 * 1000;
+    fs.utimesSync(old, new Date(Date.now() - 2 * day), new Date(Date.now() - 2 * day));
+    // 目录读不出来时照旧返回 0，不抛
+    assert.equal(sweepPartialPackages(path.join(dir, "没有这一层")), 0);
+    assert.equal(sweepPartialPackages(dir), 1);
+    assert.equal(fs.existsSync(old), false, "两天前的残件该收掉");
+    assert.equal(fs.existsSync(fresh), true, "刚建的那一路不能被扫掉");
+    assert.equal(fs.existsSync(whole), true, "下好的整包不动");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
