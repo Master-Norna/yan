@@ -197,24 +197,31 @@ async function reusablePackage(file, digest) {
     return 0;
   }
 }
-// 安装前再核一次：必须与下载时验过的那份摘要一致。旧版本下下来的包没有这份记录，
-// 就照下载那一路的逻辑再向发布信息取一次；取不到就不装——宁可不装，也不装一份不知来历的包。
+// 安装前再核一次：必须与发布信息里那一版应得的摘要一致。
+// 摘要以发布信息为准：下载时的记录与包放在同一处，能改包的人也能改那份记录，它只挡「意外损坏」这类事；
+// 取不到发布信息（离线）才退回这份记录——旧版本下下来的包本来也只有它。
 // 对不上就删包，页面重新下载即可。
-/** @param {string} file @param {{ refetch?: () => Promise<string> }} [options] */
+/** @param {string} file @param {{ refetch?: () => Promise<string> }} [options] @returns {Promise<{ bytes: number, digest: string }>} */
 async function verifyInstalledPackage(file, { refetch } = {}) {
-  let digest = "";
-  try {
-    digest = fs.readFileSync(digestRecord(file), "utf8").trim();
-  } catch {}
-  if (!/^[0-9a-f]{64}$/.test(digest)) {
-    if (typeof refetch !== "function") throw Error("更新包缺少下载时核对过的校验值，请重新下载");
-    digest = String((await refetch()) || "");
-    if (!/^[0-9a-f]{64}$/.test(digest)) throw Error("发布信息里没有这个更新包的校验值，请手动下载");
+  let digest = "",
+    refused = null;
+  if (typeof refetch === "function") {
+    try {
+      digest = String((await refetch()) || "");
+    } catch (error) {
+      refused = error; // 取不到发布信息（离线、限流）：下面退回下载时的记录
+    }
   }
+  if (!/^[0-9a-f]{64}$/.test(digest)) {
+    try {
+      digest = fs.readFileSync(digestRecord(file), "utf8").trim();
+    } catch {}
+  }
+  if (!/^[0-9a-f]{64}$/.test(digest)) throw refused || Error("更新包缺少下载时核对过的校验值，请重新下载");
   try {
     const bytes = await verifyPackage(file, { digest });
     rememberDigest(file, digest);
-    return bytes;
+    return { bytes, digest };
   } catch (error) {
     fs.rmSync(file, { force: true });
     fs.rmSync(digestRecord(file), { force: true });
@@ -301,18 +308,33 @@ async function spawnDetached(command, args, options) {
   if (failure) throw failure;
   return child;
 }
+// 把要装的包拷进执行器自己的目录，核这份拷贝：此后解包读的就是它，不再回去读存储根里那份。
+// 只把原路径写进参数的话，从核完到执行器打开它之间，那份包还能被换掉（见复审）
+async function stagePackage(zip, digest, dir) {
+  const staged = path.join(dir, "update.zip");
+  fs.copyFileSync(zip, staged);
+  if (/^[0-9a-f]{64}$/.test(String(digest || "")) && (await sha256Of(staged)) !== digest) {
+    fs.rmSync(staged, { force: true });
+    throw Error("更新包在安装前被改动");
+  }
+  return staged;
+}
 // 启动执行器：复制一份临时 Node（不占用将被替换的 node.exe），把执行器与参数写到同一临时目录。
-// 起不来（那份副本拷不过去、或 spawn 报错）就收掉临时目录、把错交出去，路由据此回 400 且不退出——
+// 更新包也先拷进这份私有目录，核过摘要再交给执行器解包：核的是哪一份，装的就是哪一份。
+// 只把原来的路径写进参数的话，从核完到执行器打开它之间，那份包还能被换掉（见复审）。
+// 起不来（副本拷不过去、或 spawn 报错）就收掉临时目录、把错交出去，路由据此回 400 且不退出——
 // 照旧回「正在退出并安装」再 exit 的话，应用消失、版本没变，也没有执行器去回滚。
-async function launchInstaller({ programDir, zip, version, target, log, port }, { runtime = process.execPath } = {}) {
+async function launchInstaller({ programDir, zip, digest, version, target, log, port }, { runtime = process.execPath } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "yan-update-"));
   try {
     const node = path.join(temp, process.platform === "win32" ? "node.exe" : "node");
     fs.copyFileSync(runtime, node);
     if (process.platform !== "win32") fs.chmodSync(node, 0o755);
     fs.copyFileSync(path.join(__dirname, "update-runner.js"), path.join(temp, "runner.js"));
+    // 拷进来、当场核这份拷贝：此后执行器读的就是它，不再回去读存储根里的原件
+    const staged = await stagePackage(zip, digest, temp);
     const params = path.join(temp, "params.json");
-    fs.writeFileSync(params, JSON.stringify({ pid: process.pid, port, programDir, zip, version, target, log }), "utf8");
+    fs.writeFileSync(params, JSON.stringify({ pid: process.pid, port, programDir, zip: staged, version, target, log }), "utf8");
     const child = await spawnDetached(node, [path.join(temp, "runner.js"), params], {
       cwd: temp,
       detached: true,
@@ -449,11 +471,12 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
         if (!programDir) throw Error("当前不是从便携包运行，请手动下载后替换");
         if (inside(storeRoot(), programDir)) throw Error("存储位置在程序目录里，不能自动替换");
         if (!fs.existsSync(file)) throw Error("更新包还没下载好");
-        // 下载与安装可能隔了几小时：装上之前，按下载时验过的同一份摘要再核一次
-        await verifyInstalledPackage(file, { refetch: () => releaseDigest(clean, name, url, requestSignal(res)) });
+        // 下载与安装可能隔了几小时：装上之前，照发布信息里那一版应得的摘要再核一次
+        const { digest } = await verifyInstalledPackage(file, { refetch: () => releaseDigest(clean, name, url, requestSignal(res)) });
         await launchInstaller({
           programDir,
           zip: file,
+          digest,
           version: clean,
           target,
           port,
@@ -474,6 +497,7 @@ module.exports = {
   takeLaunchToken,
   downloadTo,
   launchInstaller,
+  stagePackage,
   spawnDetached,
   verifyPackage,
   verifyInstalledPackage,

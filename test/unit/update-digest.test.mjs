@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-const { verifyPackage, reusablePackage, verifyInstalledPackage } = createRequire(import.meta.url)("../../server/update.js");
+const { verifyPackage, reusablePackage, verifyInstalledPackage, stagePackage } = createRequire(import.meta.url)("../../server/update.js");
 // verifyPackage 只看头 4 字节与摘要，不解析 ZIP，所以这里不必造一份真能解开的包
 const zipBytes = text => Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from(text, "utf8")]);
 const digestOf = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -41,7 +41,7 @@ test("安装前复核下载时验过的摘要：不符就删包，缺记录时�
     // 下载时记下的摘要对得上：放行
     fs.writeFileSync(file, bytes);
     fs.writeFileSync(`${file}.sha256`, `${good}\n`);
-    assert.equal(await verifyInstalledPackage(file), bytes.length);
+    assert.equal((await verifyInstalledPackage(file)).bytes, bytes.length);
     // 安装前被换过：拒装，包与记录一并删掉，让页面重新下载
     fs.writeFileSync(`${file}.sha256`, `${bad}\n`);
     await assert.rejects(() => verifyInstalledPackage(file), /校验值不符.*已删除/);
@@ -49,7 +49,7 @@ test("安装前复核下载时验过的摘要：不符就删包，缺记录时�
     assert.equal(fs.existsSync(`${file}.sha256`), false);
     // 旧版本下下来的包没有记录：照发布信息再取一次，取到就补记下来
     fs.writeFileSync(file, bytes);
-    assert.equal(await verifyInstalledPackage(file, { refetch: async () => good }), bytes.length);
+    assert.equal((await verifyInstalledPackage(file, { refetch: async () => good })).bytes, bytes.length);
     assert.equal(fs.readFileSync(`${file}.sha256`, "utf8").trim(), good);
     // 没有记录、也取不到：不装
     fs.rmSync(`${file}.sha256`);
@@ -77,5 +77,57 @@ test("缓存里那一份核得过才复用，核不过就删掉重下", async ()
     assert.equal(await reusablePackage(file, digest), 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// 复审：摘要以发布信息为准，下载时那份记录只在取不到发布信息（离线）时才作数——
+// 记录与包放在同一处，能改包的人也改得了它，它挡的是「意外损坏、被别的程序换掉」这一类
+test("安装前照发布信息复核：记录与发布方不符时以后者为准，离线才退回记录", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-digest-"));
+  try {
+    const file = path.join(dir, "包.zip"),
+      bytes = zipBytes('{"version":"1.4.13"}'),
+      good = digestOf(bytes);
+    fs.writeFileSync(file, bytes);
+    // 记录被人改过（或过时）：发布信息说这份包应得的是 good，就照 good 核，核过之后把记录改正
+    fs.writeFileSync(`${file}.sha256`, `${"0".repeat(64)}\n`);
+    assert.deepEqual(await verifyInstalledPackage(file, { refetch: async () => good }), { bytes: bytes.length, digest: good });
+    assert.equal(fs.readFileSync(`${file}.sha256`, "utf8").trim(), good);
+    // 离线：取不到发布信息才退回下载时的记录，照旧能装
+    fs.writeFileSync(`${file}.sha256`, `${good}\n`);
+    const offline = async () => {
+      throw Error("连不上 GitHub");
+    };
+    assert.equal((await verifyInstalledPackage(file, { refetch: offline })).bytes, bytes.length);
+    // 记录与包都对不上、又取不到发布信息：照旧拒装
+    fs.writeFileSync(`${file}.sha256`, `${"f".repeat(64)}\n`);
+    await assert.rejects(() => verifyInstalledPackage(file, { refetch: offline }), /校验值不符.*已删除/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// 复审：核过的那一份与执行器解包的那一份必须是同一份内容。只把原路径交给执行器，
+// 中间换掉文件就绕过了复核；现在先拷进执行器自己的私有目录，核这份拷贝，参数里写它的路径
+test("装的那一份是核过的那一份：先拷进执行器目录再核，源文件换了也不影响", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-stage-")),
+    temp = fs.mkdtempSync(path.join(os.tmpdir(), "yan-stage-run-"));
+  try {
+    const file = path.join(dir, "包.zip"),
+      bytes = zipBytes('{"version":"1.4.13"}'),
+      digest = digestOf(bytes);
+    fs.writeFileSync(file, bytes);
+    const staged = await stagePackage(file, digest, temp);
+    assert.equal(path.dirname(staged), temp, "拷贝落在执行器自己的目录里");
+    assert.deepEqual(fs.readFileSync(staged), bytes);
+    // 拷完再改原件：已经装到执行器目录里的那份不受影响
+    fs.writeFileSync(file, zipBytes("换掉了"));
+    assert.deepEqual(fs.readFileSync(staged), bytes);
+    // 拷进来的这一份与摘要不符：拒装，并把这份拷贝删掉
+    await assert.rejects(() => stagePackage(file, digest, temp), /安装前被改动/);
+    assert.equal(fs.existsSync(staged), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(temp, { recursive: true, force: true });
   }
 });
