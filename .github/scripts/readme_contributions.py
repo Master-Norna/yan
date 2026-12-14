@@ -32,9 +32,13 @@ EXCLUDE_PROJECT = "".join(f" -repo:{repo}" for repo in EXCLUDED_REPOS)
 CLA = re.compile(r"^(sign the cla|cla signature)", re.I)
 
 
-ATTEMPTS = 3
+ATTEMPTS = 4
 # A primary limit that resets later than this would outlast the job anyway.
 RETRY_WAIT_CAP = 120
+# Abuse detection answers with a bare 403: no retry-after, no exhausted primary
+# budget, just "wait a few minutes". Doubling from one second lands inside the
+# same window and burns every attempt, so start at a minute instead.
+SECONDARY_WAIT = 60
 
 
 def transient(code):
@@ -53,10 +57,10 @@ def describe(error):
     detail = " ".join((message or body).split())[:200]
     fields = " ".join(f"{name}={headers.get(name)!r}"
                       for name in ("retry-after", "x-ratelimit-remaining", "x-ratelimit-reset"))
-    return f"HTTP {error.code} {error.url}: {detail} ({fields})"
+    return f"HTTP {error.code} {error.url}: {detail} ({fields})", detail
 
 
-def retry_wait(error, attempt):
+def retry_wait(error, detail, attempt):
     """Seconds to wait before asking again, or None when it is not worth it."""
     headers = error.headers or {}
 
@@ -70,7 +74,11 @@ def retry_wait(error, attempt):
         if reset is not None:
             wait = max(0, reset - int(time.time())) + 1
     if wait is None:
-        wait = 2 ** attempt
+        # A 403 without either header is abuse detection rather than a spent
+        # budget: GitHub asks for minutes, so pace the retries to match.
+        refused = detail.lower().replace(" ", "")
+        throttled = error.code == 403 and ("ratelimit" in refused or not refused)
+        wait = min((SECONDARY_WAIT if throttled else 1) * 2 ** attempt, RETRY_WAIT_CAP)
     return wait if wait <= RETRY_WAIT_CAP else None
 
 
@@ -89,9 +97,9 @@ def api(path, **params):
             with urllib.request.urlopen(request, timeout=30) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
-            note = describe(error)
+            note, detail = describe(error)
             again = transient(error.code) and attempt + 1 < ATTEMPTS
-            wait = retry_wait(error, attempt) if again else None
+            wait = retry_wait(error, detail, attempt) if again else None
             if wait is None:
                 print(note, file=sys.stderr)
                 raise
