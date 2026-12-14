@@ -774,8 +774,8 @@ var YAN_EN = {
   "存储已迁至 {0}；{1}{2}{3}": "Storage moved to {0}; {1}{2}{3}",
   "；{0} 个文件正被占用未拷（如 {1}），可从旧处补拷":
     "; {0} {0|file was|files were} in use and not copied (e.g. {1}); copy them over from the old location",
-  "；{0} 个链接未随迁（如 {1}），需要时请在旧处重建":
-    "; {0} {0|link was|links were} not moved (e.g. {1}); recreate {0|it|them} under the old location if needed",
+  "；{0} 个链接未随迁（如 {1}）：它们仍留在旧处，需要时请在新位置按原样重建":
+    "; {0} {0|link was|links were} not moved (e.g. {1}): {0|it is|they are} still in the old location; recreate {0|it|them} in the new one if needed",
   "清空全部对话？": "Clear all chats?",
   "{0} 段对话将被移除，无法撤销；模型配置、个性化与卷宗将保留。":
     "{0} {0|chat|chats} will be removed. This can't be undone; models, personalization and Files are kept.",
