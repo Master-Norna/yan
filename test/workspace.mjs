@@ -1,5 +1,5 @@
 // 工作区：独立树、页签、预览、搜索、命令区与浏览器切换。
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { officeZipFixture } from "./helpers/office-zip.mjs";
 import { createRequire } from "node:module";
 const { readOffice } = createRequire(import.meta.url)("../server/work/office.js");
@@ -61,6 +61,8 @@ writeFileSync(`${ROOT}/空记录.tsv`, "姓名\t备注\n甲\n乙\t保留\n");
 writeFileSync(`${ROOT}/冲突.csv`, "甲,乙\n1,2\n");
 // 在别的页签上点它的保存朱点：冲突的这份不是当前页签，对照页也得出得来
 writeFileSync(`${ROOT}/旁签.csv`, "甲,乙\n1,2\n");
+// 编辑期间原件被外面删掉：保存回的是「原件已不在」，不是「被改过」
+writeFileSync(`${ROOT}/删掉.txt`, "要留住的字。\n");
 writeFileSync(
   `${ROOT}/笔记本.ipynb`,
   JSON.stringify(
@@ -1138,6 +1140,57 @@ check(
       `[...document.querySelectorAll("#fileViewerStage .file-viewer-table tbody td")].map(td => td.textContent.trim()).join(",") === "9,8"`
     )
   );
+
+  // 编辑期间原件被外面删掉：写回去会凭空造出一个人已经删掉的文件，对照两版也无从取回。
+  // 说的话要与此刻的事实对齐（「原件已不在」不是「被改过」），按钮只留走得通的那条路
+  await evalJs(`document.querySelector('[data-work-file$="/删掉.txt"]').click(); true`);
+  await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("要留住的字")`);
+  await evalJs(`document.querySelector("#stageWork [data-work-edit]").click(); true`);
+  await waitFor(`!!document.querySelector("#fileViewerStage .work-file-editor")`);
+  await evalJs(
+    `(() => { const box = document.querySelector("#fileViewerStage .work-file-editor"); box.value = "改过的字。\\n"; box.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`
+  );
+  unlinkSync(`${ROOT}/删掉.txt`);
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  check(
+    "原件已被删除时照实说，不报「已被修改」",
+    await evalJs(
+      `(() => { const title = document.querySelector("#confirmTitle")?.textContent || ""; const body = document.querySelector("#confirmBody")?.textContent || ""; return title.includes("不在") && !title.includes("已被修改") && body.includes("没") && !body.includes("已被修改"); })()`
+    ),
+    await evalJs(
+      `JSON.stringify([document.querySelector("#confirmTitle")?.textContent, document.querySelector("#confirmBody")?.textContent])`
+    )
+  );
+  check(
+    "只留走得通的那条路：复制草稿，不摊「对照两版」",
+    await evalJs(
+      `document.querySelector("#confirmOk").textContent === "复制草稿" && document.querySelector("#confirmCancel").textContent !== "对照两版"`
+    ),
+    await evalJs(`document.querySelector("#confirmCancel")?.textContent`)
+  );
+  check("没有凭白把删掉的文件写回来", !existsSync(`${ROOT}/删掉.txt`));
+  await evalJs(`document.querySelector("#confirmCancel").click(); true`);
+  await waitFor(`document.querySelector("#confirmModal").classList.contains("hidden")`);
+  check("点「留着草稿」后稿还在、朱点还在", await evalJs(`!!document.querySelector(".work-tab.on .work-dirty-dot")`));
+  await evalJs(
+    `(() => {
+       window.__copied = null;
+       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async text => { window.__copied = text; } } });
+       return true;
+     })()`
+  );
+  await evalJs(`document.querySelector("[data-work-save]").click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  await evalJs(`document.querySelector("#confirmOk").click(); true`);
+  await waitFor(`document.querySelector("#toast")?.textContent === "草稿已复制"`);
+  check("复制草稿把整份稿交了出去", await evalJs(`window.__copied === "改过的字。\\n"`), await evalJs(`JSON.stringify(window.__copied)`));
+  await evalJs(`delete navigator.clipboard; true`);
+  // 收干净：关掉这一张（稿弃掉），后面的用例从没有朱点的页签接着走
+  await evalJs(`document.querySelector(".work-tab.on [data-work-tab-close]").click(); true`);
+  await waitFor(`!document.querySelector("#confirmModal").classList.contains("hidden")`);
+  await evalJs(`document.querySelector("#confirmCancel").click(); true`);
+  await waitFor(`!document.querySelector(".work-tab.on")?.textContent.includes("删掉.txt")`);
 
   await evalJs(`document.querySelector('[data-work-file$="/笔记本.ipynb"]').click(); true`);
   await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("print(1)")`);

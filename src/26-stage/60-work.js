@@ -977,8 +977,25 @@ async function workLeaveDraft(tab) {
 }
 // 冲突（原件在编辑期间被改过）：保存照旧不放宽覆盖，但得给出口，不然稿在手里、新版看不见、也拿不走。
 // 两条路：并排对照磁盘上的新版，或把草稿复制走。两个都不是覆盖，原文件一个字节不动。
-/** @param {any} tab @param {any} draft */
-async function workStaleExit(tab, draft) {
+/** @param {any} tab @param {any} draft @param {{ missing?: boolean }} [data] */
+async function workStaleExit(tab, draft, data = {}) {
+  // 原件已经被外面删掉：这不是「被改过」。写回去会凭空造出一个人已经删掉的文件，对照两版也无从取回，
+  // 所以照实说，只留走得通的那条既有出路——把草稿复制走（办公文档的草稿是一组字段值，只能留在页签上）
+  if (data.missing) {
+    if (draft.office) {
+      toast(t("原文件已不在了，未写入；草稿还在这一页签上"));
+      return;
+    }
+    const keep = await askConfirm({
+      title: t("原文件已不在了"),
+      body: t("磁盘上找不到这一份，草稿没有写出去。可以先把草稿复制走。"),
+      ok: t("复制草稿"),
+      cancel: t("留着草稿"),
+      danger: false
+    });
+    if (keep === true) await copyAndSay(draft.text, { ok: t("草稿已复制"), fail: t("复制失败，草稿还在") });
+    return;
+  }
   if (draft.office) {
     // 办公文档的草稿是一组字段值，没法摊成两边对照的红绿；指一条能走到新版的路
     toast(t("原文件已被修改，未覆盖；草稿还在，关掉这一页签时选「放弃」再打开即载入新版"));
@@ -1084,7 +1101,8 @@ async function workSaveEditor(tab) {
     if (data.stale) {
       // 覆盖保护不动，但不能只报一句就把人关在死局里：稿在手里，既看不到磁盘上的新版，也带不走。
       // 给两条出路——对照两版，或把草稿复制走；点别处仍是接着改，稿不动。
-      await workStaleExit(tab, draft);
+      // 原件已经被外面删掉时说法与出路都不同（见 workStaleExit）
+      await workStaleExit(tab, draft, data);
       return;
     }
     if (typeof data.sig !== "string" || !data.sig) throw Error(t("保存失败"));
