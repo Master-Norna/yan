@@ -166,11 +166,14 @@ async function stageLaunchBrowser(server) {
 function stageNewTab() {
   workLeave();
   if (!stage.ws) return void stageLaunch();
-  // 真正的标签仍是空白页；游目在自己的画面上铺一张新页，画好就把光标交给它的搜索线
+  // 真正的标签仍是空白页；游目在自己的画面上铺一张新页，画好就把光标交给它的搜索线。
+  // 认领带上回执里的目标页：这一页若被判成「后台开的」而不跟过去，认领也不会被别的空白页消费掉
   stageNewPageClaimFocus();
-  void stageSend("Target.createTarget", { url: "about:blank" }).catch(() => {
-    stageNewPageClaimFocus(false);
-  });
+  void stageSend("Target.createTarget", { url: "about:blank" })
+    .then(result => stageNewPageClaimTarget(String(result?.targetId || "")))
+    .catch(() => {
+      stageNewPageClaimFocus(false);
+    });
 }
 // ---------- 收藏 ----------
 // 看台只转网页，浏览器自己的收藏栏看不到。读：桥接读它配置目录里那份（每回现读）；改：借浏览器自己的收藏页——那一页里调得到 chrome.bookmarks，

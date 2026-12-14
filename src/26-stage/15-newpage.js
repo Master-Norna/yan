@@ -286,9 +286,29 @@ const stageArtPages = new Map();
 let stageArtTab = "",
   stageArtPaintKey = "";
 // ＋ 开出来的新页：画好之后把光标交给它的搜索线，像地址栏一样等着输入；模型开页不抢焦点。
-let stageArtFocusNext = false;
+// 认领只对「由这一趟开出来的那一页」有效，且只在一小段时间内有效：建页回执可能被判成「后台开的」而不跟过去，
+// 认领就那样挂着，等下一次别的空白页一同步便把它消费掉，把人正在打的字抢走（见报告 13）。
+const STAGE_NEWPAGE_CLAIM_MS = 5000;
+/** @type {{ id: string, at: number } | null} */
+let stageArtFocusNext = null;
 function stageNewPageClaimFocus(on = true) {
-  stageArtFocusNext = !!on;
+  stageArtFocusNext = on ? { id: "", at: Date.now() } : null;
+}
+/** 建页回执带回目标页的 id：把这一笔认领绑到那一页上（回执比事件晚到时，认领可能已被消费，什么都不做） @param {string} id */
+function stageNewPageClaimTarget(id) {
+  if (stageArtFocusNext && !stageArtFocusNext.id && id) stageArtFocusNext.id = id;
+}
+/** 这一页要不要接光标：不是它那一页就不消费（那一页迟早会同步），过期即作废 @param {string} id */
+function stageNewPageTakeFocus(id, now = Date.now()) {
+  const claim = stageArtFocusNext;
+  if (!claim) return false;
+  if (now - claim.at >= STAGE_NEWPAGE_CLAIM_MS) {
+    stageArtFocusNext = null;
+    return false;
+  }
+  if (claim.id && claim.id !== id) return false;
+  stageArtFocusNext = null;
+  return true;
 }
 /** @param {string} id */
 function stageNewPageSync(id) {
@@ -308,10 +328,7 @@ function stageNewPageSync(id) {
   const input = /** @type {HTMLInputElement} */ ($("#stageNewQuery"));
   input.value = stageArtPages.get(id).query;
   stageArtResize();
-  if (stageArtFocusNext) {
-    stageArtFocusNext = false;
-    input.focus();
-  }
+  if (stageNewPageTakeFocus(id)) input.focus();
 }
 function stageArtResize() {
   if (!stageArtTab || !stageVisible() || document.hidden) return;
