@@ -24,11 +24,11 @@ function page(shared, disk, tag) {
     "syncConfigWithDisk",
     "saveConfigNow",
     "metaOf",
-    "readLocalStoreRecord",
-    "readConfigCache",
+    "hydrateStore",
+    // 只换掉 IndexedDB：hydrateStore 走到 openStateDb 就退回来，前面那一段启动赋值照常执行
     "reload: () => { store = loadStore(); }",
     "seed: savedAt => { metaHash = hashText(JSON.stringify(metaOf())); configBase = JSON.stringify(metaOf()); configBaseHash = hashText(configBase); configSyncedAt = savedAt; metaDirty = false; localStorage.setItem('yan-store-root', 'R'); localStorage.setItem('yan-config-base', JSON.stringify({ root: 'R', savedAt, meta: configBase })); writeMeta({ disk: false }); }",
-    "readCache: () => { const cache = readConfigCache(); metaCacheBase = cache.base; metaDirty = cache.dirty; metaCacheRecorded = cache.tagged; metaHash = cache.hash; metaBootText = cache.bootText; }",
+    "hydrate: () => hydrateStore()",
     "setTheme: value => { store.settings.theme = value; }",
     "setTrail: value => { store.settings.compactTrail = value; }",
     "markDirty: () => writeMeta({ disk: false })",
@@ -37,6 +37,7 @@ function page(shared, disk, tag) {
     `setup: (ls, disk, tag) => {
       localStorage = ls;
       bootstrap = { store: { root: "R" } };
+      openStateDb = async () => { throw Error("no IndexedDB"); };
       store.conversations = [];
       storeBridge = async () => ({ config: disk.value, savedAt: disk.savedAt });
       applyAppearance = refreshTrailAppearance = renderHeader = renderHistory = renderQuota = renderSettings = () => {};
@@ -69,7 +70,7 @@ test("开页慢的三页：别页已落盘的两笔改动不会被旧正文写�
   const late = page(shared, disk, tag);
   late.setup(shared, disk, tag);
   late.reload();
-  late.readCache();
+  await late.hydrate();
   assert.equal(late.settings().theme, "light");
   assert.equal(late.cache().tagged, true, JSON.stringify(late.cache()));
   assert.equal(late.cache().dirty, false, JSON.stringify(late.cache()));
@@ -117,7 +118,7 @@ test("本页在开页期间真改了配置：仍按三方合并写回，不误�
   const mine = page(shared, disk, tag);
   mine.setup(shared, disk, tag);
   mine.reload();
-  mine.readCache();
+  await mine.hydrate();
   mine.setTheme("dark");
   mine.markDirty();
   await mine.syncConfigWithDisk();
@@ -148,7 +149,7 @@ test("本页改过、别页又推进了基准：本页的编辑不丢，别页�
   const late = page(shared, disk, tag);
   late.setup(shared, disk, tag);
   late.reload();
-  late.readCache();
+  await late.hydrate();
   late.setTheme("dark");
   late.markDirty();
   assert.equal(late.cache().dirty, true, JSON.stringify(late.cache()));
