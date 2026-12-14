@@ -18,6 +18,7 @@ function currentBundler() {
   return bundler;
 }
 const { sendJson, stamp, hostMatchesPort, pipeToResponse } = require("./server/http.js");
+const { bridgeStale: checkStale } = require("./server/stale.js");
 const createIdleTracker = require("./server/lifecycle.js");
 const { openUrl, systemProxy } = require("./server/platform.js");
 const { hideFromTaskbar } = require("./server/taskbar.js");
@@ -130,13 +131,7 @@ const STARTED_AT = Date.now();
 // 执行器据此把自己人与占着同一端口的另一份言分开，不必拿版本与启动时刻去猜
 const LAUNCH_TOKEN = require("./server/update.js").takeLaunchToken(ROOT);
 function bridgeStale() {
-  const under = dir =>
-    fs
-      .readdirSync(dir, { withFileTypes: true })
-      .flatMap(entry => (entry.isDirectory() ? under(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
-  return [__filename, ...under(path.join(ROOT, "server"))]
-    .filter(file => file !== BUILD_FILE)
-    .some(file => fs.statSync(file).mtimeMs > STARTED_AT);
+  return checkStale({ file: __filename, dir: path.join(ROOT, "server"), startedAt: STARTED_AT, exclude: [BUILD_FILE] });
 }
 function handleBootstrap(req, res) {
   sendJson(res, 200, {
