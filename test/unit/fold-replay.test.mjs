@@ -243,3 +243,42 @@ test("撮要时按落定次序记下被盖住的步骤", () => {
   assert.ok(covered.includes("n1"), `撮要盖住了先递的补言，covered 该记下它：${JSON.stringify(covered)}`);
   assert.ok(!covered.includes("f1"), "撮要自己不算被它盖住的步骤");
 });
+
+test("自动撮要边界：保留轮与同坐标后续补言不被迟写的笔记盖掉", async () => {
+  const g = load(["coveredBefore"]);
+  const note = (id, value, atSeq) => ({ id, name: "user_note", status: "done", note: value, at: 1, atSeq });
+  const before = note("n1", "较早补言", 1),
+    firstKept = { id: "t1", name: "run_command", status: "done", at: 1, atSeq: 2 },
+    after = note("n2", "保留段补言", 3),
+    mark = { id: "f1", name: "fold", status: "done", note: NOTE, at: 1, atSeq: 4 };
+  const answer = { content: "甲", steps: [before, firstKept, after, mark] };
+  const covered = g.coveredBefore(answer.steps, mark, 1, firstKept);
+  assert.deepEqual(covered, ["n1"]);
+  mark.fold = { until: 1, covered, exactCoverage: true };
+  const all = (await f.answerForApi(answer, 24000)).map(text).join("\n");
+  assert.ok(!all.includes("较早补言"));
+  assert.match(all, /保留段补言/);
+  assert.ok(all.indexOf(NOTE) < all.indexOf("保留段补言"));
+});
+
+test("模型撮要：同批尚未见到的工具结果不记进 covered", () => {
+  const g = load(["foldByModel"]);
+  const fold = { id: "f1", name: "fold", status: "done", note: NOTE, at: 1, atSeq: 3 },
+    other = { id: "t1", name: "read_file", status: "done", at: 1, atSeq: 2 },
+    answer = { content: "甲", steps: [other, fold] },
+    history = [
+      { role: "user", content: "问" },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          { id: other.id, function: { name: other.name, arguments: "{}" } },
+          { id: fold.id, function: { name: fold.name, arguments: "{}" } }
+        ]
+      },
+      { role: "tool", tool_call_id: other.id, content: "同批结果" }
+    ];
+  g.foldByModel(history, { head: 1 }, answer.steps, answer);
+  assert.deepEqual(fold.fold.covered, []);
+  assert.equal(history.at(-1).content, "同批结果");
+});
