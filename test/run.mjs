@@ -2,7 +2,7 @@
 // 按 PASS / FAIL 行统计，非零退出或被信号终止但没写 FAIL 的子进程也算一败。
 // 用法：node test/run.mjs [文件名片段…]      例：node test/run.mjs memory side-notes
 import { spawn, spawnSync } from "node:child_process";
-import { connect, STAGE_DEBUG_PORT, PAGE } from "./lib.mjs";
+import { connect, BRIDGE_PORT, DEBUG_PORT, STAGE_DEBUG_PORT, PAGE, TMP } from "./lib.mjs";
 import { probeTestPort } from "./helpers/test-ports.mjs";
 import { inspectSpecResult } from "./helpers/spec-result.mjs";
 import { checkSyntax } from "./helpers/syntax-check.mjs";
@@ -11,11 +11,8 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)),
-  ROOT = path.join(HERE, ".."),
-  TMP = path.join(HERE, ".tmp");
-const BRIDGE_PORT = 8799,
-  SECURITY_PORT = 8797,
-  DEBUG_PORT = 9333;
+  ROOT = path.join(HERE, "..");
+const SECURITY_PORT = 8797;
 const only = process.argv.slice(2);
 // CI 的各分片在独立 runner 上执行；本地默认整套，仍可按文件名筛选。
 const shard = /^(\d+)\/(\d+)$/.exec(process.env.YAN_TEST_SHARD || "1/1"),
