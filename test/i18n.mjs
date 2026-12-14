@@ -1,6 +1,7 @@
 // 英文界面：检查译文表、页面语言、步骤文字，以及欢迎页、对话、模型菜单、卷宗和下列九个设置栏的漏翻。
 // 漏翻按可见文本及界面属性筛查，正文、路径、印章等不计；末尾另验切回中文和新浏览器沿用磁盘语言。
-import { connect, check, sleep, PAGE } from "./lib.mjs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { connect, check, sleep, PAGE, ARCHIVE } from "./lib.mjs";
 const { send, evalJs, waitFor, close } = await connect();
 await send("Page.navigate", { url: PAGE + "preview.html" });
 await sleep(600);
@@ -18,9 +19,10 @@ check(
   await evalJs(`!/[\\u4e00-\\u9fff]/.test(document.querySelector("#greeting").textContent)`)
 );
 // 看得见的字与 title / placeholder / aria-label：印章、正文、路径、语言选项不算
+const documentName = "资料.txt";
 const leftover = () =>
   evalJs(
-    `(() => { const out = new Set(); const skip = s => /^[\\u4e00-\\u9fff]$/.test(s) || /[\\\\/]|\\.yan|\\.tmp|\\.草稿/.test(s) || s === "中文" || /先算一下|下载/.test(s); const seen = el => el && !el.closest(".hidden, [hidden], script, style, .markdown, .message.user, .history-item, .chat-title, .tool-title, .tool-meta") && getComputedStyle(el).display !== "none"; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) { const s = n.nodeValue.trim(); if (/[\\u4e00-\\u9fff]/.test(s) && !skip(s) && seen(n.parentElement)) out.add(s); } for (const el of document.querySelectorAll("[title],[placeholder],[aria-label]")) { if (el.closest(".markdown, .history-item, .tool-step")) continue; for (const a of ["title", "placeholder", "aria-label"]) { const v = el.getAttribute(a); if (v && /[\\u4e00-\\u9fff]/.test(v) && !skip(v)) out.add(a + ": " + v); } } return [...out]; })()`
+    `(() => { const out = new Set(); const skip = s => /^[\\u4e00-\\u9fff]$/.test(s) || /[\\\\/]|\\.yan|\\.tmp|\\.草稿/.test(s) || s === "中文" || s === ${JSON.stringify(documentName)} || /先算一下|下载/.test(s); const seen = el => el && !el.closest(".hidden, [hidden], script, style, .markdown, .message.user, .history-item, .chat-title, .tool-title, .tool-meta") && getComputedStyle(el).display !== "none"; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) { const s = n.nodeValue.trim(); if (/[\\u4e00-\\u9fff]/.test(s) && !skip(s) && seen(n.parentElement)) out.add(s); } for (const el of document.querySelectorAll("[title],[placeholder],[aria-label]")) { if (el.closest(".markdown, .history-item, .tool-step")) continue; for (const a of ["title", "placeholder", "aria-label"]) { const v = el.getAttribute(a); if (v && /[\\u4e00-\\u9fff]/.test(v) && !skip(v)) out.add(a + ": " + v); } } return [...out]; })()`
   );
 const clean = async label => {
   const found = await leftover();
@@ -58,11 +60,92 @@ await sleep(250);
 await clean("model menu");
 await evalJs(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); true`);
 await sleep(150);
+const scratch = `${ARCHIVE}/.草稿/i18n`;
+mkdirSync(scratch, { recursive: true });
+writeFileSync(`${scratch}/intermediate.txt`, "scratch");
+writeFileSync(`${ARCHIVE}/${documentName}`, "final output");
 await evalJs(`document.querySelector("#openLibrary").click(); true`);
-await sleep(400);
+await waitFor(`!!document.querySelector("#libraryCleanScratch")`);
 await clean("files");
-await evalJs(`document.querySelector("#openLibrary").click(); true`);
-await sleep(150);
+const modalOpen = `!document.querySelector("#confirmModal").classList.contains("hidden")`;
+const confirmText = () => evalJs(`["Title", "Body", "Ok", "Cancel"].map(part => document.querySelector("#confirm" + part).textContent)`);
+const click = selector => evalJs(`document.querySelector(${JSON.stringify(selector)}).click(); true`);
+await click("#libraryCleanScratch");
+await waitFor(modalOpen);
+const cleanup = await confirmText();
+check(
+  "scratch cleanup confirmation is entirely English",
+  JSON.stringify(cleanup) ===
+    JSON.stringify([
+      "Clean up all scratch files?",
+      "Scripts and intermediate files the model left in Files will be deleted. Final outputs are not affected.",
+      "Clean up",
+      "Cancel"
+    ]),
+  JSON.stringify(cleanup)
+);
+await click("#confirmCancel");
+await waitFor(`!(${modalOpen})`);
+// 用桥接真实的租约拦住清理；不删除夹具，也不靠模拟提示的内容。
+const lease = ids =>
+  evalJs(
+    `fetch("/api/chats/lease", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ owner: "i18n-scratch", ids: ${JSON.stringify(ids)} }) }).then(r => r.ok)`
+  );
+check("scratch cleanup fixture can hold a busy lease", await lease(["i18n-scratch"]));
+try {
+  await click("#libraryCleanScratch");
+  await waitFor(modalOpen);
+  await click("#confirmOk");
+  await waitFor(
+    `!document.querySelector("#toast").classList.contains("hidden") && document.querySelector("#toast").textContent.startsWith("Cleanup failed:")`
+  );
+  const blocked = await evalJs(`document.querySelector("#toast").textContent`);
+  check(
+    "scratch cleanup explains why it is blocked in English",
+    blocked === "Cleanup failed: A chat or background command is still running. Try again when it finishes.",
+    blocked
+  );
+  check("blocked cleanup leaves scratch and final output intact", existsSync(scratch) && existsSync(`${ARCHIVE}/${documentName}`));
+} finally {
+  await lease([]);
+}
+await waitFor(`!(${modalOpen})`);
+await click(`[data-library-disk="${documentName}"] [data-library-action="remove"]`);
+await waitFor(modalOpen);
+const removal = await confirmText();
+check(
+  "file deletion is in English and preserves the original filename",
+  JSON.stringify(removal) ===
+    JSON.stringify(["Delete this file?", `"${documentName}" will be deleted from disk. This can't be undone.`, "Delete", "Cancel"]),
+  JSON.stringify(removal)
+);
+await click("#confirmCancel");
+await waitFor(`!(${modalOpen})`);
+check("canceling file deletion leaves the file intact", existsSync(`${ARCHIVE}/${documentName}`));
+await waitFor(`document.querySelector("#toast").classList.contains("hidden")`);
+await click("#openLibrary");
+// 真实的文档打开失败也要先换桥接的原因，再拼英文提示。
+const brokenDocument = "broken.docx";
+writeFileSync(`${ARCHIVE}/${brokenDocument}`, "not an Office archive");
+await waitFor(`!document.querySelector("#stagePin").classList.contains("hidden")`);
+await click("#stagePin");
+await click("#stageWorkBtn");
+const documentRow = `[data-work-file$="/${brokenDocument}"]`;
+await waitFor(`!!document.querySelector(${JSON.stringify(documentRow)})`);
+await click(documentRow);
+await waitFor(`!!document.querySelector("#stageWork [data-work-edit]")`);
+await click("#stageWork [data-work-edit]");
+await waitFor(
+  `!document.querySelector("#toast").classList.contains("hidden") && document.querySelector("#toast").textContent.startsWith("Open failed:")`
+);
+const officeError = await evalJs(`document.querySelector("#toast").textContent`);
+check(
+  "an Office document editing error is entirely English",
+  officeError === "Open failed: This document's archive structure can't be edited",
+  officeError
+);
+await click("#stageClose");
+await waitFor(`document.querySelector("#toast").classList.contains("hidden")`);
 await evalJs(`document.querySelector("#openSettings").click(); true`);
 await sleep(300);
 for (const tab of ["general", "appearance", "models", "presets", "tools", "env", "mcp", "stage", "memory"]) {
