@@ -114,7 +114,19 @@ function answerParts(message, budget = inlineTextBudget()) {
     base = Math.min(content.length, Math.max(0, Number(step.fold?.until ?? step.at) || 0));
     covered = Array.isArray(step.fold?.covered) ? new Set(step.fold.covered) : null;
   }
-  const dropped = step => !!foldStep && step !== foldStep && (covered ? covered.has(step.id) : (Number(step.at) || 0) < base);
+  // 新笔记记录了实际被裁掉的步骤；自动撮要标记的落点不是保留段的起点，不能用它推断边界。
+  // 旧笔记继续兼容：三个口径取并集：位置在替代范围之前的，已经随那一段写进笔记；covered 里的（工具调用、旧笔记、撮要当时认下的补言与回报）
+  // 即使偏移记在不同尺度上也照丢；恰落在边界上的，按落定先后判——先于这次撮要的不再出场，之后递上的照旧留着。
+  // 补言与回报在 history 里没有 tool_call id：只按 covered 会把早先存档里的它们漏掉，只按偏移又分不出边界上那两步的先后，
+  // 于是同一句「不用了，我来」在笔记之后又递一次（见报告 01 与其复审）
+  const atSeq = new Map(steps.map((step, index) => [step, Number.isFinite(Number(step.atSeq)) ? Number(step.atSeq) : index])),
+    seqOf = step => atSeq.get(step) ?? 0,
+    dropped = step =>
+      !!foldStep &&
+      step !== foldStep &&
+      (covered?.has(step.id) ||
+        (!foldStep.fold?.exactCoverage &&
+          ((Number(step.at) || 0) < base || ((Number(step.at) || 0) === base && seqOf(step) < seqOf(foldStep)))));
   /** @type {AnswerPart[]} */
   const parts = [];
   let from = 0;

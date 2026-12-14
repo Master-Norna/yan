@@ -259,6 +259,26 @@ function dropFoldMark(target, step) {
   target.steps = target.steps.filter(s => s !== step);
   if (!target.steps.length) delete target.steps;
 }
+// 撮要替掉的那几步按落定次序认：正文偏移在边界之前的都已写进笔记；恰在边界上的，只有先于这次撮要落定的才算。
+// 只看偏移会漏掉「同一处偏移上先递补言、后调 fold」——补言既进了笔记，重装时又被当成刚到的吩咐递一遍（见报告 01 复审）。
+// 记为步骤身份而不是只记偏移：将来比对的口径再变，认的仍是「当时确实盖住了哪几步」
+function coveredBefore(steps, foldStep, until, cutStep = foldStep, keptIds = new Set()) {
+  const boundary = Number(until) || 0,
+    seq = (step, index) => (Number.isFinite(Number(step?.atSeq)) ? Number(step.atSeq) : index),
+    cutSeq = cutStep ? seq(cutStep, steps.indexOf(cutStep)) : -Infinity;
+  return steps
+    .map((step, index) => ({ step, index }))
+    .filter(({ step, index }) => {
+      if (!step || step === foldStep || keptIds.has(step.id)) return false;
+      // 还在排队、尚未递上的那一步（补言刚进来、模型随后调了 fold）：它没落定，不能算被盖住——
+      // 递上时它会重记一次偏移与次序，那时再按它自己的位置排
+      if (step.status === "running") return false;
+      const at = Number(step.at) || 0;
+      return at < boundary || (at === boundary && seq(step, index) < cutSeq);
+    })
+    .map(({ step }) => step.id)
+    .filter(Boolean);
+}
 // 被撮的往来有多少字：说的话、工具结果与调用参数
 const regionChars = region =>
   region.reduce(
@@ -318,14 +338,20 @@ async function keepInWindow(profile, history, signal, overrides, { overflow = fa
   // 更早的步骤、连同先前几份笔记与被它们盖掉的步骤，都随这一段退场
   const keptMsg = history[cut],
     keepStep = keptMsg?.tool_calls?.[0]?.id ? target?.steps?.find(s => s.id === keptMsg.tool_calls[0].id) : null,
-    priorFolds = (target?.steps || []).filter(s => s.name === "fold" && s.note),
-    covered = [...region.flatMap(m => (m.tool_calls || []).map(c => c.id)), ...priorFolds.flatMap(s => [s.id, ...(s.fold?.covered || [])])],
     until = keepStep
       ? Math.max(0, (Number(keepStep.at) || 0) - plainContent(keptMsg.content).length)
       : target
         ? String(target.content || "").length
         : undefined;
-  const mark = foldMark(target, { steps: region.filter(m => m.role === "tool").length, from: regionChars(region), until, covered });
+  // 先把这一步立起来，才好按「它与各步落定的先后」认出被它盖住的那几步（见 coveredBefore）
+  const mark = foldMark(target, { steps: region.filter(m => m.role === "tool").length, from: regionChars(region), until }),
+    priorFolds = (target?.steps || []).filter(s => s.name === "fold" && s.note && s !== mark),
+    covered = [
+      ...region.flatMap(m => (m.tool_calls || []).map(c => c.id)),
+      ...coveredBefore(target?.steps || [], mark, until, keptMsg ? keepStep : mark),
+      ...priorFolds.flatMap(s => [s.id, ...(s.fold?.covered || [])])
+    ];
+  if (mark) Object.assign(mark.fold, { covered, exactCoverage: true });
   overrides.onFold?.(true);
   try {
     const note = await summarize(
@@ -374,9 +400,21 @@ function foldByModel(history, overrides, steps, target = null) {
     region = history.slice(head, at),
     // 笔记替掉的步骤与它接回正文的位置（见 00-history.js 的 answerParts）：此前写下的正文、工具结果与先前的笔记都随它退场
     priorFolds = (target?.steps || []).filter(s => s !== step && s.name === "fold" && s.note),
-    covered = [...region.flatMap(m => (m.tool_calls || []).map(c => c.id)), ...priorFolds.flatMap(s => [s.id, ...(s.fold?.covered || [])])],
-    until = Number(step.at) || 0;
-  step.fold = { steps: region.filter(m => m.role === "tool").length, from: regionChars(region), to: step.note.length, until, covered };
+    until = Number(step.at) || 0,
+    // 补言与回报没有 tool_call id，靠「落定在边界之前」认：同一处偏移上先递的话也一并退场（见 coveredBefore）
+    covered = [
+      ...region.flatMap(m => (m.tool_calls || []).map(c => c.id)),
+      ...coveredBefore(target?.steps || steps, step, until, step, new Set(others.map(c => c.id))),
+      ...priorFolds.flatMap(s => [s.id, ...(s.fold?.covered || [])])
+    ];
+  step.fold = {
+    steps: region.filter(m => m.role === "tool").length,
+    from: regionChars(region),
+    to: step.note.length,
+    until,
+    covered,
+    exactCoverage: true
+  };
   history.splice(head, history.length - head, ...noteMessages(step.note), ...kept);
   invalidateRequestSize(overrides, head);
   overrides.folds = (overrides.folds || 0) + 1;
