@@ -13,8 +13,8 @@ const { pipeline } = require("node:stream/promises");
 const { jsonRoute, requestSignal, onResponseSettled } = require("./http.js");
 const { fetchPublicResponse } = require("./web.js");
 
-const RELEASES = "https://github.com/Master-Norna/yan/releases";
-const API = "https://api.github.com/repos/Master-Norna/yan/releases";
+const RELEASES = "https://github.com/yan-systems/yan/releases";
+const API = "https://api.github.com/repos/yan-systems/yan/releases";
 const LATEST = `${API}/latest`;
 const MAX_ZIP = 300 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT = 15 * 60 * 1000;

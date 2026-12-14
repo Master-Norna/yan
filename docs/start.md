@@ -31,7 +31,7 @@ macOS 上双击 `start.command`，用时保持它打开的终端窗口。从源�
 
 ## macOS 便携包
 
-在 [Releases](https://github.com/Master-Norna/yan/releases/latest) 下载 `yan-<版本>-mac-arm64.zip`，解压得到「言」文件夹，双击里面的 `start.command`。桥接用包内的官方 Node（含 npm），并把自带 Node 的目录接在 PATH 末尾，供指令使用，不抢系统已有的工具。包里不带 Python 或 ffmpeg；有需要可另装，由「设置 → 环境」探测。没有 Intel 版便携包。对话、卷宗与配置也沿用当前存储位置。
+在 [Releases](https://github.com/yan-systems/yan/releases/latest) 下载 `yan-<版本>-mac-arm64.zip`，解压得到「言」文件夹，双击里面的 `start.command`。桥接用包内的官方 Node（含 npm），并把自带 Node 的目录接在 PATH 末尾，供指令使用，不抢系统已有的工具。包里不带 Python 或 ffmpeg；有需要可另装，由「设置 → 环境」探测。没有 Intel 版便携包。对话、卷宗与配置也沿用当前存储位置。
 
 这个包未另做签名或公证。较新的 macOS 若在首次双击时拦下，确认文件来自官方 Releases 且未被篡改后，可到「系统设置 → 隐私与安全性」点「仍要打开」（Open Anyway），再确认打开。只为这个文件放行，不必关闭系统防护。见 [Apple 的说明](https://support.apple.com/zh-cn/102445)。
 

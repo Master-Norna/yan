@@ -2,9 +2,9 @@
 // 打包时把目标不在包内的相对链接换成 GitHub 上的地址（图片走 raw），包内确实存在的（README 互链、LICENSE）照留。
 // Markdown 的链接与图片之外，README 里还用 HTML 写徽标与题头：<a href> 是文档页，<img>/<source> 的 src、srcset 是图，
 // 都要一起换——只认 Markdown 的写法时，包内那几处 HTML 链接仍然断着。
-const GITHUB = "https://github.com/Master-Norna/yan";
+const GITHUB = "https://github.com/yan-systems/yan";
 const BLOB = `${GITHUB}/blob/main/`;
-const RAW = `https://raw.githubusercontent.com/Master-Norna/yan/main/`;
+const RAW = `https://raw.githubusercontent.com/yan-systems/yan/main/`;
 
 /**
  * @param {string} text

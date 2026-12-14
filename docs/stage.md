@@ -8,7 +8,7 @@
 
 浏览器不在 MCP 里接，在 设置 → 游目 里配：打开「游目」，在 Edge、Chrome 和「自带内核」中选一个，「驱动」那行点「安装」。言自己起一个 Playwright 的 MCP 服务，名叫「游目」，不列在 MCP 那一栏里；预设里照样可挑。
 
-**macOS 上建议游目选「自带内核」**。在 Apple 芯片的 Mac 上，[端到端测试里无头 Edge 不产生渲染帧，同环境的 Chrome 正常](https://github.com/Master-Norna/yan/pull/109)；这个结论不涉及普通 Edge 窗口。自动检索和翻网页的无头兜底与游目分开，仍优先用本机 Edge；选「自带内核」不会改变这一路。
+**macOS 上建议游目选「自带内核」**。在 Apple 芯片的 Mac 上，[端到端测试里无头 Edge 不产生渲染帧，同环境的 Chrome 正常](https://github.com/yan-systems/yan/pull/109)；这个结论不涉及普通 Edge 窗口。自动检索和翻网页的无头兜底与游目分开，仍优先用本机 Edge；选「自带内核」不会改变这一路。
 
 家当都在存储根的「游目」目录：
 

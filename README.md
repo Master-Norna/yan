@@ -9,7 +9,7 @@
 <p>清简为骨，纸墨为意。</p>
 
 <a href="LICENSE"><img src="assets/readme/license.svg" alt="Apache-2.0"></a>
-<a href="https://github.com/Master-Norna/yan/releases/latest"><img src="assets/readme/platform.svg" alt="Windows · macOS"></a>
+<a href="https://github.com/yan-systems/yan/releases/latest"><img src="assets/readme/platform.svg" alt="Windows · macOS"></a>
 <a href="docs/models.md"><img src="assets/readme/local.svg" alt="自选模型"></a>
 <a href="https://github.com/topics/javascript"><img src="assets/readme/tag-language.svg" alt="language: JavaScript"></a>
 <a href="https://github.com/topics/nodejs"><img src="assets/readme/tag-runtime.svg" alt="runtime: Node.js 22.2+"></a><br>
@@ -20,9 +20,9 @@
 <a href="https://github.com/topics/mcp"><img src="assets/readme/tag-tools.svg" alt="tools: MCP · Skills"></a>
 <a href="https://github.com/topics/openai-compatible"><img src="assets/readme/tag-api.svg" alt="API: OpenAI-compatible"></a>
 <a href="https://github.com/topics/rsi"><img src="assets/readme/tag-rsi.svg" alt="research: RSI"></a>
-<img src="https://raw.githubusercontent.com/Master-Norna/yan/readme-contributions/assets/readme/downloads.svg" alt="累计下载与 Clone 次数" height="22">
+<img src="https://raw.githubusercontent.com/yan-systems/yan/readme-contributions/assets/readme/downloads.svg" alt="累计下载与 Clone 次数" height="22">
 
-[下载](https://github.com/Master-Norna/yan/releases/latest) · [文档](docs/README.md) · [English](README.en.md)
+[下载](https://github.com/yan-systems/yan/releases/latest) · [文档](docs/README.md) · [English](README.en.md)
 
 </div>
 
@@ -96,9 +96,9 @@
 
 ## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-start.svg"><img src="assets/readme/seal-start.gif" width="56" height="56" align="middle" alt=""></picture> 开始使用
 
-**Windows**：到 [Releases](https://github.com/Master-Norna/yan/releases/latest) 下载 `yan-<版本>-win-x64.zip`，解开后双击 `言.exe`。头一回若提示「已保护你的电脑」，点「更多信息 → 仍要运行」（`言.exe` 未签名）。
+**Windows**：到 [Releases](https://github.com/yan-systems/yan/releases/latest) 下载 `yan-<版本>-win-x64.zip`，解开后双击 `言.exe`。头一回若提示「已保护你的电脑」，点「更多信息 → 仍要运行」（`言.exe` 未签名）。
 
-**macOS（Apple 芯片）**：到 [Releases](https://github.com/Master-Norna/yan/releases/latest) 下载 `yan-<版本>-mac-arm64.zip`，解压后双击「言」文件夹里的 `start.command`。包里自带 Node；若首次打开被系统拦下，见[启动与运行](docs/start.md#macos-便携包)。
+**macOS（Apple 芯片）**：到 [Releases](https://github.com/yan-systems/yan/releases/latest) 下载 `yan-<版本>-mac-arm64.zip`，解压后双击「言」文件夹里的 `start.command`。包里自带 Node；若首次打开被系统拦下，见[启动与运行](docs/start.md#macos-便携包)。
 
 **从源码**：装好 Node.js 22.2 或更高版本，双击 `start.cmd`（macOS 用 `start.command`），或运行：
 
@@ -125,5 +125,5 @@ npm start
 言在真实的开源协作中持续成长。以下为言参与的贡献。
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Master-Norna/yan/readme-contributions/assets/readme/contributions.svg" alt="开源贡献" width="100%">
+  <img src="https://raw.githubusercontent.com/yan-systems/yan/readme-contributions/assets/readme/contributions.svg" alt="开源贡献" width="100%">
 </p>

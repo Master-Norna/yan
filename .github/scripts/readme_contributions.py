@@ -16,7 +16,7 @@ import urllib.request
 AGENT_ACCOUNT = "Agent-Yan"
 # The project, its agent profile and Tianlai are not showcased upstream work.
 # The maintainer is not an attribution identity; other authors remain eligible.
-EXCLUDED_REPOS = ("Master-Norna/yan", "Agent-Yan/Agent-Yan", "Master-Norna/tianlai")
+EXCLUDED_REPOS = ("yan-systems/yan", "Agent-Yan/Agent-Yan", "Master-Norna/tianlai")
 INTERNAL_REPOS = {repo.lower() for repo in EXCLUDED_REPOS}
 DEST = pathlib.Path("assets/readme")
 SVG_HEAD = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 850 326\" role=\"img\" aria-label=\"Upstream contributions\"><style>.card{fill:#fcfbf9;stroke:#e4ded4}.project{fill:#49433d;font:600 13px Arial,sans-serif}.num{fill:#978576;font:11px Arial,sans-serif}.prtitle{fill:#48443e;font:12px Arial,sans-serif}.owner{fill:#978576;font:10px Arial,sans-serif}.fade{stop-color:#fff}.still{display:none}@media(prefers-color-scheme:dark){.card{fill:#1c2025;stroke:#383d45}.project{fill:#e5e0d9}.num,.owner{fill:#bba191}.prtitle{fill:#c7c8c9}.fade{stop-color:#0d1117}}@media(prefers-reduced-motion:reduce){.moving{display:none}.still{display:inline}}</style><defs><clipPath id=\"window\"><rect width=\"850\" height=\"326\"/></clipPath><linearGradient id=\"left\"><stop class=\"fade\" offset=\"0\" stop-opacity=\"1\"/><stop class=\"fade\" offset=\"1\" stop-opacity=\"0\"/></linearGradient><linearGradient id=\"right\"><stop class=\"fade\" offset=\"0\" stop-opacity=\"0\"/><stop class=\"fade\" offset=\"1\" stop-opacity=\"1\"/></linearGradient>"

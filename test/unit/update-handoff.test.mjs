@@ -27,7 +27,7 @@ function load(t) {
     asset = {
       name,
       state: "uploaded",
-      browser_download_url: "https://github.com/Master-Norna/yan/releases/download/v1.4.21/" + name,
+      browser_download_url: "https://github.com/yan-systems/yan/releases/download/v1.4.21/" + name,
       digest: "sha256:" + digest
     };
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));

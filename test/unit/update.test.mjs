@@ -17,7 +17,7 @@ const { extractZip, swap, restore, retireBackup, stopLaunched, gone, waitStarted
   "../../server/update-runner.js"
 );
 const name = "yan-1.10.0-win-x64.zip";
-const url = "https://github.com/Master-Norna/yan/releases/download/v1.10.0/" + name;
+const url = "https://github.com/yan-systems/yan/releases/download/v1.10.0/" + name;
 const release = {
   tag_name: "v1.10.0",
   draft: false,
@@ -48,7 +48,7 @@ test("更新只取当前平台正式 ZIP，不取源码、其他平台或任意�
     "unavailable"
   );
   const macName = "yan-1.10.0-mac-arm64.zip",
-    macUrl = "https://github.com/Master-Norna/yan/releases/download/v1.10.0/" + macName;
+    macUrl = "https://github.com/yan-systems/yan/releases/download/v1.10.0/" + macName;
   assert.equal(
     selectRelease("1.9.9", { ...release, assets: [{ name: macName, state: "uploaded", browser_download_url: macUrl }] }, "darwin", "arm64")
       .url,
@@ -61,7 +61,7 @@ test("包名与下载地址只照版本与平台拼，不认别的写法", () =>
     version: "1.4.13",
     target: "win-x64",
     name: "yan-1.4.13-win-x64.zip",
-    url: "https://github.com/Master-Norna/yan/releases/download/v1.4.13/yan-1.4.13-win-x64.zip"
+    url: "https://github.com/yan-systems/yan/releases/download/v1.4.13/yan-1.4.13-win-x64.zip"
   });
   assert.throws(() => releaseName("1.4", "win32", "x64"));
   assert.throws(() => releaseName("1.4.13", "linux", "x64"));
