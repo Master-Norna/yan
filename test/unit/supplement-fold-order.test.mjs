@@ -114,3 +114,14 @@ test("旧存盘没有 atSeq：新递的补言仍排在先落定的步骤之后",
     all = parts.map(text).join("\n");
   assert.ok(all.indexOf("先到的补言") < all.indexOf("新补的一句"), `先落定的应先出场，实际是：${all}`);
 });
+
+// 旧存盘里 atSeq 也可能显式写成 null（JSON 存得下）：Number(null) 是 0，若按「能转数字就用」，
+// 这一步会被当成最先落定的。缺失、显式空值与非数字都算没写，排序与撮要覆盖判同一口径
+test("stepSeq：缺失、显式空值与非数字退回下标，显式值照用", () => {
+  const g = load(["stepSeq"]);
+  assert.equal(g.stepSeq({}, 3), 3);
+  assert.equal(g.stepSeq({ atSeq: null }, 3), 3);
+  assert.equal(g.stepSeq({ atSeq: Number.NaN }, 3), 3);
+  assert.equal(g.stepSeq({ atSeq: "2" }, 3), 2);
+  assert.equal(g.stepSeq({ atSeq: 0 }, 3), 0);
+});

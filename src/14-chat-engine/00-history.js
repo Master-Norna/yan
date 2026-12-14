@@ -96,17 +96,18 @@ function attachmentTokens(file, latest, budget) {
 // 笔记之前的正文与被它盖住的步骤不再带一遍，旧笔记也随被覆盖的那一段退场——当场看到的就是这样，往后重装也要一样；
 // 笔记没盖住的补言、回报与工具结果照原位留着。
 // 这一处判定同时给右下角的上下文计数用（见 18-outline.js 的 contextEstimate）：重装送出多少，读数就该是多少。
+// 只给判定，不给步骤次序：角标每次输入都走这里，真正重装时才需要排（见 answerParts）
 /** @param {{ content?: string, steps?: Step[] }} message */
 function foldWindow(message) {
   const content = String(message.content || ""),
     steps = message.steps || [];
   let foldStep = null,
-    base = 0,
+    replayFrom = 0,
     covered = null;
   for (const step of steps) {
     if (step.name !== "fold" || step.status !== "done" || !step.note) continue;
     foldStep = step;
-    base = Math.min(content.length, Math.max(0, Number(step.fold?.until ?? step.at) || 0));
+    replayFrom = Math.min(content.length, Math.max(0, Number(step.fold?.until ?? step.at) || 0));
     covered = Array.isArray(step.fold?.covered) ? new Set(step.fold.covered) : null;
   }
   // 新笔记记录了实际被裁掉的步骤；自动撮要标记的落点不是保留段的起点，不能用它推断边界。
@@ -114,34 +115,37 @@ function foldWindow(message) {
   // 即使偏移记在不同尺度上也照丢；恰落在边界上的，按落定先后判——先于这次撮要的不再出场，之后递上的照旧留着。
   // 补言与回报在 history 里没有 tool_call id：只按 covered 会把早先存档里的它们漏掉，只按偏移又分不出边界上那两步的先后，
   // 于是同一句「不用了，我来」在笔记之后又递一次（见报告 01 与其复审）
-  const atSeq = new Map(steps.map((step, index) => [step, Number.isFinite(Number(step.atSeq)) ? Number(step.atSeq) : index])),
-    seqOf = step => atSeq.get(step) ?? 0,
+  const seq = new Map(steps.map((step, index) => [step, stepSeq(step, index)])),
+    seqOf = step => seq.get(step) ?? 0,
     dropped = step =>
       !!foldStep &&
       step !== foldStep &&
       (covered?.has(step.id) ||
         (!foldStep.fold?.exactCoverage &&
-          ((Number(step.at) || 0) < base || ((Number(step.at) || 0) === base && seqOf(step) < seqOf(foldStep))))),
-    // 同一处正文偏移上可以先后落两步（拟调用期间进来的补言，递上时恰逢撮要）：按步骤落定的次序排，
-    // 才是模型当时读到的先后。只看数组里排队的位置，会把后递上的补言排到笔记前面去
-    order = steps
-      .map((step, index) => ({ step, index }))
-      .sort((a, b) => (Number(a.step.at) || 0) - (Number(b.step.at) || 0) || (a.step.atSeq ?? a.index) - (b.step.atSeq ?? b.index))
-      .map(item => item.step);
-  return { content, steps, foldStep, base, covered, dropped, order };
+          ((Number(step.at) || 0) < replayFrom || ((Number(step.at) || 0) === replayFrom && seqOf(step) < seqOf(foldStep)))));
+  return { content, foldStep, replayFrom, dropped };
 }
 /** @param {{ content?: string, steps?: Step[] }} message 一答、帮手的一趟，或续写时那一答开工前的样子 @returns {AnswerPart[]} */
 function answerParts(message, budget = inlineTextBudget()) {
-  const { content, foldStep, base, dropped, order } = foldWindow(message);
+  const { content, foldStep, replayFrom, dropped } = foldWindow(message),
+    steps = message.steps || [],
+    // 同一处正文偏移上可以先后落两步（拟调用期间进来的补言，递上时恰逢撮要）：按步骤落定的次序排，
+    // 才是模型当时读到的先后。只看数组里排队的位置，会把后递上的补言排到笔记前面去。
+    // 排序只在这里做：上下文计数每次输入都走 foldWindow，用不到这一次排
+    seq = new Map(steps.map((step, index) => [step, stepSeq(step, index)])),
+    order = steps
+      .map((step, index) => ({ step, index }))
+      .sort((a, b) => (Number(a.step.at) || 0) - (Number(b.step.at) || 0) || (seq.get(a.step) ?? a.index) - (seq.get(b.step) ?? b.index))
+      .map(item => item.step);
   /** @type {AnswerPart[]} */
   const parts = [];
   let from = 0;
   if (foldStep) {
     // 笔记就放在被替代那一段的位置：先它，再它之后的正文与没被盖住的步骤
     parts.push({ role: "user", step: foldStep, entry: noteMessages(foldStep.note) });
-    from = base;
+    from = replayFrom;
   }
-  // 按落定次序走，但撮要那一步只出场一次：它的位次由 base 定，不再按 at 排到补言前面去
+  // 按落定次序走，但撮要那一步只出场一次：它的位次由 replayFrom 定，不再按 at 排到补言前面去
   for (const step of order) {
     if (step === foldStep || dropped(step)) continue;
     const replay = step.status === "done" && TOOLS.get(step.name)?.replay,

@@ -304,8 +304,7 @@ function dropFoldMark(target, step) {
 // 记为步骤身份而不是只记偏移：将来比对的口径再变，认的仍是「当时确实盖住了哪几步」
 function coveredBefore(steps, foldStep, until, cutStep = foldStep, keptIds = new Set()) {
   const boundary = Number(until) || 0,
-    seq = (step, index) => (Number.isFinite(Number(step?.atSeq)) ? Number(step.atSeq) : index),
-    cutSeq = cutStep ? seq(cutStep, steps.indexOf(cutStep)) : -Infinity;
+    cutSeq = cutStep ? stepSeq(cutStep, steps.indexOf(cutStep)) : -Infinity;
   return steps
     .map((step, index) => ({ step, index }))
     .filter(({ step, index }) => {
@@ -314,7 +313,7 @@ function coveredBefore(steps, foldStep, until, cutStep = foldStep, keptIds = new
       // 递上时它会重记一次偏移与次序，那时再按它自己的位置排
       if (step.status === "running") return false;
       const at = Number(step.at) || 0;
-      return at < boundary || (at === boundary && seq(step, index) < cutSeq);
+      return at < boundary || (at === boundary && stepSeq(step, index) < cutSeq);
     })
     .map(({ step }) => step.id)
     .filter(Boolean);
