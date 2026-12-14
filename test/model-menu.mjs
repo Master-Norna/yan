@@ -167,6 +167,63 @@ try {
     (await evalJs(`document.querySelector("#welcome .model-trigger .model-extra").textContent`)).includes("自动化")
   );
 
+  // 矮窗里菜单往上开：点一档只该换点亮的那一档，不该让整张卡片闪一下——开层动画（menuRise）若被重播，
+  // 卡片会从透明、偏下五像素再升起一遍。时刻记着菜单上的动画，点完再取，有从头播的就是闪了
+  await send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 520, deviceScaleFactor: 1, mobile: false });
+  // 这一节验的是「动画会不会被重播」，就得让动画真播起来：GitHub 的 Windows runner 是「减少动效」环境
+  // （prefers-reduced-motion: reduce），不显式要，getAnimations() 恒空、断言会静默空过
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+  await sleep(300);
+  // 顺手守一条：点开菜单时那下「纸落案上」还在（别为了不重播把正常的开层动画也弄没）。
+  // 分两句判：「定义还在」看计算样式（跨环境稳），「这里确实播了」看动画对象（环境不播时单报一句，别让下面那条静默空过）
+  const opening = await evalJs(
+    `(() => {
+       const menu = document.querySelector("#modelMenu");
+       document.querySelector("#welcome .model-trigger").click();
+       return {
+         running: menu.getAnimations().map(a => a.animationName).filter(Boolean),
+         defined: getComputedStyle(menu).animationName
+       };
+     })()`
+  );
+  check("opening the menu keeps the drop-in animation defined", String(opening.defined).includes("menuRise"), JSON.stringify(opening));
+  check("and it actually plays in this environment", opening.running.includes("menuRise"), JSON.stringify(opening));
+  await waitFor(`!document.querySelector("#modelMenu").classList.contains("hidden")`);
+  check("a short window makes the menu open upward", await evalJs(`document.querySelector("#modelMenu").classList.contains("drop-up")`));
+  // 先等打开这次的开层动画跑完：否则抓到的是它自己还没播完的那一段，不是重播
+  await sleep(400);
+  check(
+    "the opening animation has settled before we click",
+    await evalJs(`document.querySelector("#modelMenu").getAnimations().length === 0`)
+  );
+  await evalJs(
+    `(() => {
+      const menu = document.querySelector("#modelMenu");
+      window.__replays = [];
+      const take = where => {
+        for (const a of menu.getAnimations?.() || [])
+          window.__replays.push([where, a.animationName || "?", Math.round(a.currentTime || 0), a.playState]);
+      };
+      window.__takeReplays = take;
+      window.__replayOb = new MutationObserver(() => take("attr"));
+      window.__replayOb.observe(menu, { attributes: true, attributeFilter: ["class", "style"] });
+      return true;
+    })()`
+  );
+  await evalJs(`document.querySelector('#modelMenu [data-reasoning="high"]').click(); true`);
+  await sleep(120);
+  const replays = await evalJs(`(() => { window.__replayOb.disconnect(); window.__takeReplays("settle"); return window.__replays; })()`);
+  check("picking a level does not replay the menu's opening animation", replays.length === 0, JSON.stringify(replays.slice(0, 6)));
+  check(
+    "and the level is lit without the menu closing",
+    (await evalJs(`!!document.querySelector('#modelMenu [data-reasoning="high"].active')`)) &&
+      (await evalJs(`!document.querySelector("#modelMenu").classList.contains("hidden")`))
+  );
+  await send("Emulation.clearDeviceMetricsOverride");
+  await sleep(200);
+  await evalJs(`document.querySelector("#welcome .model-trigger").click(); true`);
+  await sleep(200);
+
   // 窄屏：两边都放不下，就地摊开在栏下
   await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 760, deviceScaleFactor: 1, mobile: false });
   await sleep(300);
