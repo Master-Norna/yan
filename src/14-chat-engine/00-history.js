@@ -116,26 +116,24 @@ function foldWindow(message) {
   // 补言与回报在 history 里没有 tool_call id：只按 covered 会把早先存档里的它们漏掉，只按偏移又分不出边界上那两步的先后，
   // 于是同一句「不用了，我来」在笔记之后又递一次（见报告 01 与其复审）
   const seq = new Map(steps.map((step, index) => [step, stepSeq(step, index)])),
-    seqOf = step => seq.get(step) ?? 0,
+    seqOf = step => seq.get(step),
     dropped = step =>
       !!foldStep &&
       step !== foldStep &&
       (covered?.has(step.id) ||
         (!foldStep.fold?.exactCoverage &&
-          ((Number(step.at) || 0) < replayFrom || ((Number(step.at) || 0) === replayFrom && seqOf(step) < seqOf(foldStep)))));
-  return { content, foldStep, replayFrom, dropped };
+          ((Number(step.at) || 0) < replayFrom || ((Number(step.at) || 0) === replayFrom && (seqOf(step) ?? 0) < (seqOf(foldStep) ?? 0)))));
+  return { content, foldStep, replayFrom, dropped, seqOf };
 }
 /** @param {{ content?: string, steps?: Step[] }} message 一答、帮手的一趟，或续写时那一答开工前的样子 @returns {AnswerPart[]} */
 function answerParts(message, budget = inlineTextBudget()) {
-  const { content, foldStep, replayFrom, dropped } = foldWindow(message),
-    steps = message.steps || [],
+  const { content, foldStep, replayFrom, dropped, seqOf } = foldWindow(message),
     // 同一处正文偏移上可以先后落两步（拟调用期间进来的补言，递上时恰逢撮要）：按步骤落定的次序排，
     // 才是模型当时读到的先后。只看数组里排队的位置，会把后递上的补言排到笔记前面去。
-    // 排序只在这里做：上下文计数每次输入都走 foldWindow，用不到这一次排
-    seq = new Map(steps.map((step, index) => [step, stepSeq(step, index)])),
-    order = steps
+    // 排序只在这里做：上下文计数每次输入都走 foldWindow，用不到这一次排；序号表与它共用同一张
+    order = (message.steps || [])
       .map((step, index) => ({ step, index }))
-      .sort((a, b) => (Number(a.step.at) || 0) - (Number(b.step.at) || 0) || (seq.get(a.step) ?? a.index) - (seq.get(b.step) ?? b.index))
+      .sort((a, b) => (Number(a.step.at) || 0) - (Number(b.step.at) || 0) || (seqOf(a.step) ?? a.index) - (seqOf(b.step) ?? b.index))
       .map(item => item.step);
   /** @type {AnswerPart[]} */
   const parts = [];
