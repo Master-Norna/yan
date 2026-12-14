@@ -171,7 +171,11 @@ try {
   // 卡片会从透明、偏下五像素再升起一遍。时刻记着菜单上的动画，点完再取，有从头播的就是闪了
   await send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 520, deviceScaleFactor: 1, mobile: false });
   await sleep(300);
-  await evalJs(`document.querySelector("#welcome .model-trigger").click(); true`);
+  // 顺手守一条：点开菜单时那下「纸落案上」还在（别为了不重播把正常的开层动画也弄没）
+  const opening = await evalJs(
+    `(() => { document.querySelector("#welcome .model-trigger").click(); return document.querySelector("#modelMenu").getAnimations().map(a => a.animationName).filter(Boolean); })()`
+  );
+  check("opening the menu still plays the drop-in animation", opening.includes("menuRise"), JSON.stringify(opening));
   await waitFor(`!document.querySelector("#modelMenu").classList.contains("hidden")`);
   check("a short window makes the menu open upward", await evalJs(`document.querySelector("#modelMenu").classList.contains("drop-up")`));
   // 先等打开这次的开层动画跑完：否则抓到的是它自己还没播完的那一段，不是重播
