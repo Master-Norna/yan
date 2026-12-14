@@ -191,3 +191,55 @@ test("撮要之前递上的补言被盖住：重装不再递第二遍，撮要�
   assert.match(all, /改走另一条路/, "撮要之后才递上的补言要留着");
   assert.ok(all.indexOf("工作笔记") < all.indexOf("改走另一条路"), all);
 });
+
+// 报告 01 复审：补言与撮要可能落在同一处正文偏移上——模型刚收到补言就调 fold，中间没再写正文。
+// 只按「偏移小于边界」判，会把撮要之前那句也留下：它已经写进笔记，再递一次就成了新的吩咐。
+// 同一偏移上按落定次序分先后：先于撮要的退场，之后递上的照旧留着
+test("同一处偏移上先递的补言随撮要退场，后递的留着", async () => {
+  const answer = {
+    id: "a7",
+    role: "assistant",
+    content: "先查了一遍。",
+    timestamp: "",
+    steps: [
+      { id: "n1", name: "user_note", arguments: "{}", status: "done", note: "不用了，我来", at: 6, atSeq: 1 },
+      {
+        id: "f1",
+        name: "fold",
+        arguments: "{}",
+        status: "done",
+        note: NOTE,
+        at: 6,
+        atSeq: 2,
+        // 早先存档里的形状：covered 只有工具调用与旧笔记，补言不在里面
+        fold: { steps: 0, from: 4200, to: NOTE.length, until: 6, covered: [] }
+      },
+      { id: "n2", name: "user_note", arguments: "{}", status: "done", note: "改走另一条路", at: 6, atSeq: 3 }
+    ]
+  };
+  const all = (await f.answerForApi(answer, 24000)).map(text).join("\n");
+  assert.ok(!all.includes("不用了，我来"), `同一偏移上先递的补言已写进笔记，不该再递一次：${all}`);
+  assert.match(all, /改走另一条路/, "撮要之后才递上的补言要留着");
+  assert.ok(all.indexOf("工作笔记") < all.indexOf("改走另一条路"), all);
+});
+
+// 同一件事的另一半：新拍的撮要按落定次序把盖住的步骤记进 covered，将来偏移口径再变也认得出是哪几步
+test("撮要时按落定次序记下被盖住的步骤", () => {
+  const g = load(["foldByModel"]);
+  const answer = { id: "a8", role: "assistant", content: "先查了一遍。", timestamp: "", steps: [] };
+  const history = [
+    { role: "user", content: "问" },
+    {
+      role: "assistant",
+      content: "先查了一遍。",
+      tool_calls: [{ id: "f1", type: "function", function: { name: "fold", arguments: "{}" } }]
+    }
+  ];
+  // 补言与撮要同一处偏移：补言先落定
+  answer.steps.push({ id: "n1", name: "user_note", arguments: "{}", status: "done", note: "不用了，我来", at: 6, atSeq: 1 });
+  answer.steps.push({ id: "f1", name: "fold", arguments: "{}", status: "done", note: "笔记", at: 6, atSeq: 2 });
+  g.foldByModel(history, { head: 1 }, [answer.steps[1]], answer);
+  const covered = answer.steps[1].fold.covered || [];
+  assert.ok(covered.includes("n1"), `撮要盖住了先递的补言，covered 该记下它：${JSON.stringify(covered)}`);
+  assert.ok(!covered.includes("f1"), "撮要自己不算被它盖住的步骤");
+});
