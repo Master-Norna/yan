@@ -34,6 +34,7 @@ function page(shared, disk, tag) {
     "markDirty: () => writeMeta({ disk: false })",
     "settings: () => store.settings",
     "cache: () => ({ dirty: metaDirty, mismatch: configCacheMismatch, tagged: metaCacheRecorded, base: metaCacheBase, boot: !!metaBootText, hash: metaHash, syncedAt: configSyncedAt })",
+    "hashOf: () => hashText(JSON.stringify(metaOf()))",
     `setup: (ls, disk, tag) => {
       localStorage = ls;
       bootstrap = { store: { root: "R" } };
@@ -167,4 +168,25 @@ test("本页改过、别页又推进了基准：本页的编辑不丢，别页�
   assert.equal(late.settings().compactTrail, true, "别页的改动也合进来");
   assert.equal(disk.value.settings.theme, "dark", "合并后写回磁盘");
   assert.equal(disk.value.settings.compactTrail, true);
+});
+
+// 开页时记下正文旁写的「还有未确认的改动」与正文指纹：前三条用例里 dirty 初值恰好是 false，
+// hash 也没有断言，生产启动漏赋这两项仍会绿。这一条把两样都读进来再断言
+test("开页时把未确认改动与正文指纹一并读进来", async () => {
+  const shared = makeStorage(),
+    disk = { value: null, savedAt: 100 },
+    tag = { count: 0 },
+    seed = page(shared, disk, tag);
+  seed.setup(shared, disk, tag);
+  seed.reload();
+  seed.seed(100);
+  const raw = JSON.parse(shared.getItem("yan-chat-v1"));
+  raw.__yanStorage.dirty = true;
+  shared.setItem("yan-chat-v1", JSON.stringify(raw));
+  const late = page(shared, disk, tag);
+  late.setup(shared, disk, tag);
+  late.reload();
+  await late.hydrate();
+  assert.equal(late.cache().dirty, true, "正文旁记着未确认的改动");
+  assert.equal(late.cache().hash, late.hashOf(), "指纹取自同一份正文");
 });
