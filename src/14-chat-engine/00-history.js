@@ -92,19 +92,14 @@ function attachmentTokens(file, latest, budget) {
 // 若把补言折成一行冠在下一问头上，它读不出先后，会把上一答里的一句「不用了，我来」当成这一问的吩咐
 /** @typedef {Record<string, any> | Record<string, any>[]} Replay 一步重放出来的话：寻常一条；撮要的笔记之后还有一句请它接着做，是两条 */
 /** @typedef {{ role: "assistant", content: string } | { role: "user", step: Step, entry: Promise<Replay>|Replay }} AnswerPart */
-/** @param {{ content?: string, steps?: Step[] }} message 一答、帮手的一趟，或续写时那一答开工前的样子 @returns {AnswerPart[]} */
-function answerParts(message, budget = inlineTextBudget()) {
+// 最后一次撮要把它之前的往来整个换成了笔记（见 60-context.js 的 foldByModel / keepInWindow）：重装时照那次替代的范围放。
+// 笔记之前的正文与被它盖住的步骤不再带一遍，旧笔记也随被覆盖的那一段退场——当场看到的就是这样，往后重装也要一样；
+// 笔记没盖住的补言、回报与工具结果照原位留着。
+// 这一处判定同时给右下角的上下文计数用（见 18-outline.js 的 contextEstimate）：重装送出多少，读数就该是多少。
+/** @param {{ content?: string, steps?: Step[] }} message */
+function foldWindow(message) {
   const content = String(message.content || ""),
-    steps = message.steps || [],
-    // 同一处正文偏移上可以先后落两步（拟调用期间进来的补言，递上时恰逢撮要）：按步骤落定的次序排，
-    // 才是模型当时读到的先后。只看数组里排队的位置，会把后递上的补言排到笔记前面去
-    order = steps
-      .map((step, index) => ({ step, index }))
-      .sort((a, b) => (Number(a.step.at) || 0) - (Number(b.step.at) || 0) || (a.step.atSeq ?? a.index) - (b.step.atSeq ?? b.index))
-      .map(item => item.step);
-  // 最后一次撮要把它之前的往来整个换成了笔记（见 60-context.js 的 foldByModel / keepInWindow）：重装时照那次替代的范围放。
-  // 笔记之前的正文与被它盖住的步骤不再带一遍，旧笔记也随被覆盖的那一段退场——当场看到的就是这样，往后重装也要一样；
-  // 笔记没盖住的补言、回报与工具结果照原位留着
+    steps = message.steps || [];
   let foldStep = null,
     base = 0,
     covered = null;
@@ -126,7 +121,18 @@ function answerParts(message, budget = inlineTextBudget()) {
       step !== foldStep &&
       (covered?.has(step.id) ||
         (!foldStep.fold?.exactCoverage &&
-          ((Number(step.at) || 0) < base || ((Number(step.at) || 0) === base && seqOf(step) < seqOf(foldStep)))));
+          ((Number(step.at) || 0) < base || ((Number(step.at) || 0) === base && seqOf(step) < seqOf(foldStep))))),
+    // 同一处正文偏移上可以先后落两步（拟调用期间进来的补言，递上时恰逢撮要）：按步骤落定的次序排，
+    // 才是模型当时读到的先后。只看数组里排队的位置，会把后递上的补言排到笔记前面去
+    order = steps
+      .map((step, index) => ({ step, index }))
+      .sort((a, b) => (Number(a.step.at) || 0) - (Number(b.step.at) || 0) || (a.step.atSeq ?? a.index) - (b.step.atSeq ?? b.index))
+      .map(item => item.step);
+  return { content, steps, foldStep, base, covered, dropped, order };
+}
+/** @param {{ content?: string, steps?: Step[] }} message 一答、帮手的一趟，或续写时那一答开工前的样子 @returns {AnswerPart[]} */
+function answerParts(message, budget = inlineTextBudget()) {
+  const { content, foldStep, base, dropped, order } = foldWindow(message);
   /** @type {AnswerPart[]} */
   const parts = [];
   let from = 0;
