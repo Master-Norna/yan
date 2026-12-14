@@ -73,8 +73,10 @@ function stagePinInk() {
     roller = brushStroke([3.6, foot, 11, foot - 0.3, 18.4, foot], 2.4, { head: 1, tail: 0.85 });
   return `<g class="scroll">${cord}${top}<g class="scroll-paper">${paper}</g><g class="scroll-foot">${roller}</g><rect class="zhu scroll-tie" x="10.2" y="${rod - 1.4}" width="1.6" height="3.8" rx=".3"/></g>`;
 }
-// 执事在不在用浏览器：调用在途；这一答碰过浏览器而还没答完（步与步之间不灭，帮手还在做也算）；歇手不到八秒
+// 执事在不在用浏览器：调用在途；这一答碰过浏览器而还没答完（步与步之间不灭，帮手还在做也算）；歇手不到八秒。
+// 浏览器没连着时一概不算（正在打开它的那一下除外）：都关了还摆着「在用」，人只当它没关
 function stageActing() {
+  if (!stage.ws) return !!stage.launching;
   for (const id of stage.usedBy) if (!requestJobs.has(id) && !crews.has(id)) stage.usedBy.delete(id);
   return stage.busy > 0 || stage.usedBy.size > 0 || Date.now() - stage.lastAct < 8000;
 }

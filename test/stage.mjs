@@ -1146,6 +1146,18 @@ check(
 await browserSend("Target.closeTarget", { targetId });
 await waitFor(`!__yanStage.state.tabs.has(${JSON.stringify(targetId)})`);
 check("closed page leaves the tabs", true);
+// 浏览器关了，那一段用过它的答还没收尾：立轴只该卷起，不再摆「在用」——都关了还摆着，人只当它没关
+await evalJs(
+  `Map.prototype.set.call(__yanStage.jobs, "pin-probe", {}); window.__pinProbeDone = __yanStage.watch("browser_click", {}, "pin-probe"); true`
+);
+check("the scroll sways while a browser call is in flight", (await pinState()) === "act");
+await evalJs(`window.__pinProbeDone(); true`);
+await sleep(300);
+check("it still sways for that running answer while the browser is open", (await pinState()) === "act");
+void browserSend("Browser.close").catch(() => {});
+await waitFor(`document.querySelector("#stagePin").dataset.state === "off"`, 8000).catch(() => {});
+check("closing the browser rolls the scroll up even if that answer is still running", (await pinState()) === "off");
+await evalJs(`Map.prototype.delete.call(__yanStage.jobs, "pin-probe"); true`);
 
 browser.close();
 close();
