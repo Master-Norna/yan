@@ -324,7 +324,10 @@ async function stagePackage(zip, digest, dir) {
 // 只把原来的路径写进参数的话，从核完到执行器打开它之间，那份包还能被换掉（见复审）。
 // 起不来（副本拷不过去、或 spawn 报错）就收掉临时目录、把错交出去，路由据此回 400 且不退出——
 // 照旧回「正在退出并安装」再 exit 的话，应用消失、版本没变，也没有执行器去回滚。
-async function launchInstaller({ programDir, zip, digest, version, target, log, port }, { runtime = process.execPath } = {}) {
+async function launchInstaller(
+  { programDir, zip, digest, version, target, log, port },
+  { runtime = process.execPath, beforeSpawn = () => {} } = {}
+) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "yan-update-"));
   try {
     const node = path.join(temp, process.platform === "win32" ? "node.exe" : "node");
@@ -335,6 +338,7 @@ async function launchInstaller({ programDir, zip, digest, version, target, log, 
     const staged = await stagePackage(zip, digest, temp);
     const params = path.join(temp, "params.json");
     fs.writeFileSync(params, JSON.stringify({ pid: process.pid, port, programDir, zip: staged, version, target, log }), "utf8");
+    beforeSpawn();
     const child = await spawnDetached(node, [path.join(temp, "runner.js"), params], {
       cwd: temp,
       detached: true,
@@ -461,13 +465,14 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
   sweepInstallers();
   // 上一回更新删不掉的旧程序目录：这一次启动时再收一遍
   sweepOldPrograms(findProgramDir(), version);
-  const updateDir = () => path.join(storeRoot(), "更新");
+  const updateDir = (root = storeRoot()) => path.join(root, "更新");
   // 上一回更新没下完的残件：这一次启动时收掉（放过一天以上的，正在下的那一路不受影响）
   sweepPartialPackages(updateDir());
-  const plan = body => {
+  const plan = (body, root = storeRoot()) => {
     const wanted = releaseName(String(body?.version || "").trim());
-    const file = path.join(updateDir(), wanted.name);
-    if (!inside(file, updateDir())) throw Error("更新包的落点不对");
+    const dir = updateDir(root),
+      file = path.join(dir, wanted.name);
+    if (!inside(file, dir)) throw Error("更新包的落点不对");
     return { ...wanted, file };
   };
   return {
@@ -494,24 +499,28 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
         return { ok: true, version: clean, name, file, bytes: result.bytes, cached: result.cached };
       }),
       "POST /api/update/install": jsonRoute(async (body, _req, res) => {
-        const { file, version: clean, name, url, target } = plan(body);
-        const blocked = busy();
-        if (blocked) throw Error(blocked);
-        const programDir = findProgramDir();
-        if (!programDir) throw Error("当前不是从便携包运行，请手动下载后替换");
-        if (inside(storeRoot(), programDir)) throw Error("存储位置在程序目录里，不能自动替换");
+        const root = storeRoot(),
+          signal = requestSignal(res),
+          { file, version: clean, name, url, target } = plan(body, root),
+          programDir = findProgramDir();
+        // 查发布信息和验包都会让出事件循环。真正交给执行器前仍得认同一个根，且没有新起的作业。
+        const assertReady = () => {
+          signal.throwIfAborted();
+          const blocked = busy();
+          if (blocked) throw Error(blocked);
+          if (storeRoot() !== root) throw Error("存储位置已变化，请重新检查更新");
+          if (!programDir) throw Error("当前不是从便携包运行，请手动下载后替换");
+          if (inside(root, programDir)) throw Error("存储位置在程序目录里，不能自动替换");
+        };
+        assertReady();
         if (!fs.existsSync(file)) throw Error("更新包还没下载好");
-        // 下载与安装可能隔了几小时：装上之前，照发布信息里那一版应得的摘要再核一次
-        const { digest } = await verifyInstalledPackage(file, { refetch: () => releaseDigest(clean, name, url, requestSignal(res)) });
-        await launchInstaller({
-          programDir,
-          zip: file,
-          digest,
-          version: clean,
-          target,
-          port,
-          log: path.join(updateDir(), "更新日志.txt")
-        });
+        // 安装与下载可能隔了几小时：照发布信息里那一版应得的摘要再核一次；离线仍能用已记的摘要。
+        const { digest } = await verifyInstalledPackage(file, { refetch: () => releaseDigest(clean, name, url, signal) });
+        assertReady();
+        await launchInstaller(
+          { programDir, zip: file, digest, version: clean, target, port, log: path.join(updateDir(root), "更新日志.txt") },
+          { beforeSpawn: assertReady }
+        );
         // 回执写完再退出，页面才收得到「正在安装」；执行器那边等这个进程消失才动目录
         onResponseSettled(res, () => setTimeout(() => process.exit(0), 400));
         return { ok: true, message: "正在退出并安装" };
