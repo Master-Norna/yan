@@ -318,6 +318,9 @@ function sweepInstallers(base = os.tmpdir()) {
 // （Ctrl+C、任务管理器、便携包自退）就把它留在了 更新/ 里——单份最大 300 MB，还会随换根一并拷到新处。
 // 下一次启动收一遍：只认本模块起的名字，且放过一天以上的，正在下的那一路不会被扫掉。
 const PART_ALIVE_MS = 24 * 60 * 60 * 1000;
+// 与 releaseName 和 downloadOne 一致。随机数转 36 进制后截取至多六位，也可能不足六位（值为 0 时为空）。
+const PART_PACKAGE =
+  /^yan-(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-(?:win-x64|mac-arm64)\.zip\.part-[1-9]\d*-[0-9a-z]+-[0-9a-z]{0,6}$/;
 function sweepPartialPackages(dir, now = Date.now()) {
   let names;
   try {
@@ -327,11 +330,11 @@ function sweepPartialPackages(dir, now = Date.now()) {
   }
   let removed = 0;
   for (const name of names) {
-    if (!name.includes(".part-")) continue;
+    if (!PART_PACKAGE.test(name)) continue;
     const file = path.join(dir, name);
     try {
-      if (fs.statSync(file).isDirectory()) continue;
-      if (now - fs.statSync(file).mtimeMs < PART_ALIVE_MS) continue;
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || now - stat.mtimeMs < PART_ALIVE_MS) continue;
       fs.unlinkSync(file);
       removed += 1;
     } catch {}

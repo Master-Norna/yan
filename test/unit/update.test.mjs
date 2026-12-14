@@ -716,18 +716,29 @@ test("启动口令：读到即删，只认一次；没有、坏掉都当作没�
 test("更新目录里下了一半的残件：放过一天以上的收掉，新的留着", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-part-"));
   try {
-    const old = path.join(dir, "yan-1.10.0-win-x64.zip.part-42-abc123-deadbeef"),
-      fresh = path.join(dir, "yan-1.11.0-win-x64.zip.part-43-def456-cafebabe"),
-      whole = path.join(dir, "yan-1.9.0-win-x64.zip");
-    for (const file of [old, fresh, whole]) fs.writeFileSync(file, "x");
-    const day = 24 * 60 * 60 * 1000;
-    fs.utimesSync(old, new Date(Date.now() - 2 * day), new Date(Date.now() - 2 * day));
+    const stale = [
+        "yan-1.10.0-win-x64.zip.part-42-abc123-deadbe",
+        "yan-1.10.0-mac-arm64.zip.part-42-abc123-i",
+        "yan-1.10.1-mac-arm64.zip.part-42-abc123-"
+      ],
+      fresh = "yan-1.11.0-win-x64.zip.part-43-def456-cafeba",
+      unrelated = ["yan-1.9.0-win-x64.zip", "手工备份.part-notes", "yan-1.10.0-win-x64.zip.part-42-abc123-backups"],
+      dirName = "yan-1.10.0-win-x64.zip.part-42-abc123-abcdef",
+      now = Date.now(),
+      oldTime = new Date(now - 2 * 24 * 60 * 60 * 1000);
+    for (const name of [...stale, ...unrelated]) {
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, "x");
+      fs.utimesSync(file, oldTime, oldTime);
+    }
+    fs.writeFileSync(path.join(dir, fresh), "x");
+    fs.mkdirSync(path.join(dir, dirName));
+    fs.utimesSync(path.join(dir, dirName), oldTime, oldTime);
     // 目录读不出来时照旧返回 0，不抛
-    assert.equal(sweepPartialPackages(path.join(dir, "没有这一层")), 0);
-    assert.equal(sweepPartialPackages(dir), 1);
-    assert.equal(fs.existsSync(old), false, "两天前的残件该收掉");
-    assert.equal(fs.existsSync(fresh), true, "刚建的那一路不能被扫掉");
-    assert.equal(fs.existsSync(whole), true, "下好的整包不动");
+    assert.equal(sweepPartialPackages(path.join(dir, "没有这一层"), now), 0);
+    assert.equal(sweepPartialPackages(dir, now), stale.length);
+    for (const name of stale) assert.equal(fs.existsSync(path.join(dir, name)), false, name);
+    for (const name of [fresh, ...unrelated, dirName]) assert.equal(fs.existsSync(path.join(dir, name)), true, name);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
