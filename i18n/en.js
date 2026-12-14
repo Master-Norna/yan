@@ -41,6 +41,11 @@ var YAN_EN = {
   载入: "Load",
   "原文件已被修改，未覆盖；草稿还在，关掉这一页签时选「放弃」再打开即载入新版":
     "The original file has changed and was not overwritten. Your draft is kept; close this tab, choose Discard, and open it again to load the new version",
+  "原文件已不在了，未写入；草稿还在这一页签上": "The original file is gone and nothing was written; your draft is still in this tab",
+  原文件已不在了: "The original file is gone",
+  "磁盘上找不到这一份，草稿没有写出去。可以先把草稿复制走。":
+    "This file is no longer on disk and your draft was not written. You can copy the draft first.",
+  留着草稿: "Keep the draft",
   保存失败: "Failed to save",
   未保存: "Unsaved",
   "保存失败：{0}": "Failed to save: {0}",
