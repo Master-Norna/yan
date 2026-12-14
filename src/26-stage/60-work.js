@@ -53,6 +53,9 @@ const work = {
   /** @type {string} */
   renaming: "",
   renameSaving: false,
+  // 每一趟「新建 / 改名」各领一个号：回执回来只清自己那一趟的标记。
+  // 不认号的话，先前那一趟迟到的回执会把后来这一趟刚立起的标记抹掉（见 workDropInlineTicket）
+  inlineTicket: 0,
   searchDir: "",
   /** 画着的是哪一副样子（""/list/empty）：壳子只在换样子时重画 */
   rev: 0
@@ -1237,7 +1240,7 @@ function workResetWorkspace() {
   workTextFiles.clear();
   work.creating = null;
   work.renaming = "";
-  work.renameSaving = false;
+  workDropInlineTicket();
   work.searchDir = "";
   for (const [path, draft] of workDrafts) if (!workDirty(path) && !draft.saving) workDrafts.delete(path);
   work.tabs = [];
@@ -2079,13 +2082,20 @@ function workTargetCreateDir() {
   if (row?.dataset.workFile) return parentDir(row.dataset.workFile) || work.root;
   return work.root;
 }
+// 作废手上这一趟「新建 / 改名」：在飞那一次的回执从此不再管标记，标记归零。
+// 只把标记清掉了、号却不作废的话，先前那一趟迟到的回执回来仍以为自己是当前这一趟，
+// 会把后来这一趟刚立起的标记也清掉——输入框失焦或再按一次回车就重复发一遍。
+function workDropInlineTicket() {
+  work.inlineTicket++;
+  work.renameSaving = false;
+}
 function workStartCreate(dir, kind) {
   if (work.mode !== "list" || !work.root) return;
   const targetDir = dir || workTargetCreateDir();
   if (!targetDir) return;
   work.collapsed = false;
   work.renaming = "";
-  work.renameSaving = false;
+  workDropInlineTicket();
   work.creating = { dir: targetDir, kind };
   if (targetDir !== work.root && !work.expanded.has(targetDir)) {
     work.expanded.add(targetDir);
@@ -2098,7 +2108,7 @@ function workStartCreate(dir, kind) {
 function workStartRename(path) {
   if (work.mode !== "list" || !work.root || !path || path === work.root) return;
   work.creating = null;
-  work.renameSaving = false;
+  workDropInlineTicket();
   work.renaming = path;
   workPaint();
   const el = document.querySelector(`#workStrips .work-row[data-work-file="${CSS.escape(path)}"]`);
@@ -2109,7 +2119,7 @@ function workCancelInline(restoreFocusPath = "") {
   const back = restoreFocusPath || work.renaming;
   work.creating = null;
   work.renaming = "";
-  work.renameSaving = false;
+  workDropInlineTicket();
   workPaint();
   if (back) {
     const row =
@@ -2180,6 +2190,8 @@ function workCreationStillCurrent(creating, scope, rootRev) {
 }
 async function workCommitInline() {
   if (work.renameSaving || (!work.creating && !work.renaming)) return;
+  // 这一趟自己的号：回执回来只认它，别把后来那一趟的标记一起清了
+  const ticket = ++work.inlineTicket;
   const input = /** @type {HTMLInputElement|null} */ ($("#workStrips .work-rename")),
     rawName = input ? input.value.trim() : "";
   if (!rawName) return workCancelInline();
@@ -2218,7 +2230,7 @@ async function workCommitInline() {
       toast(t`重命名失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
       workFocusRename(!isDir);
     } finally {
-      if (work.rootRev === rootRev) work.renameSaving = false;
+      if (work.inlineTicket === ticket) work.renameSaving = false;
     }
     return;
   }
@@ -2259,7 +2271,7 @@ async function workCommitInline() {
     toast(t`创建失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
     workFocusRename(false);
   } finally {
-    if (work.rootRev === rootRev) work.renameSaving = false;
+    if (work.inlineTicket === ticket) work.renameSaving = false;
   }
 }
 // 删掉若干页签之后：留下的是哪些、当前那张还在不在、新下标是哪一张。

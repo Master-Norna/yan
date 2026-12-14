@@ -1449,6 +1449,54 @@ check(
       (await evalJs('document.querySelector("#fileViewerStage")?.textContent.includes("停在这里的正文")'))
   );
 
+  // 两趟行内提交交错（报告 12）：新建那一趟的回执迟到，回来时改名这一趟正在飞。
+  // 回执只该清自己那一趟的标记——把后来这一趟的也清掉，改名输入框还开着，再按一次回车就重复发一遍
+  writeFileSync(`${ROOT}/交错乙.txt`, "乙\n");
+  await evalJs('document.querySelector("[data-work-refresh]")?.click(); true');
+  await waitFor(`!!document.querySelector('#workStrips [data-work-file$="/交错乙.txt"]')`, 8000);
+  await evalJs(`(() => {
+    const orig = window.fetch;
+    window.__moveCalls = 0;
+    window.__restoreFetch2 = () => { window.fetch = orig; };
+    window.fetch = (url, opts) => {
+      const body = typeof opts?.body === "string" ? opts.body : "";
+      if (!String(url).includes("/api/bus/send")) return orig(url, opts);
+      let wait = 0;
+      if (body.includes("/api/archive/move")) {
+        window.__moveCalls += 1;
+        wait = 900;
+      } else if (body.includes("/api/work/write")) wait = 400;
+      if (!wait) return orig(url, opts);
+      return new Promise((resolve, reject) => setTimeout(() => orig(url, opts).then(resolve, reject), wait));
+    };
+    return true;
+  })()`);
+  // 甲趟：新建一个文件，回执 400ms 后才到
+  await evalJs("document.querySelector('.work-bar [data-work-new=\"file\"]').click(); true");
+  await waitFor('document.activeElement?.classList.contains("work-rename")');
+  await evalJs('document.activeElement.value = "交错新件.txt"; true');
+  await keyPress("Enter", "Enter", 13);
+  await sleep(100);
+  // 乙趟：新建还在飞的时候开一次改名，回执 900ms。
+  // 先把焦点从那行新建输入框上移开：移除它时浏览器会派 focusout，冲击同一个重画循环
+  await evalJs("document.activeElement?.blur?.(); true");
+  await evalJs(
+    `(() => { const row = document.querySelector('#workStrips [data-work-file$="/交错乙.txt"]'); row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, buttons: 2, clientX: 40, clientY: 40 })); return true; })()`
+  );
+  await waitFor('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="rename"]\') !== null');
+  await evalJs('document.querySelector(\'.chip-pop[data-kind="work-ctx"] [data-menu="rename"]\').click(); true');
+  await waitFor('document.activeElement?.classList.contains("work-rename")');
+  await evalJs('document.activeElement.value = "交错乙改.txt"; true');
+  await keyPress("Enter", "Enter", 13);
+  // 新建那一趟的回执先到（约 400ms），旧代码此时会把改名这一趟的标记清掉
+  await sleep(500);
+  await evalJs('document.querySelector("#workStrips .work-rename")?.focus(); true');
+  await keyPress("Enter", "Enter", 13);
+  await sleep(900);
+  await evalJs("window.__restoreFetch2?.(); true");
+  const moveCalls = await evalJs("window.__moveCalls");
+  check("两趟行内提交交错：迟到的回执不放开后一趟，改名只发一次", moveCalls === 1, String(moveCalls));
+  check("两趟行内提交交错：改名照旧落盘", existsSync(`${ROOT}/交错乙改.txt`));
   // 建件回执跨过换根（报告 10）：新建还没回话就点面包屑换到上一层；迟到的回执不能把旧根的名字拼到新根上，
   // 也不能拿旧根的文件打开页签（文件本身仍按旧根写盘）
   await evalJs(`(() => {
