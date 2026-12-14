@@ -293,8 +293,11 @@ let currentId = null;
 // 步骤落定（发起调用、递上补言）的先后：同一处正文偏移上可以先后落两步，重装这一答时按它排。
 // 按这一答里已有的最大序号往下数，不靠页内计数器——页面重开时计数器从零起，新递的补言会排到旧笔记前面去
 function nextStepAtSeq(message) {
+  // 旧存盘里一步都没记过 atSeq（12-12 之前）：排序退回数组下标（0 起，见 answerParts）。
+  // 新起一步时把下标也折算进「已有的最大序号」，不然它从 1 起数，会排到同一偏移上更早落定的旧步骤前面去
+  const steps = message?.steps || [];
   let max = 0;
-  for (const step of message?.steps || []) max = Math.max(max, Number(step.atSeq) || 0);
+  for (let index = 0; index < steps.length; index += 1) max = Math.max(max, Number(steps[index].atSeq) || index + 1);
   return max + 1;
 }
 let view = "chat";

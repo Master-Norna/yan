@@ -91,3 +91,26 @@ test("页面重开：新递的补言仍排在旧笔记之后", async () => {
     all = parts.map(text).join("\n");
   assert.ok(all.indexOf("上一回的笔记") < all.indexOf("新补的一句"), all);
 });
+
+// 报告线索：旧存盘里没有 atSeq 的步骤按数组下标排（0 起），新步骤从「最大 atSeq + 1」起数（1 起）。
+// 两种尺度混在一起时，新递的补言会排到同一偏移上更早落定的步骤前面去。
+test("旧存盘没有 atSeq：新递的补言仍排在先落定的步骤之后", async () => {
+  const assistant = {
+    id: "a4",
+    role: "assistant",
+    content: "甲",
+    timestamp: "",
+    // 12-12 之前存下的三步：都没有 atSeq，先后按下标 0、1、2 排
+    steps: [
+      { id: "s0", name: "run_command", arguments: "{}", status: "done", at: 0, result: "一" },
+      { id: "s1", name: "run_command", arguments: "{}", status: "done", at: 0, result: "二" },
+      { id: "n1", name: "user_note", arguments: "{}", status: "done", note: "先到的补言", at: 1 }
+    ]
+  };
+  const note = { id: "n4", name: "user_note", arguments: "{}", status: "done", note: "新补的一句", at: 1 };
+  note.atSeq = f.nextStepAtSeq(assistant);
+  assistant.steps.push(note);
+  const parts = await f.answerForApi(assistant, 24000),
+    all = parts.map(text).join("\n");
+  assert.ok(all.indexOf("先到的补言") < all.indexOf("新补的一句"), `先落定的应先出场，实际是：${all}`);
+});
