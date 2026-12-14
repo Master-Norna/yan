@@ -173,20 +173,26 @@ for (const port of [BRIDGE_PORT, SECURITY_PORT, 8798, DEBUG_PORT, STAGE_DEBUG_PO
     process.exit(2);
   }
 }
+// 用例选择与校验放在清 .tmp 之前：名字打错或点到骨架、假服务，不该顺手清掉上一轮的浏览器资料与诊断文件。
+const files = readdirSync(HERE).filter(f => f.endsWith(".mjs")),
+  { matched, runnable, unknown, manual } = selectSpecFiles(files, only);
+if (unknown.length) {
+  console.error(`没有文件名包含「${unknown.join(" ")}」；单测请用 npm run unit`);
+  process.exit(2);
+}
+if (only.length && manual.length) console.error("sandbox-replay 要拿真实对话另行手跑：node test/sandbox-replay.mjs --diff");
+const bridgeSecurity = matched.includes("bridge-security.mjs") && inShard(0);
+// 显式给了名字，却一个能跑的用例都没选中（骨架、假服务、手跑脚本）：不能静默落成「0 过 0 败、退出码 0」
+if (only.length && !runnable.length && !bridgeSecurity) {
+  console.error(`给定的名字没有可运行的用例：${only.join(" ")}`);
+  process.exit(2);
+}
 // 端口占用时须原样退出，别清掉正在跑的那一轮的浏览器资料与诊断文件。
 tryRm(TMP);
 mkdirSync(TMP, { recursive: true });
 try {
-  const files = readdirSync(HERE).filter(f => f.endsWith(".mjs")),
-    { matched, unknown } = selectSpecFiles(files, only);
-  // 显式给了名字却一个文件都没匹配，多半是拼错：不能静默落成「0 过 0 败、退出码 0」，
-  // 那会把「根本没选中用例」当成通过。只认文件名；分片、只出统计的脚本照旧
-  if (unknown.length) {
-    console.error(`没有文件名包含「${unknown.join(" ")}」；单测请用 npm run unit，沙箱回放请直接跑 node test/sandbox-replay.mjs`);
-    process.exit(2);
-  }
   // 桥接安全检查：单独一个桥接实例，不需要浏览器
-  if (matched.includes("bridge-security.mjs") && inShard(0)) {
+  if (bridgeSecurity) {
     // 这一路的存储根在 TMP/security，不在下面统一清的 TMP/.yan 里：上一回留的配置会让 savedAt 接着往上加，断言对不上
     rmSync(path.join(TMP, "security"), { recursive: true, force: true });
     start(process.execPath, ["server.js"], {
@@ -202,10 +208,8 @@ try {
     await waitPort(SECURITY_PORT);
     await runSpec("bridge-security.mjs", { YAN_PORT: String(SECURITY_PORT) });
   }
-  // 排除的不是用例：run.mjs / lib.mjs 是骨架，fake-llm、fake-mcp 是假服务，bridge-security 单起一个端口。
-  // sandbox-replay 要有真实对话，另行手跑。prompt-size 随套件运行，但只报数字，不按差值判 PASS / FAIL。
-  const specs = matched
-    .filter(f => !["run.mjs", "lib.mjs", "fake-llm.mjs", "fake-mcp.mjs", "bridge-security.mjs", "sandbox-replay.mjs"].includes(f))
+  // prompt-size 随套件运行，但只报数字，不按差值判 PASS / FAIL。
+  const specs = runnable
     .sort()
     // 第零项留给独立的桥接安全用例，其他文件按排序后的序号轮流分配。
     .filter((_, index) => inShard(index + 1));

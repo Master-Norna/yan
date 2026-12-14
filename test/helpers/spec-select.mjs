@@ -1,9 +1,14 @@
-// 运行器的用例选择：显式给了名字却一个文件都没匹配，多半是拼错（或把单测、手跑脚本的名字当成了用例名）。
-// 这一步只认文件名，不认排除表：bridge-security、sandbox-replay 这类另有跑法的也算「选中」，
-// 是否真跑由运行器按排除表与单独分支处理。
+// 运行器的用例选择：显式给了名字却一个可跑的用例都没选中，多半是拼错（或点到了骨架、假服务、手跑脚本）。
+// 这里分三样交回运行器：matched 是文件名匹配到的全部；runnable 只留套件里真会跑的用例；
+// manual 是 sandbox-replay 这类要另起真实对话手跑的脚本（bridge-security 另有单独入口，由运行器看 matched）。
+const SKELETONS = new Set(["run.mjs", "lib.mjs", "fake-llm.mjs", "fake-mcp.mjs"]);
+const MANUAL = new Set(["sandbox-replay.mjs"]);
+
 /** @param {string[]} files @param {string[]} only */
 export function selectSpecFiles(files, only) {
   const matched = only.length ? files.filter(file => only.some(name => file.includes(name))) : files;
   const unknown = only.filter(name => !files.some(file => file.includes(name)));
-  return { matched, unknown };
+  const runnable = matched.filter(file => !SKELETONS.has(file) && !MANUAL.has(file) && file !== "bridge-security.mjs");
+  const manual = matched.filter(file => MANUAL.has(file));
+  return { matched, runnable, unknown, manual };
 }
