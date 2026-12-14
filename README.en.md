@@ -9,7 +9,7 @@
 <p>Plainness for bones, paper and ink for spirit.</p>
 
 <a href="LICENSE"><img src="assets/readme/license.svg" alt="Apache-2.0"></a>
-<a href="https://github.com/Master-Norna/yan/releases/latest"><img src="assets/readme/platform.svg" alt="Windows · macOS"></a>
+<a href="https://github.com/yan-systems/yan/releases/latest"><img src="assets/readme/platform.svg" alt="Windows · macOS"></a>
 <a href="docs/en/models.md"><img src="assets/readme/local-en.svg" alt="Choose your models"></a>
 <a href="https://github.com/topics/javascript"><img src="assets/readme/tag-language.svg" alt="language: JavaScript"></a>
 <a href="https://github.com/topics/nodejs"><img src="assets/readme/tag-runtime.svg" alt="runtime: Node.js 22.2+"></a><br>
@@ -20,9 +20,9 @@
 <a href="https://github.com/topics/mcp"><img src="assets/readme/tag-tools.svg" alt="tools: MCP · Skills"></a>
 <a href="https://github.com/topics/openai-compatible"><img src="assets/readme/tag-api.svg" alt="API: OpenAI-compatible"></a>
 <a href="https://github.com/topics/rsi"><img src="assets/readme/tag-rsi.svg" alt="research: RSI"></a>
-<img src="https://raw.githubusercontent.com/Master-Norna/yan/readme-contributions/assets/readme/downloads.svg" alt="Combined downloads and clones" height="22">
+<img src="https://raw.githubusercontent.com/yan-systems/yan/readme-contributions/assets/readme/downloads.svg" alt="Combined downloads and clones" height="22">
 
-[Download](https://github.com/Master-Norna/yan/releases/latest) · [Docs](docs/en/README.md) · [中文](README.md)
+[Download](https://github.com/yan-systems/yan/releases/latest) · [Docs](docs/en/README.md) · [中文](README.md)
 
 </div>
 
@@ -96,9 +96,9 @@ Yan partners with [SiliconFlow](https://siliconflow.cn). In **Settings → Model
 
 ## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-start.svg"><img src="assets/readme/seal-start.gif" width="56" height="56" align="middle" alt=""></picture> Get started
 
-**Windows**: download `yan-<version>-win-x64.zip` from [Releases](https://github.com/Master-Norna/yan/releases/latest), unzip it and double-click `言.exe`. `言.exe` is unsigned, so the first time Windows may say "Windows protected your PC"; click **More info → Run anyway**.
+**Windows**: download `yan-<version>-win-x64.zip` from [Releases](https://github.com/yan-systems/yan/releases/latest), unzip it and double-click `言.exe`. `言.exe` is unsigned, so the first time Windows may say "Windows protected your PC"; click **More info → Run anyway**.
 
-**macOS (Apple silicon)**: download `yan-<version>-mac-arm64.zip` from [Releases](https://github.com/Master-Norna/yan/releases/latest), unzip it and double-click `start.command` inside the `言` folder. Node is bundled. If macOS blocks the first launch, see [Getting started](docs/en/start.md#macos-portable-package).
+**macOS (Apple silicon)**: download `yan-<version>-mac-arm64.zip` from [Releases](https://github.com/yan-systems/yan/releases/latest), unzip it and double-click `start.command` inside the `言` folder. Node is bundled. If macOS blocks the first launch, see [Getting started](docs/en/start.md#macos-portable-package).
 
 **From source**: install Node.js 22.2 or later, then double-click `start.cmd` (`start.command` on macOS), or run:
 
@@ -125,5 +125,5 @@ Released under Apache-2.0; see `LICENSE`. Open-source libraries shipped with the
 Yan grows through real open-source collaboration. The following are contributions Yan has participated in.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Master-Norna/yan/readme-contributions/assets/readme/contributions.svg" alt="Open-source contributions" width="100%">
+  <img src="https://raw.githubusercontent.com/yan-systems/yan/readme-contributions/assets/readme/contributions.svg" alt="Open-source contributions" width="100%">
 </p>

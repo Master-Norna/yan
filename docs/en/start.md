@@ -30,7 +30,7 @@ If you'd rather not install Node first, use the portable package: it unzips to a
 
 ## macOS portable package
 
-Download `yan-<version>-mac-arm64.zip` from [Releases](https://github.com/Master-Norna/yan/releases/latest), unzip it and double-click `start.command` inside the `言` folder. The bridge uses the bundled official Node (including npm). The bundled Node's directory is appended to PATH for commands, so existing system tools still take precedence. Python and ffmpeg aren't bundled; install them separately if needed and **Settings → Environment** can detect them. There is no Intel portable package. Chats, Files and settings still use the current storage location.
+Download `yan-<version>-mac-arm64.zip` from [Releases](https://github.com/yan-systems/yan/releases/latest), unzip it and double-click `start.command` inside the `言` folder. The bridge uses the bundled official Node (including npm). The bundled Node's directory is appended to PATH for commands, so existing system tools still take precedence. Python and ffmpeg aren't bundled; install them separately if needed and **Settings → Environment** can detect them. There is no Intel portable package. Chats, Files and settings still use the current storage location.
 
 Yan does not add signing or notarization to this package. If a recent macOS version blocks the first launch, and you're sure the file came from the official Releases page and hasn't been tampered with, go to **System Settings → Privacy & Security → Open Anyway**, then confirm. This makes an exception for this file; leave system protections on. See [Apple's instructions](https://support.apple.com/en-us/102445).
 

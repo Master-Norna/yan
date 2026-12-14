@@ -38,7 +38,7 @@ class ContributionTests(unittest.TestCase):
         self.assertTrue(feed.credited(commit(message="Fix", login="Agent-Yan")))
         self.assertTrue(feed.credited(commit(login="unrelated-user")))
         self.assertTrue(feed.external("Master-Norna/another-project"))
-        self.assertFalse(feed.external("master-norna/YAN"))
+        self.assertFalse(feed.external("yan-systems/YAN"))
         self.assertFalse(feed.external("MASTER-NORNA/TIANLAI"))
         self.assertIsNone(feed.pr_row(pr(), "Master-Norna/tianlai"))
 
@@ -47,7 +47,7 @@ class ContributionTests(unittest.TestCase):
         standalone = commit(sha="b"*40, message="Direct commit", login="Agent-Yan")
         unrelated = commit(sha="c"*40, message="Mention Agent-Yan")
         fork = commit(sha="d"*40, fork=True)
-        own = commit(sha="e"*40, repo="Master-Norna/yan")
+        own = commit(sha="e"*40, repo="yan-systems/yan")
         maintainer_only = commit(sha="f"*40, message="Fix", login="Master-Norna")
         queries = []
 
