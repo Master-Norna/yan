@@ -25,6 +25,7 @@ function page(shared, disk, tag) {
     "saveConfigNow",
     "metaOf",
     "hydrateStore",
+    "restoreConfigBase",
     // 只换掉 IndexedDB：hydrateStore 走到 openStateDb 就退回来，前面那一段启动赋值照常执行
     "reload: () => { store = loadStore(); }",
     "seed: savedAt => { metaHash = hashText(JSON.stringify(metaOf())); configBase = JSON.stringify(metaOf()); configBaseHash = hashText(configBase); configSyncedAt = savedAt; metaDirty = false; localStorage.setItem('yan-store-root', 'R'); localStorage.setItem('yan-config-base', JSON.stringify({ root: 'R', savedAt, meta: configBase })); writeMeta({ disk: false }); }",
@@ -189,4 +190,32 @@ test("开页时把未确认改动与正文指纹一并读进来", async () => {
   await late.hydrate();
   assert.equal(late.cache().dirty, true, "正文旁记着未确认的改动");
   assert.equal(late.cache().hash, late.hashOf(), "指纹取自同一份正文");
+  // 指纹是开页那一刻的：此后页面自己改了配置，现算的指纹会变，metaHash 不该跟着漂
+  const bootHash = late.cache().hash;
+  late.setTheme("dark");
+  assert.equal(late.cache().hash, bootHash, "开页记下的指纹不随页面改动漂");
+  assert.notEqual(late.hashOf(), bootHash, "正文已变，现算的指纹应跟着变");
+});
+
+// 正文旁的基准指纹与眼前这份对不上（别页在开页期间推进过基准）：restoreConfigBase 要把
+// configCacheMismatch 置真，syncConfigWithDisk 才走「采用磁盘」那一支，不拿旧正文写回
+test("开页时基准指纹对不上：认得出不是本页的编辑", async () => {
+  const shared = makeStorage(),
+    disk = { value: null, savedAt: 100 },
+    tag = { count: 0 },
+    seed = page(shared, disk, tag);
+  seed.setup(shared, disk, tag);
+  seed.reload();
+  seed.seed(100);
+  disk.value = JSON.parse(JSON.stringify(seed.metaOf()));
+  const raw = JSON.parse(shared.getItem("yan-chat-v1"));
+  raw.__yanStorage.base = "h0";
+  raw.__yanStorage.dirty = true;
+  shared.setItem("yan-chat-v1", JSON.stringify(raw));
+  const late = page(shared, disk, tag);
+  late.setup(shared, disk, tag);
+  late.reload();
+  await late.hydrate();
+  late.restoreConfigBase();
+  assert.equal(late.cache().mismatch, true, JSON.stringify(late.cache()));
 });
