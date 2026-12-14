@@ -3,8 +3,9 @@
 
 // ---------- 上下文计数：下一问会送出多少（估算），随输入、流式生成实时变；作答中改显本答这一轮的请求 ----------
 // 与真正发送时的拼法同源（系统提示 + 工具定义 + 上次撮要以来的往来 + 行迹摘要 + 草稿 + 案上待发的附件与引文
-// + 这一问之后附的目录记忆与图），附件按入库时记下的字数估。
-// 作答中每轮先估这一轮送出的请求，接口有报提示用量再校正。一答之内撮要压掉往来，下一问的估算看不出来，本答的请求才看得出来。
+// + 这一问之后附的目录记忆与图），附件按入库时记下的字数估。一答之内撮过要的，正文只算笔记之后接着写的那一段
+//（见 14-chat-engine/00-history.js 的 foldWindow），与重装送出去的同一份。
+// 作答中每轮先估这一轮送出的请求，接口有报提示用量再校正。一答之内撮要压掉往来，下一问的估算跟着回落。
 /** @param {Conversation} c */
 function contextEstimate(c, draft = "", pending = null, profile = activeProfile(c)) {
   if (!c) return 0;
@@ -37,12 +38,18 @@ function contextEstimate(c, draft = "", pending = null, profile = activeProfile(
     return sum;
   };
   for (const m of source) {
-    n += 4 + estimateText(String(m.content || "")) + (m.quote?.text ? estimateText(m.quote.text) : 0);
+    // 撮过要的一答：重装只从笔记之后接上（见 00-history.js 的 foldWindow），估算照同一份算，
+    // 不然读数按整段正文虚高，自动压前文也就压早了一拍
+    const window = m.role === "assistant" ? foldWindow(m) : null,
+      body = window?.foldStep ? window.content.slice(window.base) : String(m.content || "");
+    n += 4 + estimateText(body) + (m.quote?.text ? estimateText(m.quote.text) : 0);
     if (m.role === "assistant") {
       n += estimateText(stepsDigest(m));
-      // 途中递进来、往后插回这一答的话（见 answerParts）：按那一步记下的原话估，不必真去装（补言会去取附件原件）
+      // 途中递进来、往后插回这一答的话（见 answerParts）：按那一步记下的原话估，不必真去装（补言会去取附件原件）。
+      // 已被撮要盖住的那些不再出场，也不该算
       for (const step of m.steps || [])
-        if (step.status === "done" && TOOLS.get(step.name)?.replay) n += 4 + estimateText(String(step.report ?? step.note ?? ""));
+        if (step.status === "done" && TOOLS.get(step.name)?.replay && !window.dropped(step))
+          n += 4 + estimateText(String(step.report ?? step.note ?? ""));
     }
     n += filesOf(m.attachments, m === lastUser, m === lastUser || m.id === pictured);
   }
@@ -62,8 +69,8 @@ function contextEstimate(c, draft = "", pending = null, profile = activeProfile(
 }
 let gaugeTimer = null;
 // 作答中每轮发送前先按装好的请求估算，随后有实测才校正（见 30-rounds.js）；撮要后的回落也不必等接口报数。
-// 一答之内撮要压掉较早的往来后，这个数会明显回落。空闲时仍估下一问——被撮掉的工具往来本就不随下一问重装，
-// 那个估算撮要前后不动（见 60-context.js 的 foldByModel），撮要有没有用只有看本答的请求才看得出
+// 一答之内撮要压掉较早的往来后，这个数会明显回落。空闲时仍估下一问——被撮掉的那一段本就不随下一问重装
+//（见 14-chat-engine/00-history.js 的 foldWindow），估算与重装同源，压掉了多少在读数上就看得见
 function updateContextGauge() {
   const gauge = $("#contextGauge");
   if (!gauge) return;
