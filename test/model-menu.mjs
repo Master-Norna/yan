@@ -167,6 +167,47 @@ try {
     (await evalJs(`document.querySelector("#welcome .model-trigger .model-extra").textContent`)).includes("自动化")
   );
 
+  // 矮窗里菜单往上开：点一档只该换点亮的那一档，不该让整张卡片闪一下——开层动画（menuRise）若被重播，
+  // 卡片会从透明、偏下五像素再升起一遍。时刻记着菜单上的动画，点完再取，有从头播的就是闪了
+  await send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 520, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+  await evalJs(`document.querySelector("#welcome .model-trigger").click(); true`);
+  await waitFor(`!document.querySelector("#modelMenu").classList.contains("hidden")`);
+  check("a short window makes the menu open upward", await evalJs(`document.querySelector("#modelMenu").classList.contains("drop-up")`));
+  // 先等打开这次的开层动画跑完：否则抓到的是它自己还没播完的那一段，不是重播
+  await sleep(400);
+  check(
+    "the opening animation has settled before we click",
+    await evalJs(`document.querySelector("#modelMenu").getAnimations().length === 0`)
+  );
+  await evalJs(
+    `(() => {
+      const menu = document.querySelector("#modelMenu");
+      window.__replays = [];
+      const take = where => {
+        for (const a of menu.getAnimations?.() || [])
+          window.__replays.push([where, a.animationName || "?", Math.round(a.currentTime || 0), a.playState]);
+      };
+      window.__takeReplays = take;
+      window.__replayOb = new MutationObserver(() => take("attr"));
+      window.__replayOb.observe(menu, { attributes: true, attributeFilter: ["class", "style"] });
+      return true;
+    })()`
+  );
+  await evalJs(`document.querySelector('#modelMenu [data-reasoning="high"]').click(); true`);
+  await sleep(120);
+  const replays = await evalJs(`(() => { window.__replayOb.disconnect(); window.__takeReplays("settle"); return window.__replays; })()`);
+  check("picking a level does not replay the menu's opening animation", replays.length === 0, JSON.stringify(replays.slice(0, 6)));
+  check(
+    "and the level is lit without the menu closing",
+    (await evalJs(`!!document.querySelector('#modelMenu [data-reasoning="high"].active')`)) &&
+      (await evalJs(`!document.querySelector("#modelMenu").classList.contains("hidden")`))
+  );
+  await send("Emulation.clearDeviceMetricsOverride");
+  await sleep(200);
+  await evalJs(`document.querySelector("#welcome .model-trigger").click(); true`);
+  await sleep(200);
+
   // 窄屏：两边都放不下，就地摊开在栏下
   await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 760, deviceScaleFactor: 1, mobile: false });
   await sleep(300);

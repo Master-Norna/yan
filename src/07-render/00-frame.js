@@ -118,7 +118,9 @@ function closeModelMenu() {
 function positionModelMenu(button) {
   const menu = $("#modelMenu");
   if (!button || menu.classList.contains("hidden")) return;
-  menu.classList.remove("drop-up");
+  // 不要把 drop-up 先摘掉再按判定戴回去：它只管 top/bottom 与动画名，量 scrollHeight 不必先回原样；
+  // 而摘一下再戴回去，animation-name 一来一回变了两回，浏览器会把开层动画从透明、偏五像素处重播一遍——
+  // 菜单往上开时（点在输入框上方）点一下档位，整张卡片就闪一下。只在方向真的变了时才动它
   menu.style.removeProperty("max-height");
   const rect = button.getBoundingClientRect(),
     gap = 9,
