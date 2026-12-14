@@ -953,7 +953,7 @@ async function workToggleEditor(path = "") {
     workActivate(work.active);
     $("#fileViewerStage .work-file-editor")?.focus({ preventScroll: true });
   } catch (error) {
-    toast(t`打开失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
+    toast(t`打开失败：${tr(/** @type {any} */ (error).message || error).slice(0, 120)}`);
   }
 }
 // 有未存的稿要离开（退出编辑、叉掉页签）：问「存还是弃」——点别处即留下接着改。
@@ -1025,7 +1025,7 @@ async function workStaleExit(tab, draft, data = {}) {
     disk = await bridge("/api/work/read", { ...draft.scope, editor: true }, AbortSignal.timeout(8000));
   } catch (error) {
     if (!stayed()) return;
-    toast(t`读取磁盘版本失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
+    toast(t`读取磁盘版本失败：${tr(/** @type {any} */ (error).message || error).slice(0, 120)}`);
     return;
   }
   if (!stayed()) return;
@@ -1114,7 +1114,7 @@ async function workSaveEditor(tab) {
     workPaintTabs();
     if (work.open) void workRefresh();
   } catch (error) {
-    toast(t`保存失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
+    toast(t`保存失败：${tr(/** @type {any} */ (error).message || error).slice(0, 120)}`);
   } finally {
     draft.saving = false;
     delete draft.sent;
@@ -1230,7 +1230,7 @@ async function workPick() {
     workPaint();
     await workRefresh();
   } catch (error) {
-    toast(t`打开失败：${String(/** @type {any} */ (error).message || error).slice(0, 80)}`);
+    toast(t`打开失败：${tr(/** @type {any} */ (error).message || error).slice(0, 80)}`);
   }
 }
 /** 点路径里的一级或子目录，都走这一条 */
@@ -1303,7 +1303,7 @@ async function workLoadBranch(path, animate = false) {
     request.entries = [];
     request.dirs = [];
     request.truncated = false;
-    request.error = String(error.message || error).slice(0, 160);
+    request.error = tr(error.message || error).slice(0, 160);
   }
   if (animate && !previous?.ready && work.open && work.mode === "list" && work.expanded.has(path)) workPaintBranch(path);
   else workPaint();
@@ -1368,7 +1368,7 @@ async function workSearch(query) {
     work.searchStatus = limited ? t("搜索范围有限") : work.searchRows.length ? "" : t("没有匹配内容");
   } catch (error) {
     if (rev !== work.rev) return;
-    work.searchStatus = t`目录不可用：${String(error.message || error).slice(0, 160)}`;
+    work.searchStatus = t`目录不可用：${tr(error.message || error).slice(0, 160)}`;
   } finally {
     if (work.searchController === controller) work.searchController = null;
   }
@@ -1551,7 +1551,7 @@ async function workRefresh(manual = false) {
     work.dirs = [];
     work.full = false;
     work.truncated = false;
-    work.error = String(/** @type {any} */ (error).message || error).slice(0, 160);
+    work.error = tr(/** @type {any} */ (error).message || error).slice(0, 160);
   }
   workPaint();
   workPaintOpenDiff();
@@ -2264,7 +2264,7 @@ async function workCommitInline() {
       else workPaintTabs();
     } catch (error) {
       if (work.rootRev !== rootRev || !ownsInline()) return;
-      toast(t`重命名失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
+      toast(t`重命名失败：${tr(/** @type {any} */ (error).message || error).slice(0, 120)}`);
       workFocusRename(!isDir);
     } finally {
       if (ownsInline()) work.renameSaving = false;
@@ -2305,7 +2305,7 @@ async function workCommitInline() {
     }
   } catch (error) {
     if (work.rootRev !== rootRev || !ownsInline()) return;
-    toast(t`创建失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
+    toast(t`创建失败：${tr(/** @type {any} */ (error).message || error).slice(0, 120)}`);
     workFocusRename(false);
   } finally {
     if (ownsInline()) work.renameSaving = false;
@@ -2356,7 +2356,7 @@ async function workDeletePath(targetPath, isDir) {
     await workRefresh();
     if (activeRemoved && work.active >= 0) workActivate(work.active);
   } catch (error) {
-    toast(t`删除失败：${String(/** @type {any} */ (error).message || error).slice(0, 120)}`);
+    toast(t`删除失败：${tr(/** @type {any} */ (error).message || error).slice(0, 120)}`);
   }
 }
 async function workRevealPath(path) {
@@ -2364,7 +2364,7 @@ async function workRevealPath(path) {
   try {
     await bridge("/api/archive/open", { file: path, reveal: true }, AbortSignal.timeout(8000));
   } catch (error) {
-    toast(t`打开失败：${String(/** @type {any} */ (error).message || error).slice(0, 80)}`);
+    toast(t`打开失败：${tr(/** @type {any} */ (error).message || error).slice(0, 80)}`);
   }
 }
 async function workOpenNative(path) {
@@ -2372,7 +2372,7 @@ async function workOpenNative(path) {
   try {
     await bridge("/api/archive/open", { file: path }, AbortSignal.timeout(8000));
   } catch (error) {
-    toast(t`打开失败：${String(/** @type {any} */ (error).message || error).slice(0, 80)}`);
+    toast(t`打开失败：${tr(/** @type {any} */ (error).message || error).slice(0, 80)}`);
   }
 }
 function workOpenTerminalAt(dir) {

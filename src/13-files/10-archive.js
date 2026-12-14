@@ -53,7 +53,7 @@ async function refreshArchive() {
       if (libraryDir && !archiveDirs.some(dir => dir.path === libraryDir)) libraryDir = "";
     })
     .catch(error => {
-      if (sameRoot() && archiveEntries === null) toast(t`卷宗目录不可用：${String(error.message || error).slice(0, 80)}`);
+      if (sameRoot() && archiveEntries === null) toast(t`卷宗目录不可用：${tr(error.message || error).slice(0, 80)}`);
     })
     .finally(() => {
       if (archiveLoading !== loading) return;
@@ -280,7 +280,7 @@ async function commitLibraryRename(value) {
     if (scope !== bootstrap.store || root !== archiveDir()) return;
     rebaseDeliverables(path, moved.path);
   } catch (error) {
-    toast(t`改名失败：${String(error.message || error).slice(0, 80)}`);
+    toast(t`改名失败：${tr(error.message || error).slice(0, 80)}`);
   }
   await refreshArchive();
 }
@@ -300,7 +300,7 @@ async function newArchiveFolder() {
     libraryRenaming = made.path;
     await refreshArchive();
   } catch (error) {
-    toast(t`新建失败：${String(error.message || error).slice(0, 80)}`);
+    toast(t`新建失败：${tr(error.message || error).slice(0, 80)}`);
   }
 }
 /** dir：落进卷宗的哪一层，缺省为根（导出、附件上的「藏」都落在根上；卷宗页上拖入的落在此刻所在的那一层） @param {string} name @param {Blob} body 原件 */
@@ -333,7 +333,7 @@ async function moveArchiveItem(path, dir) {
     rebaseDeliverables(path, moved.path);
     toast(t`已移入「${dir ? dir.split("/").pop() : t("卷宗")}」${renamed ? t`，同名已有，改作 ${moved.name}` : ""}`);
   } catch (error) {
-    toast(t`移动失败：${String(error.message || error).slice(0, 80)}`);
+    toast(t`移动失败：${tr(error.message || error).slice(0, 80)}`);
   }
   await refreshArchive();
 }
@@ -357,7 +357,7 @@ async function cleanScratch(conversation) {
       await refreshArchive();
     }
   } catch (error) {
-    if (!conversation) toast(t`清理失败：${String(error.message || error).slice(0, 80)}`);
+    if (!conversation) toast(t`清理失败：${tr(error.message || error).slice(0, 80)}`);
   }
 }
 async function addLibraryFiles(fileList, dir = libraryDir) {
@@ -375,7 +375,7 @@ async function storeLibraryFiles({ items, root = archiveDir(), targetDir = libra
       await putArchiveFile(file.name, file, dir, root);
       added += 1;
     } catch (error) {
-      toast(t`${file.name} 收入失败：${String(error.message || error).slice(0, 60)}`);
+      toast(t`${file.name} 收入失败：${tr(error.message || error).slice(0, 60)}`);
     }
   }
   await refreshArchive();
@@ -425,7 +425,7 @@ async function addLibraryEntries(entries, targetDir = libraryDir) {
   try {
     for (const entry of entries) await walk(entry, targetDir);
   } catch (error) {
-    toast(t`文件夹未能收入：${String(/** @type {any} */ (error).message || error).slice(0, 80)}`);
+    toast(t`文件夹未能收入：${tr(/** @type {any} */ (error).message || error).slice(0, 80)}`);
   }
   await storeLibraryFiles({ items, root, targetDir, folders });
 }
@@ -446,7 +446,7 @@ async function saveDraggedAttachment(id, root = archiveDir()) {
     // 收入的是卷宗根目录：卷宗页正列着根目录时不另说，格子里的新件已经在那儿了
     if (view !== "library" || libraryDir) toast(t`${saved.name} 已收入卷宗`);
   } catch (error) {
-    toast(t`收入失败：${String(error.message || error).slice(0, 80)}`);
+    toast(t`收入失败：${tr(error.message || error).slice(0, 80)}`);
   }
 }
 // 删一项：夹连同里头的一并删，可见列表不是完整的磁盘清单。
@@ -467,7 +467,7 @@ async function removeArchiveItem(path) {
     await bridge("/api/archive/remove", { root, path, kind: dir ? "dir" : "file" }, AbortSignal.timeout(20000));
     toast(t("已删除"));
   } catch (error) {
-    toast(t`删除失败：${String(error.message || error).slice(0, 80)}`);
+    toast(t`删除失败：${tr(error.message || error).slice(0, 80)}`);
   }
   await refreshArchive();
 }
@@ -518,7 +518,7 @@ async function placeLocalFile(source, key = draftKey(), name = "", sourceView = 
     else renderAttachments();
     setTimeout(() => (currentConversation() ? $("#chatInput") : $("#welcomeInput")).focus(), 0);
   } catch (error) {
-    toast(t`置入失败：${String(error.message || error).slice(0, 80)}`);
+    toast(t`置入失败：${tr(error.message || error).slice(0, 80)}`);
   }
 }
 
