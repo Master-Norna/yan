@@ -45,6 +45,8 @@ async function compactTranscript(messages) {
 // 撮要期间「对话有没有变」只看消息本身：转写里的补言原件路径取自桥接、附件内联预算取自当前模型，
 // 桥接抖一下或换了模型，同一份对话会攒出不同的字，把好好的摘要弃掉；帮手在后台推进也会让行迹那几行变样。
 // 记的是消息与步骤自己的字段，不与此刻的外部取值混在一起（见报告线索）。
+// 收进去的字段要是真正进了转写的那些：行迹那几行取 title 与 result（见 00-history.js 的 stepsDigest），
+// 重装取 fold（哪一段被笔记替掉）；漏了它们，实际变了也当没变
 function messageStamp(m) {
   const file = item => [item?.id || "", item?.name || "", Number(item?.size) || 0, item?.kind || ""];
   return hashText(
@@ -60,6 +62,7 @@ function messageStamp(m) {
         step?.id || "",
         step?.name || "",
         step?.status || "",
+        step?.title || "",
         step?.note ?? "",
         step?.result ?? "",
         step?.output ?? "",
@@ -69,6 +72,7 @@ function messageStamp(m) {
         Number(step?.at) || 0,
         Number(step?.atSeq) || 0,
         step?.change || "",
+        step?.fold ? [Number(step.fold.until) || 0, Number(step.fold.to) || 0, (step.fold.covered || []).join("|")] : null,
         (step?.attachments || []).map(file)
       ])
     ])
@@ -116,10 +120,11 @@ async function compactContext(c, { auto = false, before = null, profile = active
   compactingIds.add(c.id);
   renderConversation();
   try {
-    // 途中递进来的补言、回报按到达的位置排进这一答（见 answerParts），摘要才分得清先后；问里的引文照送给模型的样子，附件记个名
-    const asked = (await compactTranscript(source)).join("\n\n"),
-      // 开工时把这几个消息本身记个戳：回来时比它，不重攒转写
-      stamp = source.map(messageStamp).join(","),
+    // 先记戳、再攒转写：转写是异步攒的（补言的原件路径要问桥接），攒的途中消息还能被改。
+    // 戳若等攒完再记，记下的就是改后的内容，拿改前的它攒出来的摘要也会被认下（见复审）
+    const stamp = source.map(messageStamp).join(","),
+      // 途中递进来的补言、回报按到达的位置排进这一答（见 answerParts），摘要才分得清先后；问里的引文照送给模型的样子，附件记个名
+      asked = (await compactTranscript(source)).join("\n\n"),
       // 上一份摘要是更早前文的唯一留存：一并喂进去，新摘要才是累积的
       transcript = earlier ? `${t`更早的前文（上一份摘要）：${earlier}`}\n\n${asked}` : asked;
     // 转写可能很长、模型可能先思考再写：超时给足五分钟。这段对话开了思考档位的，压缩时降到最低一档：摘要用不着深想

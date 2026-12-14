@@ -4,6 +4,7 @@
 // 戳记只看消息本身：转写里的附件原件路径、内联预算都取自此刻的环境，不能拿来判「对话改没改」。
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { load } from "./harness.mjs";
 
 const f = load(["applyCompaction", "compactTranscript", "messageStamp", "setBridge: fn => { bridge = fn; }"]);
@@ -120,4 +121,48 @@ test("外部取值变了、消息没变：摘要照收", async () => {
   await f.applyCompaction(c, source, stamp, "摘要正文");
   assert.equal(c.messages.filter(m => m.role === "context").length, 1);
   assert.equal(c.messages.find(m => m.role === "context").summary, "摘要正文");
+});
+
+// 复审（后一半）：转写是异步攒的——补言的原件路径要问桥接。戳记若等攒完才记，
+// 记下的就是「攒完之后」的内容，而拿「攒之前」那份内容生成的摘要却会被认下。
+// 这条时序在这里没有可注入的模型与桥接来端到端复现，改成盯住源码里的先后：
+// 戳必须在 compactTranscript 那一次 await 之前就定下
+test("戳记取在攒转写之前：异步那一段里被改的，仍算动过", () => {
+  const file = readFileSync(new URL("../../src/14-chat-engine/60-context.js", import.meta.url), "utf8"),
+    body = file.slice(file.indexOf("async function compactContext("));
+  assert.ok(body.length > 0);
+  const stampAt = body.indexOf("source.map(messageStamp)"),
+    awaitAt = body.indexOf("await compactTranscript(source)");
+  assert.ok(stampAt >= 0, "找不到记戳的那一行");
+  assert.ok(awaitAt >= 0, "找不到攒转写的那一次 await");
+  assert.ok(stampAt < awaitAt, "先记戳，再去攒转写");
+});
+
+// 复审：戳里收的必须是真正进了转写的字段。行迹那几行取 title 与 result（见 stepsDigest），
+// 重装取 fold（哪一段被笔记替掉）；漏了它们，实际变了也会当成没变，旧摘要照样落地
+test("行迹的题、被盖住的段落变了：也算动过，摘要弃掉", async () => {
+  const source = [
+      { id: "u1", role: "user", content: "问" },
+      {
+        id: "a1",
+        role: "assistant",
+        content: "答",
+        steps: [
+          { id: "t1", name: "run_command", arguments: "{}", status: "done", title: "跑测试", result: "通过", at: 1 },
+          { id: "f1", name: "fold", arguments: "{}", status: "done", note: "笔记", at: 2, fold: { until: 2, to: 2, covered: [] } }
+        ]
+      }
+    ],
+    c = { messages: source.map(m => ({ ...m, steps: (m.steps || []).map(step => ({ ...step })) })) },
+    stamp = stampOf(source);
+  c.messages[1].steps[0].title = "跑另一件事";
+  await assert.rejects(() => f.applyCompaction(c, source, stamp, "旧摘要"), /又写了新内容/);
+  // 题改回来、换 fold 变：同样算动过
+  c.messages[1].steps[0].title = "跑测试";
+  await f.applyCompaction(c, source, stamp, "摘要正文");
+  const c2 = {
+    messages: source.map(m => ({ ...m, steps: (m.steps || []).map(step => ({ ...step, fold: step.fold && { ...step.fold } })) }))
+  };
+  c2.messages[1].steps[1].fold.until = 1;
+  await assert.rejects(() => f.applyCompaction(c2, source, stamp, "旧摘要"), /又写了新内容/);
 });
