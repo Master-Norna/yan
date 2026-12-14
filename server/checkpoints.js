@@ -141,9 +141,11 @@ function ignored(rules, rel, dir) {
 /** @param {{ home: () => string, skip?: () => string[], deleted?: (id: string) => boolean, route?: typeof jsonRoute }} options */
 module.exports = function createCheckpoints({ home, skip = () => [], deleted = () => false, route = jsonRoute }) {
   const same = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
-  /** @param {string} dir */
+  /** @typedef {{ dir: string, objects: string, book: string, index: string }} StoreDirs */
+  /** @typedef {StoreDirs & { full: string, alt?: StoreDirs }} Store */
+  /** @param {string} dir @returns {StoreDirs} */
   const storeAt = dir => ({ dir, objects: path.join(dir, "对象"), book: path.join(dir, "册"), index: path.join(dir, "索引.json") });
-  /** @param {string} root */
+  /** @param {string} root @returns {Store} */
   function storeOf(root) {
     const full = path.resolve(root);
     // 键与 root-lock 同口径：同一处经目录联接换一种写法进来的，也算同一份册（见报告线索）。
@@ -152,14 +154,36 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
     try {
       actual = physicalPath(full);
     } catch {}
-    const code = crypto
-      .createHash("sha1")
-      .update(process.platform === "win32" ? actual.toLowerCase() : actual)
-      .digest("hex")
-      .slice(0, 12);
-    return { full, ...storeAt(path.join(home(), code)) };
+    const codeOf = dir =>
+      crypto
+        .createHash("sha1")
+        .update(process.platform === "win32" ? dir.toLowerCase() : dir)
+        .digest("hex")
+        .slice(0, 12);
+    const code = codeOf(actual),
+      /** @type {Store} */
+      store = { full, ...storeAt(path.join(home(), code)) };
+    // 早先按字面路径分册（同一处经目录联接换了写法进来的，那时算两本）。新的这一本里找不到某张册时回旧的那一本找：
+    // 只读、不搬、不合并，也不删——旧册连同它的对象都还在原处，退回照样能用（见报告线索的兼容一条）
+    const legacy = codeOf(full);
+    if (legacy !== code) store.alt = storeAt(path.join(home(), legacy));
+    return store;
   }
   const objectPath = (store, hash) => path.join(store.objects, hash.slice(0, 2), hash.slice(2));
+  // 旧的册连同它的对象留在旧的那一份里：这一份里没有就回那里找（只是读，不搬也不删）
+  const objectFile = (store, hash) => {
+    const primary = objectPath(store, hash);
+    if (!store.alt || fs.existsSync(primary)) return primary;
+    const legacy = objectPath(store.alt, hash);
+    return fs.existsSync(legacy) ? legacy : primary;
+  };
+  const objectBytes = (store, hash) => fs.readFileSync(objectFile(store, hash));
+  // 同一张册可能只在旧的那一本里（这个键那时按字面路径记下的）
+  const pageOf = (store, key) => {
+    const page = readJsonFile(path.join(store.book, `${key}.json`), null);
+    if (page || !store.alt) return page;
+    return readJsonFile(path.join(store.alt.book, `${key}.json`), null);
+  };
   // 同一个目录一回只办一件（两段对话同绑一个目录、同时动手）：索引、对象都不至于互相踩
   /** @type {Map<string, Promise<any>>} */
   const queues = new Map();
@@ -336,7 +360,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
   // ---------- 对照、退回 ----------
   // 册上那一刻：路径 → 哈希；不明的另记（退回时不碰）
   function snapshotOf(store, key) {
-    const page = readJsonFile(path.join(store.book, `${key}.json`), null);
+    const page = pageOf(store, key);
     if (!page?.tree) throw Error("这一答的检查点已不在");
     const files = new Map(),
       unknown = new Set(),
@@ -344,7 +368,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       modes = new Map();
     const read = (hash, rel) => {
       if (!/^[0-9a-f]{40}$/.test(hash)) throw Error("检查点目录对象编号无效");
-      const bytes = fs.readFileSync(objectPath(store, hash));
+      const bytes = objectBytes(store, hash);
       if (crypto.createHash("sha1").update(bytes).digest("hex") !== hash) throw Error("检查点目录对象内容与编号不符");
       const items = JSON.parse(bytes.toString("utf8"));
       for (const [kind, name, ref, , mode] of items) {
@@ -555,7 +579,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       for (const change of changes) {
         if (!change.hash) continue;
         try {
-          if ((await fileHash(objectPath(store, change.hash))) !== change.hash) throw Error("检查点文件对象内容与编号不符");
+          if ((await fileHash(objectFile(store, change.hash))) !== change.hash) throw Error("检查点文件对象内容与编号不符");
         } catch (error) {
           failed.push(`${change.path}：${errorText(error, 80)}`);
         }
@@ -590,7 +614,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
             temp = path.join(parent, `.yan-restore-${process.pid}-${crypto.randomBytes(8).toString("hex")}.tmp`);
             const hash = crypto.createHash("sha1");
             await pipeline(
-              fs.createReadStream(objectPath(store, change.hash)),
+              fs.createReadStream(objectFile(store, change.hash)),
               new Transform({
                 transform(chunk, _encoding, done) {
                   hash.update(chunk);

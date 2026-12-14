@@ -1100,3 +1100,55 @@ test("退回：真缺件由上一回补回后重跑，仍过得去", async () =>
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+// 复审：册的键由「字面路径」改成「真实路径」，旧版按字面路径记下的册不能就此失联。
+// 同一处经目录联接换一种写法进来时，新的那一本里找不到，就回旧的那一本找：
+// 只读、不搬、不合并、也不删——旧册连同它的对象都还在原处，退回照样能用
+test("旧版按字面路径记的册，换了口径之后仍读得到", async t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
+    real = path.join(base, "真处"),
+    link = path.join(base, "别名"),
+    home = path.join(base, "检查点");
+  fs.mkdirSync(real);
+  try {
+    fs.symlinkSync(real, link, process.platform === "win32" ? "junction" : "dir");
+  } catch (error) {
+    fs.rmSync(base, { recursive: true, force: true });
+    return t.skip(`本机建不了目录联接：${error.code}`);
+  }
+  const codeOf = dir =>
+    createHash("sha1")
+      .update(process.platform === "win32" ? dir.toLowerCase() : dir)
+      .digest("hex")
+      .slice(0, 12);
+  let first = null,
+    second = null;
+  try {
+    first = await serve(home);
+    write(real, "a.txt", "A");
+    // 按真实路径拍一张：写进「真实路径」那一本
+    assert.equal((await first.post("/api/checkpoint/take", { root: real, conversation: "c1", answer: "m1" })).status, 200);
+    const [created] = fs.readdirSync(home);
+    // 把这一本改成旧口径的名字：旧版是按用户写下的那串字面路径分册的
+    fs.renameSync(path.join(home, created), path.join(home, codeOf(path.resolve(link))));
+    await first.close();
+    first = null;
+    // 换成经别名进来的路：新的那一本里没有这张册，要回旧的那一本找到它
+    second = await serve(home);
+    const key = { root: link, conversation: "c1", answer: "m1" };
+    const diff = await second.post("/api/checkpoint/diff", key);
+    assert.equal(diff.status, 200, JSON.stringify(diff));
+    fs.rmSync(path.join(real, "a.txt"));
+    const done = await restore(second.post, key);
+    assert.equal(done.status, 200, JSON.stringify(done));
+    assert.equal(done.restored, 1, JSON.stringify(done));
+    assert.equal(fs.readFileSync(path.join(real, "a.txt"), "utf8"), "A");
+    // 旧册只是被读到：它连同对象仍留在原处，没有搬也没有合并
+    assert.equal(fs.existsSync(path.join(home, codeOf(path.resolve(link)))), true);
+  } finally {
+    // 断言没过也要把两个服务收掉，否则跑测会挂在没关的监听上
+    await first?.close();
+    await second?.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
