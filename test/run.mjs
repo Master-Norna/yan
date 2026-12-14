@@ -5,6 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { connect, STAGE_DEBUG_PORT, PAGE } from "./lib.mjs";
 import { probeTestPort } from "./helpers/test-ports.mjs";
 import { inspectSpecResult } from "./helpers/spec-result.mjs";
+import { selectSpecFiles } from "./helpers/spec-select.mjs";
 import { checkSyntax } from "./helpers/syntax-check.mjs";
 import { existsSync, mkdirSync, rmSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -176,9 +177,16 @@ for (const port of [BRIDGE_PORT, SECURITY_PORT, 8798, DEBUG_PORT, STAGE_DEBUG_PO
 tryRm(TMP);
 mkdirSync(TMP, { recursive: true });
 try {
-  const wants = name => !only.length || only.some(o => name.includes(o));
+  const files = readdirSync(HERE).filter(f => f.endsWith(".mjs")),
+    { matched, unknown } = selectSpecFiles(files, only);
+  // 显式给了名字却一个文件都没匹配，多半是拼错：不能静默落成「0 过 0 败、退出码 0」，
+  // 那会把「根本没选中用例」当成通过。只认文件名；分片、只出统计的脚本照旧
+  if (unknown.length) {
+    console.error(`没有文件名包含「${unknown.join(" ")}」；单测请用 npm run unit，沙箱回放请直接跑 node test/sandbox-replay.mjs`);
+    process.exit(2);
+  }
   // 桥接安全检查：单独一个桥接实例，不需要浏览器
-  if (wants("bridge-security") && inShard(0)) {
+  if (matched.includes("bridge-security.mjs") && inShard(0)) {
     // 这一路的存储根在 TMP/security，不在下面统一清的 TMP/.yan 里：上一回留的配置会让 savedAt 接着往上加，断言对不上
     rmSync(path.join(TMP, "security"), { recursive: true, force: true });
     start(process.execPath, ["server.js"], {
@@ -196,13 +204,8 @@ try {
   }
   // 排除的不是用例：run.mjs / lib.mjs 是骨架，fake-llm、fake-mcp 是假服务，bridge-security 单起一个端口。
   // sandbox-replay 要有真实对话，另行手跑。prompt-size 随套件运行，但只报数字，不按差值判 PASS / FAIL。
-  const specs = readdirSync(HERE)
-    .filter(
-      f =>
-        f.endsWith(".mjs") &&
-        !["run.mjs", "lib.mjs", "fake-llm.mjs", "fake-mcp.mjs", "bridge-security.mjs", "sandbox-replay.mjs"].includes(f)
-    )
-    .filter(wants)
+  const specs = matched
+    .filter(f => !["run.mjs", "lib.mjs", "fake-llm.mjs", "fake-mcp.mjs", "bridge-security.mjs", "sandbox-replay.mjs"].includes(f))
     .sort()
     // 第零项留给独立的桥接安全用例，其他文件按排序后的序号轮流分配。
     .filter((_, index) => inShard(index + 1));
