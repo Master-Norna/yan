@@ -99,10 +99,13 @@ def retry_wait(error, attempt):
 def fetch_json(repo, path, token, deadline=None):
     """One GET, with the retries GitHub asks of clients that get refused.
 
-    Same policy as readme_contributions.api(): a rate limited 403 or an
-    upstream 5xx has to be re-asked, and a refusal that outlasts the retries
-    has to say why. Kept here rather than shared so both workflow scripts stay
-    standalone, each with its own token and path filters.
+    A rate limited 403 or an upstream 5xx is re-asked, and a refusal that
+    outlasts the retries has to say why. The waits are this script's own: it
+    doubles from one second because the job has a fixed five-minute budget
+    (the contributions feed, which runs without that deadline, starts
+    abuse-detection 403s at a minute instead). Kept here rather than shared so
+    both workflow scripts stay standalone, each with its own token, budget and
+    path filters.
 
     deadline: a hard budget. No request starts once it has passed, each
     request's own timeout is clamped to the time left, and a retry that would
