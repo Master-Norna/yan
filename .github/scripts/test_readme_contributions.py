@@ -273,14 +273,27 @@ class ApiRetryTests(unittest.TestCase):
         sleep.assert_not_called()
         self.assertIn("API rate limit exceeded", log)
 
+    def test_waits_out_a_bare_secondary_limit(self):
+        # Abuse detection sends neither retry-after nor an exhausted budget;
+        # a one-second backoff just spends the attempts inside the same window.
+        outcome, calls, sleep, log = self.call_api(
+            http_error(403, '{"message": "You have exceeded a secondary rate limit. '
+                             'Please wait a few minutes before you try again."}'),
+            '{"total_count": 1, "items": []}')
+        self.assertEqual(outcome, {"total_count": 1, "items": []})
+        self.assertEqual(len(calls), 2)
+        sleep.assert_called_once_with(feed.SECONDARY_WAIT)
+        self.assertIn("secondary rate limit", log)
+
     def test_retries_upstream_errors_with_backoff(self):
         outcome, calls, sleep, log = self.call_api(
             http_error(502, "Bad Gateway"),
             http_error(503, "No server is currently available"),
+            http_error(504, "Gateway Timeout"),
             http_error(504, "Gateway Timeout"))
         self.assertIsInstance(outcome, urllib.error.HTTPError)
         self.assertEqual(outcome.code, 504)
-        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2, 4])
         self.assertIn("Gateway Timeout", log)
 
     def test_reports_an_unretryable_client_error_immediately(self):
