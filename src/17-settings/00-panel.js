@@ -385,9 +385,9 @@ function bindGeneralSettings() {
       await refreshArchive();
       renderSettings();
       toast(
-        t`存储已迁至 ${pathTail(data.root)}；${data.adopted ? t("沿用该处原有数据") : t("旧处原样保留")}${
-          data.busyCount ? t`；${data.busyCount} 个文件正被占用未拷（如 ${data.busy[0]}），可从旧处补拷` : ""
-        }`
+        t`存储已迁至 ${pathTail(data.root)}；${data.adopted ? t("沿用该处原有数据") : t("旧处原样保留")}${data.busyCount ? t`；${data.busyCount} 个文件正被占用未拷（如 ${data.busy[0]}），可从旧处补拷` : ""}${data.linkCount ? t`；${data.linkCount} 个链接未随迁（如 ${data.links[0]}）：它们仍留在旧处，需要时请在新位置按原样重建` : ""}`,
+        // 迁移不完整这件事要看得见：一句比寻常提示多留一会儿，别让它一闪而过
+        data.linkCount || data.busyCount ? 9000 : 2200
       );
     };
   };
