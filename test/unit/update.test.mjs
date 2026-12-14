@@ -443,7 +443,11 @@ test("两页同时下载同一份更新包：串行后复用已验的那份，�
       downloadTo("http://example.com/x.zip", file, AbortSignal.timeout(5000), digest, fetchImpl)
     ]);
     assert.equal(fs.readFileSync(file).equals(zip), true, "落盘的是完整的一份");
-    assert.deepEqual(fs.readdirSync(dir), ["yan-9.9.9-win-x64.zip"], "没有残留的 .part");
+    assert.deepEqual(
+      fs.readdirSync(dir).sort(),
+      ["yan-9.9.9-win-x64.zip", "yan-9.9.9-win-x64.zip.sha256"].sort(),
+      "没有残留的 .part；下载核过的摘要记在旁边"
+    );
     assert.ok(a.bytes > 0 && b.bytes > 0);
     assert.equal(fetches, 1, "后一路复用已验好的那份，不再下一次");
     assert.equal(b.cached, true);
@@ -472,7 +476,7 @@ test("一路取消只删自己的临时文件，不清到另一路", async () =>
     assert.equal(a.status, "rejected");
     assert.equal(b.status, "fulfilled");
     assert.equal(fs.readFileSync(file).equals(zip), true);
-    assert.deepEqual(fs.readdirSync(dir), ["yan-9.9.9-win-x64.zip"]);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [path.basename(file), `${path.basename(file)}.sha256`].sort());
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -520,7 +524,7 @@ test("排队等下载时取消：马上拒绝，第三路仍等第一路并复�
     assert.deepEqual(a, { file, bytes: zip.length, cached: false });
     assert.deepEqual(c, { file, bytes: zip.length, cached: true });
     assert.deepEqual(fs.readFileSync(file), zip);
-    assert.deepEqual(fs.readdirSync(dir), [path.basename(file)]);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [path.basename(file), `${path.basename(file)}.sha256`].sort());
   } finally {
     release.resolve();
     await Promise.allSettled(requests);

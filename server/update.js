@@ -156,6 +156,21 @@ async function sha256Of(file) {
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
   return hash.digest("hex");
 }
+const digestRecord = file => `${file}.sha256`;
+// 下载核过的摘要就地记一笔：安装那一步离下载可能隔了几小时，只按「更新/里有个同名文件」认包不够。
+// 记录跟包放在一处；写不成也不挡下载（安装时会照发布信息再取一次）
+function rememberDigest(file, digest) {
+  if (!/^[0-9a-f]{64}$/.test(String(digest || ""))) return;
+  const temp = `${digestRecord(file)}.part-${process.pid}`;
+  try {
+    fs.writeFileSync(temp, `${digest}\n`);
+    fs.renameSync(temp, digestRecord(file));
+  } catch {
+    try {
+      fs.rmSync(temp, { force: true });
+    } catch {}
+  }
+}
 // 手里这一份对不对：ZIP 头、长度、发布方给的 SHA-256。缓存里翻出来的也照这套判，不看「文件在、非空」就复用
 async function verifyPackage(file, { expected = 0, digest = "" } = {}) {
   const head = Buffer.alloc(4),
@@ -178,7 +193,39 @@ async function reusablePackage(file, digest) {
     return await verifyPackage(file, { digest });
   } catch {
     fs.rmSync(file, { force: true });
+    fs.rmSync(digestRecord(file), { force: true });
     return 0;
+  }
+}
+// 安装前再核一次：必须与发布信息里那一版应得的摘要一致。
+// 摘要以发布信息为准：下载时的记录与包放在同一处，能改包的人也能改那份记录，它只挡「意外损坏」这类事；
+// 取不到发布信息（离线）才退回这份记录——旧版本下下来的包本来也只有它。
+// 对不上就删包，页面重新下载即可。
+/** @param {string} file @param {{ refetch?: () => Promise<string> }} [options] @returns {Promise<{ bytes: number, digest: string }>} */
+async function verifyInstalledPackage(file, { refetch } = {}) {
+  let digest = "",
+    refused = null;
+  if (typeof refetch === "function") {
+    try {
+      digest = String((await refetch()) || "");
+    } catch (error) {
+      refused = error; // 取不到发布信息（离线、限流）：下面退回下载时的记录
+    }
+  }
+  if (!/^[0-9a-f]{64}$/.test(digest)) {
+    try {
+      digest = fs.readFileSync(digestRecord(file), "utf8").trim();
+    } catch {}
+  }
+  if (!/^[0-9a-f]{64}$/.test(digest)) throw refused || Error("更新包缺少下载时核对过的校验值，请重新下载");
+  try {
+    const bytes = await verifyPackage(file, { digest });
+    rememberDigest(file, digest);
+    return { bytes, digest };
+  } catch (error) {
+    fs.rmSync(file, { force: true });
+    fs.rmSync(digestRecord(file), { force: true });
+    throw Error(`${error.message}，已删除，请重新下载`);
   }
 }
 // 同一目标的下载排队：两页同时点「下载更新」，后一路等前一路落定，再核缓存、复用已验好的那份；
@@ -215,7 +262,10 @@ async function downloadOne(url, file, signal, digest, fetchImpl) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const cached = await reusablePackage(file, digest);
   signal?.throwIfAborted();
-  if (cached) return { file, bytes: cached, cached: true };
+  if (cached) {
+    rememberDigest(file, digest);
+    return { file, bytes: cached, cached: true };
+  }
   const { response } = await fetchImpl(url, { signal, timeout: DOWNLOAD_TIMEOUT });
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
@@ -239,6 +289,7 @@ async function downloadOne(url, file, signal, digest, fetchImpl) {
     const written = await verifyPackage(temp, { expected, digest });
     if (!written) throw Error("更新包是空的");
     fs.renameSync(temp, file);
+    rememberDigest(file, digest);
   } catch (error) {
     fs.rmSync(temp, { force: true });
     throw error;
@@ -257,18 +308,33 @@ async function spawnDetached(command, args, options) {
   if (failure) throw failure;
   return child;
 }
+// 把要装的包拷进执行器自己的目录，核这份拷贝：此后解包读的就是它，不再回去读存储根里那份。
+// 只把原路径写进参数的话，从核完到执行器打开它之间，那份包还能被换掉（见复审）
+async function stagePackage(zip, digest, dir) {
+  const staged = path.join(dir, "update.zip");
+  fs.copyFileSync(zip, staged);
+  if (/^[0-9a-f]{64}$/.test(String(digest || "")) && (await sha256Of(staged)) !== digest) {
+    fs.rmSync(staged, { force: true });
+    throw Error("更新包在安装前被改动");
+  }
+  return staged;
+}
 // 启动执行器：复制一份临时 Node（不占用将被替换的 node.exe），把执行器与参数写到同一临时目录。
-// 起不来（那份副本拷不过去、或 spawn 报错）就收掉临时目录、把错交出去，路由据此回 400 且不退出——
+// 更新包也先拷进这份私有目录，核过摘要再交给执行器解包：核的是哪一份，装的就是哪一份。
+// 只把原来的路径写进参数的话，从核完到执行器打开它之间，那份包还能被换掉（见复审）。
+// 起不来（副本拷不过去、或 spawn 报错）就收掉临时目录、把错交出去，路由据此回 400 且不退出——
 // 照旧回「正在退出并安装」再 exit 的话，应用消失、版本没变，也没有执行器去回滚。
-async function launchInstaller({ programDir, zip, version, target, log, port }, { runtime = process.execPath } = {}) {
+async function launchInstaller({ programDir, zip, digest, version, target, log, port }, { runtime = process.execPath } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "yan-update-"));
   try {
     const node = path.join(temp, process.platform === "win32" ? "node.exe" : "node");
     fs.copyFileSync(runtime, node);
     if (process.platform !== "win32") fs.chmodSync(node, 0o755);
     fs.copyFileSync(path.join(__dirname, "update-runner.js"), path.join(temp, "runner.js"));
+    // 拷进来、当场核这份拷贝：此后执行器读的就是它，不再回去读存储根里的原件
+    const staged = await stagePackage(zip, digest, temp);
     const params = path.join(temp, "params.json");
-    fs.writeFileSync(params, JSON.stringify({ pid: process.pid, port, programDir, zip, version, target, log }), "utf8");
+    fs.writeFileSync(params, JSON.stringify({ pid: process.pid, port, programDir, zip: staged, version, target, log }), "utf8");
     const child = await spawnDetached(node, [path.join(temp, "runner.js"), params], {
       cwd: temp,
       detached: true,
@@ -398,16 +464,19 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
         return { ok: true, version: clean, name, file, bytes: result.bytes, cached: result.cached };
       }),
       "POST /api/update/install": jsonRoute(async (body, _req, res) => {
-        const { file, version: clean, target } = plan(body);
+        const { file, version: clean, name, url, target } = plan(body);
         const blocked = busy();
         if (blocked) throw Error(blocked);
         const programDir = findProgramDir();
         if (!programDir) throw Error("当前不是从便携包运行，请手动下载后替换");
         if (inside(storeRoot(), programDir)) throw Error("存储位置在程序目录里，不能自动替换");
         if (!fs.existsSync(file)) throw Error("更新包还没下载好");
+        // 下载与安装可能隔了几小时：装上之前，照发布信息里那一版应得的摘要再核一次
+        const { digest } = await verifyInstalledPackage(file, { refetch: () => releaseDigest(clean, name, url, requestSignal(res)) });
         await launchInstaller({
           programDir,
           zip: file,
+          digest,
           version: clean,
           target,
           port,
@@ -428,8 +497,10 @@ module.exports = {
   takeLaunchToken,
   downloadTo,
   launchInstaller,
+  stagePackage,
   spawnDetached,
   verifyPackage,
+  verifyInstalledPackage,
   reusablePackage,
   versionParts,
   sweepInstallers,
