@@ -1882,7 +1882,9 @@ function workPaintTabs() {
     views = `<button type="button" data-work-current title="${t("查看当前文件")}" aria-label="${t("查看当前文件")}">${brushIcon("preview")}</button>`;
   let edit = "";
   if (borrowed) {
-    if (workCanEdit({ path: borrowed, diff: false }))
+    // 借看的这一份可能在工作根之外（预览取件不限根）。编辑走 /api/work/read 的 roam:false，根外必然报
+    // 「路径越出了工作目录」：给了入口就是一条必死的路，还留下一张只能看不能改的页签。根外的只当只读借看
+    if (workCanEdit({ path: borrowed, diff: false }) && relInside(work.root, borrowed))
       edit = `<button type="button" data-work-edit-borrowed title="${t("编辑")}" aria-label="${t("编辑")}">${brushIcon("edit")}</button>`;
   } else if (workCanEdit(active)) {
     // 存不存看页签上那粒朱点，工具条只留进 / 出编辑这一枚
