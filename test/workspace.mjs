@@ -1497,6 +1497,55 @@ check(
   const moveCalls = await evalJs("window.__moveCalls");
   check("两趟行内提交交错：迟到的回执不放开后一趟，改名只发一次", moveCalls === 1, String(moveCalls));
   check("两趟行内提交交错：改名照旧落盘", existsSync(`${ROOT}/交错乙改.txt`));
+  // 反方向：先改甲，在甲回执前打开乙、写好新名字。甲落盘后可刷新列表，不能清乙的输入。
+  for (const name of ["迟到改名甲.txt", "迟到改名乙.txt"]) writeFileSync(`${ROOT}/${name}`, "x\n");
+  await evalJs('document.querySelector("[data-work-refresh]")?.click(); true');
+  await waitFor(`!!document.querySelector('#workStrips [data-work-file$="/迟到改名乙.txt"]')`, 8000);
+  await evalJs(`(() => {
+    const orig = window.fetch;
+    window.__restoreRenameFetch = () => { window.fetch = orig; };
+    window.fetch = (url, opts) => {
+      const body = typeof opts?.body === "string" ? opts.body : "";
+      if (!String(url).includes("/api/bus/send") || !body.includes("/api/archive/move") || !body.includes("迟到改名甲.txt"))
+        return orig(url, opts);
+      return new Promise((resolve, reject) => {
+        window.__releaseOldRename = () => orig(url, opts).then(resolve, reject);
+      });
+    };
+    return true;
+  })()`);
+  const startDelayedRename = async (name, next) => {
+    await evalJs(`(() => {
+      const row = document.querySelector('#workStrips [data-work-file$="/${name}"]');
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, buttons: 2, clientX: 40, clientY: 40 }));
+      return true;
+    })()`);
+    await waitFor(`!!document.querySelector('.chip-pop[data-kind="work-ctx"] [data-menu="rename"]')`);
+    await evalJs(`document.querySelector('.chip-pop[data-kind="work-ctx"] [data-menu="rename"]').click(); true`);
+    await waitFor('document.activeElement?.classList.contains("work-rename")');
+    await evalJs(`document.activeElement.value = ${JSON.stringify(next)}; true`);
+  };
+  try {
+    await startDelayedRename("迟到改名甲.txt", "甲已改.txt");
+    await keyPress("Enter", "Enter", 13);
+    await waitFor('typeof window.__releaseOldRename === "function"');
+    await evalJs("document.activeElement?.blur?.(); true");
+    await startDelayedRename("迟到改名乙.txt", "乙已改.txt");
+    await evalJs("window.__releaseOldRename(); true");
+    await waitFor(`!!document.querySelector('#workStrips [data-work-file$="/甲已改.txt"]')`, 8000);
+    const preserved = await evalJs(`(() => {
+      const input = document.querySelector('#workStrips [data-work-file$="/迟到改名乙.txt"] .work-rename');
+      return input?.value === "乙已改.txt" && input === document.activeElement;
+    })()`);
+    check("旧改名回执落盘后保留下一趟的输入和值", preserved && existsSync(`${ROOT}/甲已改.txt`));
+    if (preserved) {
+      await keyPress("Enter", "Enter", 13);
+      await waitFor(`!!document.querySelector('#workStrips [data-work-file$="/乙已改.txt"]')`, 8000);
+      check("旧改名回执之后下一趟仍能落盘", existsSync(`${ROOT}/乙已改.txt`));
+    }
+  } finally {
+    await evalJs("window.__restoreRenameFetch?.(); true");
+  }
   // 建件回执跨过换根（报告 10）：新建还没回话就点面包屑换到上一层；迟到的回执不能把旧根的名字拼到新根上，
   // 也不能拿旧根的文件打开页签（文件本身仍按旧根写盘）
   await evalJs(`(() => {
