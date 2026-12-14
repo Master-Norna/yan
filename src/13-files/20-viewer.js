@@ -262,7 +262,7 @@ async function openFileViewer(source, name = "", trigger = null, host = "page", 
     if (host === "stage" && source.file && draftText == null && (raw || kind !== "html"))
       viewerDiskVersion = { revision, stamp: "", liveHtml: false };
     delete stage._workDiffHtml;
-    stage.innerHTML = `<div class="file-viewer-empty">${t`未能预览：${escapeHtml(tr(error.message || error).slice(0, 120))}`}<br><button type="button" class="outline-btn" data-viewer-download>${t(`下载查看`)}</button></div>`;
+    stage.innerHTML = `<div class="file-viewer-empty">${t`未能预览：${escapeHtml(errorDetail(error, 120))}`}<br><button type="button" class="outline-btn" data-viewer-download>${t(`下载查看`)}</button></div>`;
   } finally {
     if (viewerPendingLoad?.revision === revision) viewerPendingLoad = null;
     settle?.();
@@ -280,7 +280,7 @@ async function openViewerWithSystem() {
     else return;
     toast(t("已在本机程序中打开"));
   } catch (error) {
-    toast(t`打开失败：${tr(error.message || error).slice(0, 80)}`);
+    toast(t`打开失败：${errorDetail(error, 80)}`);
   }
 }
 // 预览器头上的「下载」：看的是卷宗就走桥接，是附件就从浏览器里取
