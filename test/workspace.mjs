@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { officeZipFixture } from "./helpers/office-zip.mjs";
 import { createRequire } from "node:module";
 const { readOffice } = createRequire(import.meta.url)("../server/work/office.js");
-import { connect, check, sleep, PAGE, ARCHIVE } from "./lib.mjs";
+import { connect, check, sleep, PAGE, ARCHIVE, TMP } from "./lib.mjs";
 const { send, evalJs, waitFor, close } = await connect();
 // 工作区的实情（页面脚本包在闭包里读不到变量，只好看 DOM）：断言不过时一并写出来，省得再猜
 const workState = () =>
@@ -43,6 +43,9 @@ writeFileSync(`${ROOT}/笔记.md`, "# 笔记\n\n工作区里的这一份。\n");
 writeFileSync(`${ROOT}/引用.md`, "# 引用\n\n[去另一份](一页.txt)\n");
 // 引用的写法与页签只差大小写：Windows 上是同一份（判据走工作区路径键，不认字面）
 writeFileSync(`${ROOT}/自引.md`, "# 自引\n\n[看自己](自引.MD)\n");
+// 工作根之外的一份：预览取件不限根，编辑却只认工作根（/api/work/read 的 roam:false）
+writeFileSync(`${TMP}/根外.md`, "# 根外\n\n工作根之外的那一份。\n");
+writeFileSync(`${ROOT}/外引.md`, "# 外引\n\n[去根外](../../../根外.md)\n");
 writeFileSync(`${ROOT}/一页.txt`, "只有一页字。\n");
 writeFileSync(`${ROOT}/.gitattributes`, "* text=auto eol=lf\n");
 writeFileSync(`${ROOT}/CustomConfig`, "alpha=1\n");
@@ -290,6 +293,29 @@ if (process.platform === "win32") {
     await evalJs(`document.querySelector("#stageWork").innerHTML.slice(0, 240)`)
   );
 }
+// 借看的是工作根之外的一份：预览照旧看得见（取件不限根），编辑入口却不能挂——
+// 编辑走 /api/work/read 的 roam:false，必然报「路径越出了工作目录」，只留下一张能看不能改的页签
+await evalJs(`document.querySelector('[data-work-file$="/外引.md"]').click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "外引"`);
+await evalJs(`document.querySelector('#fileViewerStage a[data-file="根外.md"]').click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "根外"`);
+check(
+  "借看工作根之外的一份：预览照看，不挂编辑入口",
+  await evalJs(`!document.querySelector("#stageWork [data-work-edit-borrowed]") && !document.querySelector("#stageWork [data-work-edit]")`),
+  await evalJs(
+    `JSON.stringify({ btns: [...document.querySelectorAll("#stageWork [data-work-edit], #stageWork [data-work-edit-borrowed]")].map(b => b.dataset.workEditBorrowed === "" ? "borrowed" : "tab"), parent: document.querySelector("#fileViewer")?.parentElement?.id })`
+  )
+);
+// 根内的借看不受影响：同一段路仍旧给铅笔
+await evalJs(`document.querySelector('[data-work-file$="/引用.md"]').click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "引用"`);
+await evalJs(`document.querySelector('#fileViewerStage a[data-file="一页.txt"]').click(); true`);
+await waitFor(`document.querySelector("#fileViewerStage pre")?.textContent.includes("只有一页字")`);
+check(
+  "根内借看仍挂编辑入口",
+  await evalJs(`!!document.querySelector("#stageWork [data-work-edit-borrowed]")`),
+  await evalJs(`document.querySelector("#stageWork").innerHTML.slice(0, 240)`)
+);
 await evalJs(`document.querySelector('[data-work-file$="/笔记.md"]').click(); true`);
 await waitFor(`document.querySelector("#fileViewerStage h1")?.textContent === "笔记"`);
 // 真实鼠标双击，确保单击不会重建目录行而吞掉 dblclick。
