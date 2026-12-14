@@ -170,12 +170,24 @@ try {
   // 矮窗里菜单往上开：点一档只该换点亮的那一档，不该让整张卡片闪一下——开层动画（menuRise）若被重播，
   // 卡片会从透明、偏下五像素再升起一遍。时刻记着菜单上的动画，点完再取，有从头播的就是闪了
   await send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 520, deviceScaleFactor: 1, mobile: false });
+  // 这一节验的是「动画会不会被重播」，就得让动画真播起来：GitHub 的 Windows runner 是「减少动效」环境
+  // （prefers-reduced-motion: reduce），不显式要，getAnimations() 恒空、断言会静默空过
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   await sleep(300);
-  // 顺手守一条：点开菜单时那下「纸落案上」还在（别为了不重播把正常的开层动画也弄没）
+  // 顺手守一条：点开菜单时那下「纸落案上」还在（别为了不重播把正常的开层动画也弄没）。
+  // 分两句判：「定义还在」看计算样式（跨环境稳），「这里确实播了」看动画对象（环境不播时单报一句，别让下面那条静默空过）
   const opening = await evalJs(
-    `(() => { document.querySelector("#welcome .model-trigger").click(); return document.querySelector("#modelMenu").getAnimations().map(a => a.animationName).filter(Boolean); })()`
+    `(() => {
+       const menu = document.querySelector("#modelMenu");
+       document.querySelector("#welcome .model-trigger").click();
+       return {
+         running: menu.getAnimations().map(a => a.animationName).filter(Boolean),
+         defined: getComputedStyle(menu).animationName
+       };
+     })()`
   );
-  check("opening the menu still plays the drop-in animation", opening.includes("menuRise"), JSON.stringify(opening));
+  check("opening the menu keeps the drop-in animation defined", String(opening.defined).includes("menuRise"), JSON.stringify(opening));
+  check("and it actually plays in this environment", opening.running.includes("menuRise"), JSON.stringify(opening));
   await waitFor(`!document.querySelector("#modelMenu").classList.contains("hidden")`);
   check("a short window makes the menu open upward", await evalJs(`document.querySelector("#modelMenu").classList.contains("drop-up")`));
   // 先等打开这次的开层动画跑完：否则抓到的是它自己还没播完的那一段，不是重播
