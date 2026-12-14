@@ -285,10 +285,39 @@ function stageArtPaint(ctx, scratch, state, w, h, ink, red) {
 const stageArtPages = new Map();
 let stageArtTab = "",
   stageArtPaintKey = "";
-// ＋ 开出来的新页：画好之后把光标交给它的搜索线，像地址栏一样等着输入；模型开页不抢焦点。
-let stageArtFocusNext = false;
-function stageNewPageClaimFocus(on = true) {
-  stageArtFocusNext = !!on;
+// ＋ 开出来的新页接光标；认领只在这一趟的回执认出目标页后生效。
+const STAGE_NEWPAGE_CLAIM_MS = 5000;
+/** @typedef {{ id: string, at: number }} StageNewPageClaim */
+/** @type {StageNewPageClaim | null} */
+let stageArtFocusNext = null;
+function stageNewPageClaimFocus() {
+  return (stageArtFocusNext = { id: "", at: Date.now() });
+}
+/** @param {StageNewPageClaim} claim @param {string} id */
+function stageNewPageClaimTarget(claim, id) {
+  if (stageArtFocusNext !== claim) return;
+  if (!id) {
+    stageArtFocusNext = null;
+    return;
+  }
+  claim.id = id;
+  // 回执与画面谁先到都一样：页已画好就当场交光标，否则等这页画好。
+  stageNewPageFocus();
+}
+/** @param {string} id */
+function stageNewPageTakeFocus(id, now = Date.now()) {
+  const claim = stageArtFocusNext;
+  if (!claim) return false;
+  if (now - claim.at >= STAGE_NEWPAGE_CLAIM_MS) {
+    stageArtFocusNext = null;
+    return false;
+  }
+  if (!claim.id || claim.id !== id) return false;
+  stageArtFocusNext = null;
+  return true;
+}
+function stageNewPageFocus() {
+  if (stageArtTab && stageNewPageTakeFocus(stageArtTab)) /** @type {HTMLInputElement} */ ($("#stageNewQuery")).focus();
 }
 /** @param {string} id */
 function stageNewPageSync(id) {
@@ -308,10 +337,7 @@ function stageNewPageSync(id) {
   const input = /** @type {HTMLInputElement} */ ($("#stageNewQuery"));
   input.value = stageArtPages.get(id).query;
   stageArtResize();
-  if (stageArtFocusNext) {
-    stageArtFocusNext = false;
-    input.focus();
-  }
+  stageNewPageFocus();
 }
 function stageArtResize() {
   if (!stageArtTab || !stageVisible() || document.hidden) return;
