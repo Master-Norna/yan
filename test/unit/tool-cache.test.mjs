@@ -108,9 +108,17 @@ test("缓存查找和工具执行共用一次参数整理，守仍先取回冷�
   const first = step("first"),
     cached = step("cached"),
     denied = step("denied");
-  await f.runSteps([first], conversation, { steps: [first] }, signal, cache, offered);
-  await f.runSteps([cached], conversation, { steps: [cached] }, signal, cache, offered);
-  await f.runSteps([denied], conversation, { steps: [denied] }, signal, cache, new Set());
+  // 跑完一步要等够 MIN_TOOL_STATUS_MS（240ms）才落状态，而夹具把页面代码的 setTimeout 换成了 unref 的
+  // （见 harness.mjs：页面自己排的定时器不该拖住测试进程）。这段等待撑不住事件循环，Node 22 的 test
+  // runner 会在它到期前判「事件循环已结束」，把还挂着的这条用例标成 cancelledByParent。用例自己撑一根。
+  const keepAlive = setTimeout(() => {}, 10000);
+  try {
+    await f.runSteps([first], conversation, { steps: [first] }, signal, cache, offered);
+    await f.runSteps([cached], conversation, { steps: [cached] }, signal, cache, offered);
+    await f.runSteps([denied], conversation, { steps: [denied] }, signal, cache, new Set());
+  } finally {
+    clearTimeout(keepAlive);
+  }
   assert.equal(normalized, 3, "每一步只整理一次参数");
   assert.equal(ran, 1);
   assert.equal(cached.cached, true);
