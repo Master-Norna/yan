@@ -71,6 +71,34 @@ test("edit 的 old 对不上：附上文件里最像的那一段", async () => {
   assert.match(data.error, /最像的一段/);
   assert.match(data.error, /8│        return -1/);
 });
+test("edit 的 long old 对不上：只给差异附近的真实行，按原文重试仍保留 CRLF", async () => {
+  const pathName = "long-edit.txt",
+    file = path.join(root, pathName),
+    lines = Array.from({ length: 92 }, (_, i) => `unchanged line ${i + 1}`),
+    wrong = [...lines];
+  lines[70] = "  present value";
+  wrong[70] = "  stale value";
+  const source = lines.join("\r\n");
+  writeFileSync(file, source);
+  const rejected = await call("edit", { path: pathName, old: wrong.join("\n"), new: "不该写进去" });
+  assert.equal(rejected.status, 400);
+  assert.match(rejected.data.error, /71│  present value/);
+  assert.doesNotMatch(rejected.data.error, /unchanged line 1\b/);
+  assert.equal(rejected.data.error.split("\n").length, 6);
+  assert.equal(readFileSync(file, "utf8"), source);
+  const retry = await call("edit", {
+    path: pathName,
+    old: "  present value\nunchanged line 72",
+    new: "  edited value\nunchanged line 72"
+  });
+  assert.equal(retry.status, 200);
+  assert.equal(readFileSync(file, "utf8"), source.replace("present value", "edited value"));
+});
+test("nearestPassage：太长的行不回截断片段", () => {
+  const old = "an exact anchor\nstale value\nanother anchor";
+  const source = `an exact anchor\n${"x".repeat(2000)}\nanother anchor`;
+  assert.equal(nearestPassage(source, old), "");
+});
 test("nearestPassage：只对上一行短行的不算像", () => {
   assert.equal(nearestPassage("a\nelse:\nb\n", "if x:\n    y\nelse:\n    z"), "");
   assert.match(nearestPassage("one\ntwo three four\nfive\n", "two three four"), /2│two three four/);
