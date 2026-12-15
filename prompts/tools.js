@@ -187,13 +187,13 @@
   },
 
   check_command: {
-    description: "看一条候：后台指令（bg…）上次之后的新输出，或定时（t…）几时到；stop 为 true 则结束或取消它。",
-    brief: "看后台指令的新输出或定时几时到；stop 为 true 则结束或取消。",
+    description: "看后台指令（bg…）的新输出或定时（t…）几时到；stop 为 true 则结束或取消。只等后台结果时不再查，完成后会向发起者送回回报。",
+    brief: "看后台的新输出或定时几时到；stop 为 true 则结束或取消。只等结果就等完成回报，不反复查。",
     parameters: {
       type: "object",
       properties: {
         id: { type: "string", description: "编号，如 bg1、t1" },
-        wait: { type: "number", description: "后台指令最多等几秒再取（等到结束或输出停下），默认 0" },
+        wait: { type: "number", description: "取后台新输出最多等几秒，默认 0；输出暂歇也会提前返回，不等于等指令结束" },
         stop: { type: "boolean", description: "结束这条后台指令，或取消这个定时" }
       },
       required: ["id"]

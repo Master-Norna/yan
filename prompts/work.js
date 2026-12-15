@@ -67,6 +67,8 @@
   // 前台指令转入后台：等满 timeout 还没完（bgWaited），或有人插话（bgReleased）
   bgWaited: "指令跑了 {{took}} 还没结束，已转入后台接着跑，编号 {{id}}（到此的输出如下）。结束时结果会作为一条消息送到，不必轮询。",
   bgReleased: "有话递给你，这条指令已转入后台接着跑，编号 {{id}}（跑了 {{took}}，到此的输出如下）。结束时结果会作为一条消息送到。",
+  bgStillRunning:
+    "后台指令 {{id}} 仍在运行。这次只取了新输出；若只等最终结果，先做别的，没别的就交代进展并结束本答，完成后会向发起者送回回报。",
   bgDone:
     "后台指令 {{id}}（{{command}}）已结束，退出码 {{exitCode}}，共 {{duration}}。新的输出：\n--- stdout ---\n{{stdout}}\n--- stderr ---\n{{stderr}}",
 
