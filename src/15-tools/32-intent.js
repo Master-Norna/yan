@@ -46,10 +46,12 @@ defineTool({
     });
     if (!outcome.next) {
       if (Array.isArray(batch)) intentRejects.set(conversation.id, { answer: assistant.id, items: batch });
+      const [first, ...rest] = outcome.problems,
+        other = rest.length ? t`\n\n其他也要修正：\n${rest.map(problem => `- ${problem}`).join("\n")}` : "";
       return {
         ok: false,
-        content: t`图没有改，${prior && batch !== args.nodes ? "连同上回没收的，" : ""}这一批都没收：\n${outcome.problems.map(p => `- ${p}`).join("\n")}\n改正时只重给要改的项即可：按 id 叠到这一批上，没提的照旧带着；这一批里不要的项给 state: removed。`,
-        display: "未改"
+        content: t`先修正：${first}\n图未改；${prior && batch !== args.nodes ? "连同上回未收的项，" : ""}整批都没有写入。只重给要改的项，按 id 叠到原批次；没提的项照旧带着，要丢弃的项用 state: removed。${other}`,
+        display: "图未改"
       };
     }
     intentRejects.delete(conversation.id);

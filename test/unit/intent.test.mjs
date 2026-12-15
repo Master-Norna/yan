@@ -961,3 +961,50 @@ test("载入旧式 truthy any 后关掉规则，已封印节点必须待复核",
     assert.ok(changed.nodes["根"].rev > intent.nodes["根"].rev);
   }
 });
+
+test("更图被退回：先报首个问题，整批不写；只重给坏项仍接回原批次", async () => {
+  const runtime = load([
+      'update: (...args) => TOOLS.get("update_intent").run(...args)',
+      "setup: fn => { bridge = fn; noteIntentGlance = () => {}; }"
+    ]),
+    assistant = { id: "a1" },
+    conversation = { id: "c1", messages: [assistant], workdir: "/project" },
+    ctx = { assistant, conversation, signal: new AbortController().signal },
+    writes = [];
+  runtime.setup(async (url, body) => {
+    assert.equal(url, "/api/work/intent");
+    if (body.data) writes.push(body.data);
+    return { data: null, version: "base" };
+  });
+  const rejected = await runtime.update(
+    {},
+    {
+      nodes: [
+        { id: "登录", claim: "能登录", check: "请求成功", root: true, state: "bad-login" },
+        { id: "同步", claim: "能同步", check: "文件一致", root: true, state: "bad-sync" },
+        { id: "退出", claim: "能退出", check: "会话结束", root: true }
+      ]
+    },
+    ctx
+  );
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.display, "图未改");
+  assert.match(rejected.content, /^先修正：登录 *的 state.+bad-login/m);
+  assert.match(rejected.content, /整批都没有写入.*按 id/);
+  assert.match(rejected.content, /其他也要修正：\n- 同步 *的 state.+bad-sync/);
+  assert.deepEqual(writes, []);
+
+  const fixed = await runtime.update(
+    {},
+    {
+      nodes: [
+        { id: "登录", state: "open" },
+        { id: "同步", state: "open" }
+      ]
+    },
+    ctx
+  );
+  assert.equal(fixed.ok, true);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(Object.keys(writes[0].nodes), ["登录", "同步", "退出"]);
+});
