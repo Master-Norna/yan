@@ -5,6 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { connect, BRIDGE_PORT, DEBUG_PORT, STAGE_DEBUG_PORT, PAGE, TMP } from "./lib.mjs";
 import { probeTestPort } from "./helpers/test-ports.mjs";
 import { inspectSpecResult } from "./helpers/spec-result.mjs";
+import { selectSpecFiles, shardSpecFiles } from "./helpers/spec-select.mjs";
 import { checkSyntax } from "./helpers/syntax-check.mjs";
 import { existsSync, mkdirSync, rmSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -169,13 +170,37 @@ for (const port of [BRIDGE_PORT, SECURITY_PORT, 8798, DEBUG_PORT, STAGE_DEBUG_PO
     process.exit(2);
   }
 }
+// 用例选择与校验放在清 .tmp 之前：名字打错或点到骨架、假服务，不该顺手清掉上一轮的浏览器资料与诊断文件。
+const files = readdirSync(HERE).filter(f => f.endsWith(".mjs")),
+  { matched, runnable, unknown, manual } = selectSpecFiles(files, only);
+if (unknown.length) {
+  console.error(`没有文件名包含「${unknown.join(" ")}」；单测请用 npm run unit`);
+  process.exit(2);
+}
+if (only.length && manual.length) console.error("sandbox-replay 要拿真实对话另行手跑：node test/sandbox-replay.mjs --diff");
+const bridgeSecurity = matched.includes("bridge-security.mjs") && inShard(0);
+// 显式给了名字，却一个能跑的用例都没选中（骨架、假服务、手跑脚本）：不能静默落成「0 过 0 败、退出码 0」
+if (only.length && !runnable.length && !bridgeSecurity) {
+  console.error(`给定的名字没有可运行的用例：${only.join(" ")}`);
+  process.exit(2);
+}
+// prompt-size 随套件运行，但只报数字，不按差值判 PASS / FAIL。
+const specs = shardSpecFiles(runnable, shardIndex, shardCount);
+// 分片在筛选之后做：名字都挑中了，也要看这一片里还剩没剩下用例——筛成空同样是「0 过 0 败、退出码 0」
+if (only.length && !specs.length && !bridgeSecurity) {
+  console.error(`「${only.join(" ")}」不在分片 ${shardIndex}/${shardCount} 里：这一片没有可跑的用例（去掉 YAN_TEST_SHARD 或换一片）`);
+  process.exit(2);
+}
+// 点名的一批里有一部分落在别的分片：照样跑，但写一句，免得以为点到的都跑了
+if (only.length && specs.length < runnable.length) {
+  console.error(`分片 ${shardIndex}/${shardCount} 跳过：${runnable.filter(file => !specs.includes(file)).join(" ")}`);
+}
 // 端口占用时须原样退出，别清掉正在跑的那一轮的浏览器资料与诊断文件。
 tryRm(TMP);
 mkdirSync(TMP, { recursive: true });
 try {
-  const wants = name => !only.length || only.some(o => name.includes(o));
   // 桥接安全检查：单独一个桥接实例，不需要浏览器
-  if (wants("bridge-security") && inShard(0)) {
+  if (bridgeSecurity) {
     // 这一路的存储根在 TMP/security，不在下面统一清的 TMP/.yan 里：上一回留的配置会让 savedAt 接着往上加，断言对不上
     rmSync(path.join(TMP, "security"), { recursive: true, force: true });
     start(process.execPath, ["server.js"], {
@@ -191,18 +216,6 @@ try {
     await waitPort(SECURITY_PORT);
     await runSpec("bridge-security.mjs", { YAN_PORT: String(SECURITY_PORT) });
   }
-  // 排除的不是用例：run.mjs / lib.mjs 是骨架，fake-llm、fake-mcp 是假服务，bridge-security 单起一个端口。
-  // sandbox-replay 要有真实对话，另行手跑。prompt-size 随套件运行，但只报数字，不按差值判 PASS / FAIL。
-  const specs = readdirSync(HERE)
-    .filter(
-      f =>
-        f.endsWith(".mjs") &&
-        !["run.mjs", "lib.mjs", "fake-llm.mjs", "fake-mcp.mjs", "bridge-security.mjs", "sandbox-replay.mjs"].includes(f)
-    )
-    .filter(wants)
-    .sort()
-    // 第零项留给独立的桥接安全用例，其他文件按排序后的序号轮流分配。
-    .filter((_, index) => inShard(index + 1));
   // 看台用例的模型浏览器：单独一个实例，模型页与 fresh 才会落在同一个窗口里。
   // 言的页面留在主测试浏览器中，不进入模型的标签列表，也不会因模型换页被切到后台。
   if (specs.includes("stage.mjs")) {
