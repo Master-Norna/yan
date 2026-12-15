@@ -745,3 +745,10 @@ function bridgeErrorText(message) {
 function friendlyError(message) {
   return tr(bridgeErrorText(message));
 }
+// 界面上报错的一句缘由：取原因、翻译、截短。卷宗、预览与工作区原先各自手写这一串，
+// 漏了 tr 就露出未译的原因。外层文案（「打开失败：」）与 escapeHtml 仍归调用处；
+// 存进数据或发给模型的错误原文不走这里
+/** @param {any} error @param {number} [limit] */
+function errorDetail(error, limit = 80) {
+  return tr(String(error?.message || error)).slice(0, limit);
+}
