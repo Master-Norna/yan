@@ -88,7 +88,5 @@ module.exports = {
   scriptAt: (/** @type {string} */ name) => fs.readFileSync(path.join(SRC, name), "utf8"),
   scriptParts: () => partsOf(SRC, ".js"),
   scriptStamp: () => stampOf([...partsOf(PROMPTS, ".js"), ...partsOf(SRC, ".js")]),
-  styleStamp: () => stampOf(partsOf(STYLES, ".css")),
-  SCRIPT_HEAD,
-  SCRIPT_TAIL
+  styleStamp: () => stampOf(partsOf(STYLES, ".css"))
 };

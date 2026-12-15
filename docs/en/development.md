@@ -33,9 +33,10 @@ Page requests to the bridge use same-origin root paths; there is no switchable b
 
 Windows also runs lightweight unit tests on Node 22 to check the `engines` floor, for reference only. Both Windows and macOS upload screenshots when end-to-end tests fail. A unit test keeps the two version strings in sync.
 
+`test/prompt-size.mjs` runs with the end-to-end suite. It reports prompt sizes for four modes without asserting; run it separately with `--save` to update the baseline.
+
 These checks run separately from the regular batch:
 
-- `node test/prompt-size.mjs`: show prompt sizes for four modes and their delta against `test/prompt-size.json`; use `--save` to update the baseline after reviewing the numbers.
 - `node test/sandbox-replay.mjs --diff`: replay recorded commands against the sandbox rules, including previous versions, side threads and separately stored helper trails; required after changing `server/sandbox.js`.
 - `npm run pack:smoke`: build for the host, then unzip and smoke-test the ZIP. You can also run `npm run pack` and `node pack/smoke.mjs` separately. Windows runs the extracted `言.exe` and checks that an existing read-only `桥接.log` doesn't block startup. macOS runs the extracted `start.command`. Both platforms use bundled Node and check the version at `/api/bootstrap` and the home page without opening a browser. Run both targets before releasing. The path filters in `.github/workflows/pack.yml` trigger it for packaging and startup PRs; it can also be run manually. Windows x64 and macOS arm64 each upload their ZIP after passing, without publishing a Release or blocking merges.
 - **Check the first Finder launch separately**: CI smoke tests don't cover Finder. On an Apple silicon Mac, use Finder to unzip the downloaded ZIP and double-click `start.command`. Check any first-launch security prompt, Terminal, and the browser.
