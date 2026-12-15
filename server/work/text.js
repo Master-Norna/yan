@@ -82,7 +82,7 @@ function countLines(text) {
 // 再多也按「不像」处理：宁可回「请先 read_file」，不占住桥接
 const NEAR_REPEAT = 32,
   NEAR_VOTES = 200000;
-function nearestPassage(source, oldText, { context = 1, maxLines = 60 } = {}) {
+function nearestPassage(source, oldText) {
   const lines = String(source).split(/\r?\n/),
     want = String(oldText).split(/\r?\n/),
     keyed = want.map((line, k) => ({ k, text: line.trim() })).filter(item => item.text);
@@ -112,13 +112,18 @@ function nearestPassage(source, oldText, { context = 1, maxLines = 60 } = {}) {
     score = 0;
   for (const [start, count] of votes) if (count > score || (count === score && start < best)) [best, score] = [start, count];
   if (best === null || score < Math.min(2, voters.length)) return "";
-  const from = Math.max(0, best - context),
-    to = Math.min(lines.length, best + want.length + context, from + maxLines),
-    width = String(to).length;
-  return lines
-    .slice(from, to)
-    .map((line, i) => `${String(from + i + 1).padStart(width)}│${line}`)
-    .join("\n");
+  // 从第一处逐字不合的行取证：开头即使对了几十行，也不该把真正要看的差异挤掉。
+  // 投票只用来指路，不用来写。过长的行不递残片，以免被当作能直接复制的原文。
+  const mismatch = want.findIndex((line, i) => lines[best + i] !== line),
+    focus = Math.max(0, Math.min(lines.length - 1, best + Math.max(0, mismatch))),
+    from = Math.max(0, focus - 2),
+    to = Math.min(lines.length, focus + 3),
+    width = String(to).length,
+    excerpt = lines
+      .slice(from, to)
+      .map((line, i) => `${String(from + i + 1).padStart(width)}│${line}`)
+      .join("\n");
+  return excerpt.length <= 1600 ? excerpt : "";
 }
 
 // 覆盖写一份文件时，改动要给人看全：按改动取，每处连同前后各 context 行。只存旧侧的行——

@@ -236,11 +236,11 @@ module.exports = function createFiles(work) {
       let count = 0;
       for (let at = source.indexOf(needle); at >= 0; at = source.indexOf(needle, at + needle.length)) count += 1;
       if (!count) {
-        // 多半是手里的原文旧了（指令或别处改过这个文件）：把文件里最像的那一段照现在的样子附上，下一回照着改即可，不必先 read_file
+        // 多半是手里的原文旧了（指令或别处改过这个文件）：把文件里最像的位置附近几行附上，不必先从头读文件
         const near = nearestPassage(source, oldText);
         throw Error(
           near
-            ? `未找到要替换的文本：old 须与文件内容逐字一致。文件里最像的一段，现在是这样（行号仅供对照，不属于内容）：\n${near}`
+            ? `未找到要替换的文本：old 须与文件内容逐字一致。文件里最像的一段在下方。只替换此处时，请去掉行号，从现有内容复制一段唯一的 old 再试；要改更长的一段，用 read_file 从这些行附近核对：\n${near}`
             : "未找到要替换的文本：old 必须与文件内容逐字一致（含缩进与空格），请先 read_file 核对"
         );
       }
