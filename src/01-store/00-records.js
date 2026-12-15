@@ -210,6 +210,21 @@ function readLocalStoreRecord() {
 function loadStore() {
   return normalizeStoreData(readLocalStoreRecord()?.data);
 }
+// 开页时记下配置缓存的正文与基准：正文只序列化一次，指纹就从这一份算（见 30-chats.js 的 hydrateStore）；
+// 基准指纹与「有没有未确认的改动」来自 localStorage 里正文旁写的元数据，syncConfigWithDisk 拿它判是不是本页的编辑
+// （见 20-config.js 的 restoreConfigBase）。启动与测试都经 hydrateStore 走这一处，别另写读取口径
+function readConfigCache() {
+  const local = readLocalStoreRecord(),
+    bootText = JSON.stringify(metaOf());
+  return {
+    local,
+    base: local?.base || "",
+    dirty: local?.dirty === true,
+    tagged: local?.tagged === true,
+    bootText,
+    hash: hashText(bootText)
+  };
+}
 // 旧版草稿只存一段字符串；统一成 { text, attachments, quote }，此后各处只认对象
 /** @returns {Draft} */
 function normalizeDraft(value) {

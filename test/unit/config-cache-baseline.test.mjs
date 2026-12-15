@@ -24,18 +24,22 @@ function page(shared, disk, tag) {
     "syncConfigWithDisk",
     "saveConfigNow",
     "metaOf",
-    "readLocalStoreRecord",
+    "hydrateStore",
+    "restoreConfigBase",
+    // 只换掉 IndexedDB：hydrateStore 走到 openStateDb 就退回来，前面那一段启动赋值照常执行
     "reload: () => { store = loadStore(); }",
     "seed: savedAt => { metaHash = hashText(JSON.stringify(metaOf())); configBase = JSON.stringify(metaOf()); configBaseHash = hashText(configBase); configSyncedAt = savedAt; metaDirty = false; localStorage.setItem('yan-store-root', 'R'); localStorage.setItem('yan-config-base', JSON.stringify({ root: 'R', savedAt, meta: configBase })); writeMeta({ disk: false }); }",
-    "readCache: () => { const local = readLocalStoreRecord(); metaCacheBase = local?.base || ''; metaDirty = local?.dirty === true; metaCacheRecorded = local?.tagged === true; metaHash = hashText(JSON.stringify(metaOf())); metaBootText = JSON.stringify(metaOf()); }",
+    "hydrate: () => hydrateStore()",
     "setTheme: value => { store.settings.theme = value; }",
     "setTrail: value => { store.settings.compactTrail = value; }",
     "markDirty: () => writeMeta({ disk: false })",
     "settings: () => store.settings",
     "cache: () => ({ dirty: metaDirty, mismatch: configCacheMismatch, tagged: metaCacheRecorded, base: metaCacheBase, boot: !!metaBootText, hash: metaHash, syncedAt: configSyncedAt })",
+    "hashOf: () => hashText(JSON.stringify(metaOf()))",
     `setup: (ls, disk, tag) => {
       localStorage = ls;
       bootstrap = { store: { root: "R" } };
+      openStateDb = async () => { throw Error("no IndexedDB"); };
       store.conversations = [];
       storeBridge = async () => ({ config: disk.value, savedAt: disk.savedAt });
       applyAppearance = refreshTrailAppearance = renderHeader = renderHistory = renderQuota = renderSettings = () => {};
@@ -68,7 +72,7 @@ test("开页慢的三页：别页已落盘的两笔改动不会被旧正文写�
   const late = page(shared, disk, tag);
   late.setup(shared, disk, tag);
   late.reload();
-  late.readCache();
+  await late.hydrate();
   assert.equal(late.settings().theme, "light");
   assert.equal(late.cache().tagged, true, JSON.stringify(late.cache()));
   assert.equal(late.cache().dirty, false, JSON.stringify(late.cache()));
@@ -116,7 +120,7 @@ test("本页在开页期间真改了配置：仍按三方合并写回，不误�
   const mine = page(shared, disk, tag);
   mine.setup(shared, disk, tag);
   mine.reload();
-  mine.readCache();
+  await mine.hydrate();
   mine.setTheme("dark");
   mine.markDirty();
   await mine.syncConfigWithDisk();
@@ -147,7 +151,7 @@ test("本页改过、别页又推进了基准：本页的编辑不丢，别页�
   const late = page(shared, disk, tag);
   late.setup(shared, disk, tag);
   late.reload();
-  late.readCache();
+  await late.hydrate();
   late.setTheme("dark");
   late.markDirty();
   assert.equal(late.cache().dirty, true, JSON.stringify(late.cache()));
@@ -165,4 +169,53 @@ test("本页改过、别页又推进了基准：本页的编辑不丢，别页�
   assert.equal(late.settings().compactTrail, true, "别页的改动也合进来");
   assert.equal(disk.value.settings.theme, "dark", "合并后写回磁盘");
   assert.equal(disk.value.settings.compactTrail, true);
+});
+
+// 开页时记下正文旁写的「还有未确认的改动」与正文指纹：前三条用例里 dirty 初值恰好是 false，
+// hash 也没有断言，生产启动漏赋这两项仍会绿。这一条把两样都读进来再断言
+test("开页时把未确认改动与正文指纹一并读进来", async () => {
+  const shared = makeStorage(),
+    disk = { value: null, savedAt: 100 },
+    tag = { count: 0 },
+    seed = page(shared, disk, tag);
+  seed.setup(shared, disk, tag);
+  seed.reload();
+  seed.seed(100);
+  const raw = JSON.parse(shared.getItem("yan-chat-v1"));
+  raw.__yanStorage.dirty = true;
+  shared.setItem("yan-chat-v1", JSON.stringify(raw));
+  const late = page(shared, disk, tag);
+  late.setup(shared, disk, tag);
+  late.reload();
+  await late.hydrate();
+  assert.equal(late.cache().dirty, true, "正文旁记着未确认的改动");
+  assert.equal(late.cache().hash, late.hashOf(), "指纹取自同一份正文");
+  // 指纹是开页那一刻的：此后页面自己改了配置，现算的指纹会变，metaHash 不该跟着漂
+  const bootHash = late.cache().hash;
+  late.setTheme("dark");
+  assert.equal(late.cache().hash, bootHash, "开页记下的指纹不随页面改动漂");
+  assert.notEqual(late.hashOf(), bootHash, "正文已变，现算的指纹应跟着变");
+});
+
+// 正文旁的基准指纹与眼前这份对不上（别页在开页期间推进过基准）：restoreConfigBase 要把
+// configCacheMismatch 置真，syncConfigWithDisk 才走「采用磁盘」那一支，不拿旧正文写回
+test("开页时基准指纹对不上：认得出不是本页的编辑", async () => {
+  const shared = makeStorage(),
+    disk = { value: null, savedAt: 100 },
+    tag = { count: 0 },
+    seed = page(shared, disk, tag);
+  seed.setup(shared, disk, tag);
+  seed.reload();
+  seed.seed(100);
+  disk.value = JSON.parse(JSON.stringify(seed.metaOf()));
+  const raw = JSON.parse(shared.getItem("yan-chat-v1"));
+  raw.__yanStorage.base = "h0";
+  raw.__yanStorage.dirty = true;
+  shared.setItem("yan-chat-v1", JSON.stringify(raw));
+  const late = page(shared, disk, tag);
+  late.setup(shared, disk, tag);
+  late.reload();
+  await late.hydrate();
+  late.restoreConfigBase();
+  assert.equal(late.cache().mismatch, true, JSON.stringify(late.cache()));
 });
