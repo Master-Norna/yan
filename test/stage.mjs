@@ -867,10 +867,14 @@ check(
   await freshPage()
 );
 // 真标签仍是空白页，画的这张只在宿主里
+// 光标要等 Target.createTarget 的回执回来才交（一次 WebSocket 往返），点完立刻采一次会赶在回执之前
+const focused = await waitFor(`document.activeElement === document.querySelector("#stageNewQuery")`, 5000).then(
+  () => true,
+  () => false
+);
 check(
   "the new page is drawn by the stage, and the cursor waits in it",
-  (await evalJs(`__yanStage.state.tabs.get(${JSON.stringify(fresh)})?.url === "about:blank"`)) &&
-    (await evalJs(`document.activeElement === document.querySelector("#stageNewQuery")`)),
+  (await evalJs(`__yanStage.state.tabs.get(${JSON.stringify(fresh)})?.url === "about:blank"`)) && focused,
   await freshPage()
 );
 // 在那一页上输一个网址回车：就在这一页开走，画收起
