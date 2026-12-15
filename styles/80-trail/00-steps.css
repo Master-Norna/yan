@@ -411,3 +411,8 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+.tool-error-detail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

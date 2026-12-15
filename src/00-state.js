@@ -68,6 +68,7 @@
  * @property {boolean} [keep] 收尾前对照是因守转待复核而拦的（右侧事由画朱）
  * @property {string} [label] 这一步另有名目时的标签（存中文原文），盖过工具自己的（翻技能记作「技能」）
  * @property {string} [result] 标题行右侧的一句结果
+ * @property {string} [errorDetail] 折起的失败详情，不另进工具摘要
  * @property {string} [note]
  * @property {string} [url]
  * @property {any[]} [results] 检索 / 翻记忆 / 查旧谈的命中

@@ -239,6 +239,7 @@ async function keepHook(step, args, ctx) {
       intent = (await readIntent(ctx.conversation, ctx.signal)).intent;
     } catch (error) {
       if (error.name === "AbortError") throw error;
+      step.errorDetail = "未能读取工作目录的图：" + bridgeErrorText(String(error.message || error));
       return {
         ok: false,
         content: "未能读取目录最新的守，没有执行这一步：" + String(error.message || error),

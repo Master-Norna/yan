@@ -57,6 +57,30 @@ function stepArgsTitle(step) {
 // 生图备注是发给模型的提示词，不是程序拼成的摘要；旧行迹也按工具名识别。
 /** @param {Step} step */
 const stepNoteText = step => (step.name === "generate_image" ? step.note || "" : stepText(step.note));
+// 标题只回答发生了什么；原来的报错与输出分开放，点开才查原因。
+/** @param {Step} step */
+function stepErrorView(step) {
+  const result = step.result || "";
+  const label =
+    result === "守拦下"
+      ? "读图失败，未执行"
+      : /^文件不存在[：:]/.test(result)
+        ? "文件不存在"
+        : result.startsWith("目录之外的路径必须是完整的绝对路径")
+          ? "需要绝对路径"
+          : result.startsWith("未找到要替换的文本")
+            ? "未找到替换文本"
+            : result.startsWith("本机桥接已停止或无法访问")
+              ? "无法连接本机桥接"
+              : result && result.length <= 24 && !result.includes("\n")
+                ? result
+                : "工具执行失败";
+  const detail = step.errorDetail || (result === "守拦下" ? "" : result);
+  return {
+    label: escapeHtml(stepText(label)),
+    body: detail && detail !== label ? `<div class="tool-note tool-error-detail">${escapeHtml(tr(detail))}</div>` : ""
+  };
+}
 // 代码（或请求）在上、输出在下，与指令输出同一套折叠与「展开全部」；没有输出的列命中、网址或一句备注。
 // 默认折起：一答里几十次检索，命中全摊开要占一整屏；标题行有关键词与结果数，点开才看
 /** @param {Step} step */
@@ -76,24 +100,26 @@ function plainStepHtml(step, title) {
     step.code || step.output
       ? `${step.code ? `<pre class="tool-output tool-code">${clamp(step.code)}</pre>` : ""}${step.output ? `<pre class="tool-output">${clamp(step.output)}</pre>` : ""}${more ? `<button type="button" class="tool-more" data-step-more>${more}</button>` : ""}`
       : "";
-  const body =
-    outputBody ||
-    (step.results?.length
-      ? `<ul class="tool-results">${step.results
-          .slice(0, 8)
-          .map(r => `<li>${link(r.url, escapeHtml(r.title || r.url))}${r.snippet ? `<span>${escapeHtml(r.snippet)}</span>` : ""}</li>`)
-          .join("")}</ul>`
-      : step.url
-        ? `<div class="tool-note">${link(step.url, escapeHtml(safeWebUrl(step.url) || step.url))}</div>`
-        : step.note
-          ? `<div class="tool-note">${escapeHtml(stepNoteText(step))}</div>`
-          : "");
   const status = step.status || "done",
-    shots = stepShotsHtml(step),
+    error = status === "error" ? stepErrorView(step) : null;
+  const body =
+    (error?.body || "") +
+    (outputBody ||
+      (step.results?.length
+        ? `<ul class="tool-results">${step.results
+            .slice(0, 8)
+            .map(r => `<li>${link(r.url, escapeHtml(r.title || r.url))}${r.snippet ? `<span>${escapeHtml(r.snippet)}</span>` : ""}</li>`)
+            .join("")}</ul>`
+        : step.url
+          ? `<div class="tool-note">${link(step.url, escapeHtml(safeWebUrl(step.url) || step.url))}</div>`
+          : step.note
+            ? `<div class="tool-note">${escapeHtml(stepNoteText(step))}</div>`
+            : ""));
+  const shots = stepShotsHtml(step),
     compactShots = compactTrail() && !!shots,
     foldable = !!body || compactShots,
     folded = foldable && (step.expanded === undefined ? true : !step.expanded);
-  return `<div class="tool-step${folded ? " folded" : ""}${foldable ? " foldable" : ""}${compactShots ? " compact-shots" : ""}" data-tool="${escapeHtml(step.name)}" data-step-id="${escapeHtml(step.id)}" data-status="${escapeHtml(status)}">${stepHeadHtml(`${trailLabelHtml(step.name, step.label ? t(step.label) : toolLabel(step.name))}<span class="tool-title">${escapeHtml(title)}</span><span class="tool-meta" title="${status === "error" ? escapeHtml(stepText(step.result) || t("工具执行失败")) : ""}">${status === "running" ? escapeHtml(TOOLS.get(step.name)?.busy || t("查阅中")) : status === "error" ? escapeHtml(stepText(step.result) || t("失败")) : escapeHtml(stepText(step.result) || "")}</span>${stepStateHtml(status)}`, foldable, folded)}${shots}${body}</div>`;
+  return `<div class="tool-step${folded ? " folded" : ""}${foldable ? " foldable" : ""}${compactShots ? " compact-shots" : ""}" data-tool="${escapeHtml(step.name)}" data-step-id="${escapeHtml(step.id)}" data-status="${escapeHtml(status)}">${stepHeadHtml(`${trailLabelHtml(step.name, step.label ? t(step.label) : toolLabel(step.name))}<span class="tool-title">${escapeHtml(title)}</span><span class="tool-meta" title="">${status === "running" ? escapeHtml(TOOLS.get(step.name)?.busy || t("查阅中")) : error?.label || escapeHtml(stepText(step.result) || "")}</span>${stepStateHtml(status)}`, foldable, folded)}${shots}${body}</div>`;
 }
 // 能开合的题头本身就是按钮：鼠标和键盘同走委托的 click，不另外安一个控件。
 function stepHeadHtml(inner, expandable, folded) {
@@ -199,7 +225,8 @@ function delegateDoing(step) {
   return said ? said.slice(0, 80) : sub?.reasoning ? t("正在凝神") : t("领命中");
 }
 // interrupted 只有差遣：帮手断着，状态位换成续写那一笔（与消息上的「续写」同一笔，设计稿/97 甲），点了续上（见 resumeHelpers）
-function stepStateHtml(status) {
+function stepStateHtml(status, nonzero = false) {
+  if (status === "done" && nonzero) return `<span class="tool-state" aria-label="${t("已运行，退出码非零")}">–</span>`;
   if (status === "interrupted")
     return `<button type="button" class="tool-state goon" data-helper-resume title="${t(`续上`)}" aria-label="${t(`续上`)}">${brushIcon("forward")}</button>`;
   return status === "running"
@@ -228,8 +255,10 @@ function workStepHtml(step, title) {
   const status = step.status || "done",
     command = step.name === "run_command",
     // 模型说了要做什么的：题头写那一句，指令原文退到展开后的头一段（悬停也看得到）
-    gist = command && step.gist;
-  const meta = status === "running" ? "" : status === "pending" ? t(AWAITING) : escapeHtml(stepText(step.result || step.note));
+    gist = command && step.gist,
+    error = status === "error" ? stepErrorView(step) : null;
+  const meta =
+    status === "running" ? "" : status === "pending" ? t(AWAITING) : error?.label || escapeHtml(stepText(step.result || step.note));
   // 这一步该画的红绿（覆盖写的 hunks、改文件的 old/new、旧格式）。等确认的、跑着的、报错的先不算：
   // edit_file 的 old/new 在参数里一直都有，若照参数画，失败的那一步也会摊出一份没发生的红绿
   const parts = status === "done" ? stepDiffParts(step) : null;
@@ -259,6 +288,7 @@ function workStepHtml(step, title) {
     if (out.clipped) more = t`展开全部 · ${out.total} 行`;
     else if (step.full && out.total > STEP_SHOW_LINES) more = t`只看前 ${STEP_SHOW_LINES} 行`;
   } else if (step.note && !command) body = `<div class="tool-note">${escapeHtml(stepNoteText(step))}</div>`;
+  if (error?.body) body = error.body + body;
   if (gist && title && status !== "pending") body = `<pre class="tool-output tool-code">${escapeHtml(title)}</pre>${body}`;
   if (more)
     body += diffCount
@@ -268,7 +298,7 @@ function workStepHtml(step, title) {
     // 有红绿可看的（写入、修改）默认摊开，与文件大小无关；目录清单也摊开。其余折起
     openByDefault = !compactTrail() && status !== "error" && (!!parts || step.name === "list_files"),
     folded = foldable && (step.expanded === undefined ? !openByDefault : !step.expanded);
-  return `<div class="tool-step${folded ? " folded" : ""}${foldable ? " foldable" : ""}${step.readOnly ? " is-read-only" : ""}" data-tool="${escapeHtml(step.name)}" data-step-id="${escapeHtml(step.id)}" data-status="${escapeHtml(status)}">${stepHeadHtml(`${trailLabelHtml(step.name, toolLabel(step.name))}<span class="tool-title${command && !gist ? " tool-cmd" : ""}" title="${escapeHtml(title)}">${escapeHtml(gist || title)}</span><span class="tool-meta" title="${status === "error" ? escapeHtml(step.result || t("执行失败")) : ""}">${meta}</span>${stepStateHtml(status)}`, foldable, folded)}${body}</div>`;
+  return `<div class="tool-step${folded ? " folded" : ""}${foldable ? " foldable" : ""}${step.readOnly ? " is-read-only" : ""}" data-tool="${escapeHtml(step.name)}" data-step-id="${escapeHtml(step.id)}" data-status="${escapeHtml(status)}">${stepHeadHtml(`${trailLabelHtml(step.name, toolLabel(step.name))}<span class="tool-title${command && !gist ? " tool-cmd" : ""}" title="${escapeHtml(title)}">${escapeHtml(gist || title)}</span><span class="tool-meta" title="">${meta}</span>${stepStateHtml(status, (command || step.name === "check_command") && typeof step.exitCode === "number" && step.exitCode !== 0)}`, foldable, folded)}${body}</div>`;
 }
 // 步骤有了变动（入册、跑完、请示、帮手有进展）：照这一答此刻的样子重画，工作条与差遣面板跟着更新
 /** @param {Message} assistant */

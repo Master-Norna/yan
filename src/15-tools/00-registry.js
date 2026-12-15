@@ -185,12 +185,14 @@ async function runTool(step, ctx) {
       content: t`调用 ${step.name} 的参数 JSON 不完整（多半是输出被最大长度截断），为安全起见没有执行。请把内容精简或分成几次写入（大文件先 write_file 写开头，再用 edit_file 追加），确保 arguments 是完整的 JSON。这件工具收的参数：${toolSchemaHint(step.name)}\n\n收到的原文（末尾 200 字）：…${step.arguments.slice(-200)}`,
       display: "参数不完整"
     };
-  if (problems.length)
+  if (problems.length) {
+    step.errorDetail = problems.join("；");
     return {
       ok: false,
       content: t`调用 ${step.name} 的参数不合要求：${problems.join("；")}。这件工具收的参数：${toolSchemaHint(step.name)}；实际收到的键：${Object.keys(parsed.args).join("、") || t("（无）")}${parsed.truncated ? t("\n（参数 JSON 不完整，可能是输出被截断）") : ""}\n\n收到的原文（前 300 字）：${step.arguments.slice(0, 300)}`,
       display: "参数不合要求"
     };
+  }
   // 给人看的一句（工具参数里的 description）：请示条与行迹题头用它，守的关口在工具跑之前就问，所以这里先记下
   if (toolSpec(step.name)?.parameters?.properties?.description && typeof args.description === "string" && args.description.trim())
     step.gist = args.description.trim();
@@ -217,7 +219,8 @@ async function runTool(step, ctx) {
   } catch (error) {
     if (error.name === "AbortError") throw error;
     const message = String(error.message || error);
-    return { ok: false, content: t`工具执行失败：${message}`, display: bridgeErrorText(message).slice(0, 60) };
+    step.errorDetail = bridgeErrorText(message);
+    return { ok: false, content: t`工具执行失败：${message}`, display: step.errorDetail.slice(0, 60) };
   }
 }
 // 同一答里同样的参数不必再跑一遍：键是工具名加规范化后的参数，怎么规范由各工具的 cache 定

@@ -511,7 +511,10 @@ test("另一答改了守：下一次动手按磁盘最新约束，不必等主�
 
 test("钩子：目录最新守读取失败时不用旧图放行，改图和只读仍不拦", async () => {
   const f = hookRuntime({ exitCode: 0, readFailure: true });
-  const outcome = await f.keepHook({ name: "run_command" }, { command: "npm test" }, f.ctx);
+  const step = { name: "run_command" };
+  const outcome = await f.keepHook(step, { command: "npm test" }, f.ctx);
+  assert.equal(outcome.display, "守拦下", "旧行迹摘要仍可识别");
+  assert.equal(step.errorDetail, "未能读取工作目录的图：offline");
   assert.equal(outcome.ok, false);
   assert.match(outcome.content, /未能读取目录最新的守/);
   assert.equal(f.runs.length, 0);
