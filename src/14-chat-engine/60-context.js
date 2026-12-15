@@ -58,7 +58,9 @@ function messageStamp(m) {
       m?.relay || "",
       m?.quote || "",
       (m?.attachments || []).map(file),
-      (m?.steps || []).map(step => [
+      // 次序照重装与裁剪的口径（stepSeq）：atSeq 没写时落回数组下标，不能与显式写下的 0 混成一个数——
+      // 那一步会从「保留」变成「裁掉」，转写变了戳却不变
+      (m?.steps || []).map((step, index) => [
         step?.id || "",
         step?.name || "",
         step?.status || "",
@@ -70,7 +72,7 @@ function messageStamp(m) {
         step?.quote || "",
         step?.steer ? 1 : 0,
         Number(step?.at) || 0,
-        Number(step?.atSeq) || 0,
+        stepSeq(step, index),
         step?.change || "",
         step?.fold ? [Number(step.fold.until) || 0, Number(step.fold.to) || 0, (step.fold.covered || []).join("|")] : null,
         (step?.attachments || []).map(file)

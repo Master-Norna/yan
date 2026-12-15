@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { load } from "./harness.mjs";
 
-const f = load(["applyCompaction", "compactTranscript", "messageStamp", "setBridge: fn => { bridge = fn; }"]);
+const f = load(["applyCompaction", "compactTranscript", "messageStamp", "answerForApi", "setBridge: fn => { bridge = fn; }"]);
 const messages = () => [
   { id: "u1", role: "user", content: "写一篇" },
   { id: "a1", role: "assistant", content: "写到一半", status: "stopped" }
@@ -165,4 +165,39 @@ test("行迹的题、被盖住的段落变了：也算动过，摘要弃掉", as
   };
   c2.messages[1].steps[1].fold.until = 1;
   await assert.rejects(() => f.applyCompaction(c2, source, stamp, "旧摘要"), /又写了新内容/);
+});
+
+// 复审（#601 之后）：同一处偏移上先笔记、后补言，补言是旧存盘里没记 atSeq 的那一步（按下标排）；
+// 撮要期间它被补记成 0（排到笔记前面），重装时它从「保留」变成「裁掉」——转写变了。
+// 戳记若还按 Number(atSeq) || 0 折算，两种写法都记 0，转写变了戳却不变，旧摘要照旧被认下。
+test("atSeq 从「没写」补成 0：补言由保留变裁掉，摘要弃掉", async () => {
+  const NOTE = "再来一句";
+  const source = [
+    {
+      id: "a1",
+      role: "assistant",
+      content: "abcdef",
+      steps: [
+        {
+          id: "f1",
+          name: "fold",
+          arguments: "{}",
+          status: "done",
+          note: "笔记",
+          at: 3,
+          atSeq: 1,
+          fold: { until: 3, to: 2, covered: [] }
+        },
+        { id: "t1", name: "run_command", arguments: "{}", status: "done", at: 3, atSeq: 2, title: "跑", result: "过" },
+        { id: "n1", name: "user_note", arguments: "{}", status: "done", note: NOTE, at: 3, atSeq: null }
+      ]
+    }
+  ];
+  const carries = entries => entries.some(entry => JSON.stringify(entry).includes(NOTE));
+  assert.ok(carries(await f.answerForApi(source[0])), "开工时这条补言应当留着");
+  const c = { messages: source.map(m => ({ ...m, steps: (m.steps || []).map(step => ({ ...step })) })) },
+    stamp = stampOf(source);
+  c.messages[0].steps[2].atSeq = 0;
+  assert.ok(!carries(await f.answerForApi(c.messages[0])), "补记 atSeq 后这条补言应当被裁掉");
+  await assert.rejects(() => f.applyCompaction(c, source, stamp, "旧摘要"), /又写了新内容/);
 });
