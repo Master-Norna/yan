@@ -3,7 +3,7 @@
 // 长活的对话一段十几二十 MB，九成是收了尾的帮手经过（sub.steps、sub.reasoning）与思绪（reasoning）。整份存、整份读，
 // 开页要把它们全读进来，作答中三秒一存要在主线程上序列化、算指纹、传一遍。收了尾的一答此后不再变（续写只认停了、断了、出错的，
 // 断着的帮手也不算收尾），挪出去写一次就够：对话文件里那一答记 cold：key 指向另存内容，files 记挪走的步骤所带的附件，确知只另存思绪时另记 reasoningOnly。
-// 开着看的那段先接回行迹，只有确知是纯思绪、又收着的一答等摊开才取；跑工具、续派帮手和导出备份前仍取整段。
+// 开着看的那段先接回行迹，只有确知是纯思绪、又收着的一答等摊开才取；跑工具前取回行迹（不取纯思绪），续派帮手和导出备份仍取整段。
 // 没取回的那几答在内存里就缺着那几样；存的时候只看记号，照样写记号（chatJson），不会把缺着的当成删了
 const COLD_MIN_CHARS = 16 * 1024; // 挪走的部分不到这么长就不挪：一答一个小文件不划算
 const warmMessages = new WeakSet(), // 带记号、挪走的那几样已接回（或本就在手上）的
@@ -135,9 +135,11 @@ function unreadThought(m) {
   );
 }
 // 工具、续派与备份仍取整段（连同换下的版本与旁注）。
-/** @param {Conversation|null|undefined} c */
-function warmConversation(c) {
-  return c ? warmTrails(c, everyMessage(c)) : Promise.resolve(0);
+/** @param {Conversation|null|undefined} c @param {{ reasoning?: boolean }} [options] */
+function warmConversation(c, { reasoning = true } = {}) {
+  if (!c) return Promise.resolve(0);
+  const messages = everyMessage(c);
+  return warmTrails(c, reasoning ? messages : messages.filter(m => m.cold?.reasoningOnly !== true));
 }
 // 批量与单答共用一个读口；并发只共用交集里的 key，不漏掉后来另要的，也能接到读期间换上的消息对象。
 /** @param {Conversation} c @param {Message[]} messages */

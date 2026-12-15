@@ -158,24 +158,30 @@ function toolAccessDenied(step, ctx) {
     return { ok: false, content: t("MCP 工具定义已变，请重新发送这一问以刷新清单。"), display: "工具已变" };
   return null;
 }
+/** @param {Step} step */
+function prepareToolArguments(step) {
+  const parsed = parseToolArguments(step.arguments);
+  return { parsed, normalized: parsed.ok ? normalizeToolArguments(step.name, parsed.args) : null };
+}
 /**
  * 跑一步：先把参数理顺（见 01-arguments.js），讲不通的原样告诉模型错在哪；理顺了交给那件工具
  * @param {Step} step
  * @param {ToolContext} ctx
+ * @param {() => ReturnType<typeof prepareToolArguments>} [prepare]
  * @returns {Promise<ToolOutcome>}
  */
-async function runTool(step, ctx) {
+async function runTool(step, ctx, prepare = () => prepareToolArguments(step)) {
   const denied = toolAccessDenied(step, ctx);
   if (denied) return denied;
   const tool = TOOLS.get(step.name);
-  const parsed = parseToolArguments(step.arguments);
-  if (!parsed.ok)
+  const { parsed, normalized } = prepare();
+  if (!parsed.ok || !normalized)
     return {
       ok: false,
       content: t`调用 ${step.name} 的参数不是合法 JSON（${parsed.error}）。arguments 必须是一个 JSON 对象，不要加代码围栏、注释或多余的逗号，也不要把它再编码成字符串；内容过长时先精简再发。这件工具收的参数：${toolSchemaHint(step.name)}\n\n收到的原文（前 300 字）：${parsed.raw.slice(0, 300)}`,
       display: "参数解析失败"
     };
-  const { args, problems } = normalizeToolArguments(step.name, parsed.args);
+  const { args, problems } = normalized;
   // 这一步算不算动了手，按理顺后的参数定一次，记在步骤上：守、缓存作废、收尾重查都认这一个口径
   step.effect = sideEffectOf(tool, args);
   // 截断的参数救回来也不能拿去写：内容已经不全，写下去就是把文件写坏
@@ -198,7 +204,7 @@ async function runTool(step, ctx) {
     step.gist = args.description.trim();
   try {
     // 工具与审查都可能翻到先前几答的行迹（帮手的经过、看过的网址）：另存出去的先接回来
-    await warmConversation(ctx.conversation);
+    await warmConversation(ctx.conversation, { reasoning: false });
     // 图里的守写了触发条件的：对得上的这一步动手前先过它的测试（见 19-intent/10-store.js 的 keepHook）；
     // 审而后行里规则标疑的，再交专司的审查模型判（见 03-review.js）
     const stopped = (await keepHook(step, args, ctx)) || (await reviewHook(step, args, ctx));
@@ -224,16 +230,13 @@ async function runTool(step, ctx) {
   }
 }
 // 同一答里同样的参数不必再跑一遍：键是工具名加规范化后的参数，怎么规范由各工具的 cache 定
-/** @param {Step} step */
-function toolCacheKey(step) {
-  const cache = TOOLS.get(step.name)?.cache,
-    parsed = cache ? parseToolArguments(step.arguments) : null;
-  if (!parsed?.ok) return null;
-  // 与 runTool 同一个口径：别名归位、定型之后才交给 cache 算键——拿原始参数算，query 写成别名、
-  // 给了数字或干脆没给，都会在 .trim() 上抛，把整答打断（search_web / fetch_page 就如此）
-  const { args: normalized, problems } = normalizeToolArguments(step.name, parsed.args);
-  if (problems.length) return null;
-  const args = cache === true ? normalized : cache(normalized);
+/** @param {Step} step @param {() => ReturnType<typeof prepareToolArguments>} [prepare] */
+function toolCacheKey(step, prepare = () => prepareToolArguments(step)) {
+  const cache = TOOLS.get(step.name)?.cache;
+  if (!cache) return null;
+  const normalized = prepare().normalized;
+  if (!normalized || normalized.problems.length) return null;
+  const args = cache === true ? normalized.args : cache(normalized.args);
   return args ? `${step.name}:${JSON.stringify(stableToolJson(args))}` : null;
 }
 function stableToolJson(value) {
@@ -287,8 +290,11 @@ async function runSteps(
   const runOne = async step => {
     // 一批里前一件跑着时按了停：后面排着的不再动手（写记忆、起请示都算动手）
     signal.throwIfAborted();
+    /** @type {ReturnType<typeof prepareToolArguments> | undefined} */
+    let prepared;
+    const prepare = () => (prepared ??= prepareToolArguments(step));
     const started = performance.now(),
-      key = toolCacheKey(step),
+      key = toolCacheKey(step, prepare),
       cached = key ? toolCache.get(key) : null;
     let outcome;
     const denied = cached ? toolAccessDenied(step, ctx) : null;
@@ -300,7 +306,7 @@ async function runSteps(
       outcome.content = t`（与本答先前一次同样的调用，结果照搬）\n${outcome.content}`;
       outcome.display = ["复用", outcome.display].filter(Boolean).join(" · ");
     } else {
-      outcome = await runTool(step, ctx);
+      outcome = await runTool(step, ctx, prepare);
       // 动过外头的（写了文件、跑了指令、调了接口）：先前查到的可能已经不是那样，一概作废
       if (step.effect ?? TOOLS.get(step.name)?.sideEffect === true) toolCache.clear();
       // 只缓存成功的：临时的 502、超时若也缓存，模型想重试只会一直拿到同一个旧失败
