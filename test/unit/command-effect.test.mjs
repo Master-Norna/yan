@@ -49,3 +49,28 @@ test("取消定时同样算动手", async () => {
   const f = load(["sideEffectOf", "TOOLS"]);
   assert.equal(f.sideEffectOf(f.TOOLS.get("check_command"), { id: "t1", stop: true }), true);
 });
+
+test("后台尚未结束的查看：保留新输出和等待参数，提醒只等结果时交回给完成回报", async () => {
+  const f = load([
+    "TOOLS",
+    `setup: (prompts, call) => {
+      Object.assign(PROMPTS, prompts);
+      bridge = call;
+    }`
+  ]);
+  const calls = [];
+  f.setup(win.YAN_PROMPTS, async (path, body) => {
+    calls.push({ path, body });
+    return { id: "bg1", running: true, stdout: "新的一行", stderr: "" };
+  });
+  const step = { name: "check_command" },
+    conversation = { messages: [{ steps: [{ bg: { id: "bg1", key: "key" } }] }] },
+    ctx = { conversation, signal: new AbortController().signal },
+    result = await f.TOOLS.get("check_command").run(step, { id: "bg1", wait: 60 }, ctx);
+  assert.deepEqual(calls, [{ path: "/api/work/check", body: { id: "bg1", stop: false, wait: 60, key: "key" } }]);
+  assert.equal(result.display, "进行中");
+  assert.match(result.content, /只等最终结果.*完成后会向发起者送回回报/);
+  assert.match(result.content, /新的一行/);
+  const stopped = await f.TOOLS.get("check_command").run(step, { id: "bg1", stop: true }, ctx);
+  assert.doesNotMatch(stopped.content, /完成后会向发起者送回回报/);
+});

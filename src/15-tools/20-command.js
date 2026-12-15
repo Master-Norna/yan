@@ -148,9 +148,14 @@ defineTool({
       step.exitCode = data.exitCode;
       if (started) settleBackground(started, stop ? "stopped" : "done", data.exitCode, assistant);
     }
+    const state = data.running
+      ? stop
+        ? t`${data.id} 还在进行`
+        : prompt("work.bgStillRunning", { id: data.id })
+      : t`${data.id} 已结束，退出码：${data.exitCode}`;
     return {
       ok: true,
-      content: t`${data.running ? t`${data.id} 还在进行` : t`${data.id} 已结束，退出码：${data.exitCode}`}\n--- 新的 stdout ---\n${data.stdout || t("(空)")}\n--- 新的 stderr ---\n${data.stderr || t("(空)")}`,
+      content: t`${state}\n--- 新的 stdout ---\n${data.stdout || t("(空)")}\n--- 新的 stderr ---\n${data.stderr || t("(空)")}`,
       display: data.running ? "进行中" : stop ? "已结束" : `已结束 · 退出码 ${data.exitCode}`
     };
   }
