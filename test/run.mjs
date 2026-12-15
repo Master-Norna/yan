@@ -5,7 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { connect, STAGE_DEBUG_PORT, PAGE } from "./lib.mjs";
 import { probeTestPort } from "./helpers/test-ports.mjs";
 import { inspectSpecResult } from "./helpers/spec-result.mjs";
-import { selectSpecFiles } from "./helpers/spec-select.mjs";
+import { selectSpecFiles, shardSpecFiles } from "./helpers/spec-select.mjs";
 import { checkSyntax } from "./helpers/syntax-check.mjs";
 import { existsSync, mkdirSync, rmSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -187,6 +187,17 @@ if (only.length && !runnable.length && !bridgeSecurity) {
   console.error(`给定的名字没有可运行的用例：${only.join(" ")}`);
   process.exit(2);
 }
+// prompt-size 随套件运行，但只报数字，不按差值判 PASS / FAIL。
+const specs = shardSpecFiles(runnable, shardIndex, shardCount);
+// 分片在筛选之后做：名字都挑中了，也要看这一片里还剩没剩下用例——筛成空同样是「0 过 0 败、退出码 0」
+if (only.length && !specs.length && !bridgeSecurity) {
+  console.error(`「${only.join(" ")}」不在分片 ${shardIndex}/${shardCount} 里：这一片没有可跑的用例（去掉 YAN_TEST_SHARD 或换一片）`);
+  process.exit(2);
+}
+// 点名的一批里有一部分落在别的分片：照样跑，但写一句，免得以为点到的都跑了
+if (only.length && specs.length < runnable.length) {
+  console.error(`分片 ${shardIndex}/${shardCount} 跳过：${runnable.filter(file => !specs.includes(file)).join(" ")}`);
+}
 // 端口占用时须原样退出，别清掉正在跑的那一轮的浏览器资料与诊断文件。
 tryRm(TMP);
 mkdirSync(TMP, { recursive: true });
@@ -208,11 +219,6 @@ try {
     await waitPort(SECURITY_PORT);
     await runSpec("bridge-security.mjs", { YAN_PORT: String(SECURITY_PORT) });
   }
-  // prompt-size 随套件运行，但只报数字，不按差值判 PASS / FAIL。
-  const specs = runnable
-    .sort()
-    // 第零项留给独立的桥接安全用例，其他文件按排序后的序号轮流分配。
-    .filter((_, index) => inShard(index + 1));
   // 看台用例的模型浏览器：单独一个实例，模型页与 fresh 才会落在同一个窗口里。
   // 言的页面留在主测试浏览器中，不进入模型的标签列表，也不会因模型换页被切到后台。
   if (specs.includes("stage.mjs")) {

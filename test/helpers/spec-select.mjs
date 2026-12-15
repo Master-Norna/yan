@@ -12,3 +12,13 @@ export function selectSpecFiles(files, only) {
   const manual = matched.filter(file => MANUAL.has(file));
   return { matched, runnable, unknown, manual };
 }
+
+// 分片在筛选之后做：序号从 1 起（第零项留给桥接安全用例），按排序后的位置轮流分配。
+// 显式给了名字时，名字落在别的分片里就会筛成空——那不是「没有用例可跑」，运行器要据此报错。
+/** @param {string[]} runnable @param {number} index @param {number} count */
+export function shardSpecFiles(runnable, index, count) {
+  return runnable
+    .slice()
+    .sort()
+    .filter((_, i) => (i + 1) % count === index - 1);
+}
