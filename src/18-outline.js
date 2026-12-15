@@ -40,15 +40,15 @@ function contextEstimate(c, draft = "", pending = null, profile = activeProfile(
   for (const m of source) {
     // 撮过要的一答：重装只从笔记之后接上（见 00-history.js 的 foldWindow），估算照同一份算，
     // 不然读数按整段正文虚高，自动压前文也就压早了一拍
-    const window = m.role === "assistant" ? foldWindow(m) : null,
-      body = window?.foldStep ? window.content.slice(window.base) : String(m.content || "");
+    const fold = m.role === "assistant" ? foldWindow(m) : null,
+      body = fold?.foldStep ? fold.content.slice(fold.replayFrom) : String(m.content || "");
     n += 4 + estimateText(body) + (m.quote?.text ? estimateText(m.quote.text) : 0);
     if (m.role === "assistant") {
       n += estimateText(stepsDigest(m));
       // 途中递进来、往后插回这一答的话（见 answerParts）：按那一步记下的原话估，不必真去装（补言会去取附件原件）。
       // 已被撮要盖住的那些不再出场，也不该算
       for (const step of m.steps || [])
-        if (step.status === "done" && TOOLS.get(step.name)?.replay && !window.dropped(step))
+        if (step.status === "done" && TOOLS.get(step.name)?.replay && !fold.dropped(step))
           n += 4 + estimateText(String(step.report ?? step.note ?? ""));
     }
     n += filesOf(m.attachments, m === lastUser, m === lastUser || m.id === pictured);

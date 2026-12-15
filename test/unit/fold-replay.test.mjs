@@ -223,6 +223,34 @@ test("同一处偏移上先递的补言随撮要退场，后递的留着", async
   assert.ok(all.indexOf("工作笔记") < all.indexOf("改走另一条路"), all);
 });
 
+// 旧存盘的 atSeq 可能显式写成 null：Number(null) 是 0，若照「能转数字就用」判覆盖，
+// 这一步会被当成最先落定的、误随撮要退场。缺失与显式空值都算没写，与排序同一口径
+test("显式 null 的 atSeq 不冒充 0：同一偏移上后落定的补言照旧留着", async () => {
+  const answer = {
+    id: "a9",
+    role: "assistant",
+    content: "先查了一遍。",
+    timestamp: "",
+    steps: [
+      { id: "t1", name: "run_command", arguments: "{}", status: "done", at: 6, atSeq: 3 },
+      {
+        id: "f1",
+        name: "fold",
+        arguments: "{}",
+        status: "done",
+        note: NOTE,
+        at: 6,
+        atSeq: 1,
+        fold: { steps: 0, from: 4200, to: NOTE.length, until: 6, covered: [], exactCoverage: false }
+      },
+      { id: "n1", name: "user_note", arguments: "{}", status: "done", note: "后落定的补言", at: 6, atSeq: null }
+    ]
+  };
+  const all = (await f.answerForApi(answer, 24000)).map(text).join("\n");
+  assert.match(all, /后落定的补言/, `按数组下标它后于撮要落定，不该被盖掉：${all}`);
+  assert.ok(all.indexOf(NOTE) < all.indexOf("后落定的补言"), all);
+});
+
 // 同一件事的另一半：新拍的撮要按落定次序把盖住的步骤记进 covered，将来偏移口径再变也认得出是哪几步
 test("撮要时按落定次序记下被盖住的步骤", () => {
   const g = load(["foldByModel"]);

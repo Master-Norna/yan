@@ -58,7 +58,9 @@ function messageStamp(m) {
       m?.relay || "",
       m?.quote || "",
       (m?.attachments || []).map(file),
-      (m?.steps || []).map(step => [
+      // 次序照重装与裁剪的口径（stepSeq）：atSeq 没写时落回数组下标，不能与显式写下的 0 混成一个数——
+      // 那一步会从「保留」变成「裁掉」，转写变了戳却不变
+      (m?.steps || []).map((step, index) => [
         step?.id || "",
         step?.name || "",
         step?.status || "",
@@ -70,7 +72,7 @@ function messageStamp(m) {
         step?.quote || "",
         step?.steer ? 1 : 0,
         Number(step?.at) || 0,
-        Number(step?.atSeq) || 0,
+        stepSeq(step, index),
         step?.change || "",
         step?.fold ? [Number(step.fold.until) || 0, Number(step.fold.to) || 0, (step.fold.covered || []).join("|")] : null,
         (step?.attachments || []).map(file)
@@ -304,8 +306,7 @@ function dropFoldMark(target, step) {
 // 记为步骤身份而不是只记偏移：将来比对的口径再变，认的仍是「当时确实盖住了哪几步」
 function coveredBefore(steps, foldStep, until, cutStep = foldStep, keptIds = new Set()) {
   const boundary = Number(until) || 0,
-    seq = (step, index) => (Number.isFinite(Number(step?.atSeq)) ? Number(step.atSeq) : index),
-    cutSeq = cutStep ? seq(cutStep, steps.indexOf(cutStep)) : -Infinity;
+    cutSeq = cutStep ? stepSeq(cutStep, steps.indexOf(cutStep)) : -Infinity;
   return steps
     .map((step, index) => ({ step, index }))
     .filter(({ step, index }) => {
@@ -314,7 +315,7 @@ function coveredBefore(steps, foldStep, until, cutStep = foldStep, keptIds = new
       // 递上时它会重记一次偏移与次序，那时再按它自己的位置排
       if (step.status === "running") return false;
       const at = Number(step.at) || 0;
-      return at < boundary || (at === boundary && seq(step, index) < cutSeq);
+      return at < boundary || (at === boundary && stepSeq(step, index) < cutSeq);
     })
     .map(({ step }) => step.id)
     .filter(Boolean);

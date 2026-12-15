@@ -290,14 +290,20 @@ const uid = () => crypto.randomUUID?.() || `${Date.now()}-${Math.random().toStri
 const now = () => new Date().toISOString();
 /** @type {string|null} 正在看的对话 */
 let currentId = null;
+// 一步在「落定次序」里的位置：旧存盘（12-12 之前）里没有 atSeq，那一版按数组下标排（0 起）。
+// 显式写下的照用；null、NaN 与其它非数字都算没写——Number(null) 是 0，不能让它冒充显式值。
+// 重装排序、撮要覆盖判定、分配新号都经这一处，免得几处各写一套回退
+function stepSeq(step, index) {
+  const value = Number(step?.atSeq);
+  return step?.atSeq == null || !Number.isFinite(value) ? index : value;
+}
 // 步骤落定（发起调用、递上补言）的先后：同一处正文偏移上可以先后落两步，重装这一答时按它排。
 // 按这一答里已有的最大序号往下数，不靠页内计数器——页面重开时计数器从零起，新递的补言会排到旧笔记前面去
 function nextStepAtSeq(message) {
-  // 旧存盘里一步都没记过 atSeq（12-12 之前）：排序退回数组下标（0 起，见 answerParts）。
   // 新起一步时把下标也折算进「已有的最大序号」，不然它从 1 起数，会排到同一偏移上更早落定的旧步骤前面去
   const steps = message?.steps || [];
   let max = 0;
-  for (let index = 0; index < steps.length; index += 1) max = Math.max(max, Number(steps[index].atSeq) || index + 1);
+  for (let index = 0; index < steps.length; index += 1) max = Math.max(max, stepSeq(steps[index], index));
   return max + 1;
 }
 let view = "chat";
