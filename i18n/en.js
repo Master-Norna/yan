@@ -1555,6 +1555,7 @@ var YAN_EN = {
   "Enter 下一题": "Enter for next",
   "图 → {0}": "Intent → {0}",
   未改: "Not changed",
+  图未改: "Graph not changed",
   "已立 {0} / {1} · {2}": "Settled {0} / {1} · {2}",
   ' data-intent-open role="button" tabindex="0" title="打开图"': ' data-intent-open role="button" tabindex="0" title="Open intent"',
   记入: "Remember",
