@@ -5,10 +5,8 @@ import fs, { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const build = require("../../server/build.js");
 
 test("脚本拼接按版本戳缓存：没改动时不再读源文件", () => {
@@ -49,7 +47,8 @@ test("样式拼接按版本戳缓存：没改动时不再读源文件", () => {
 });
 
 // 任一段改过（修改时间变了）就重建：在临时根里复制一份 build.js 与小文件测，不动真实源码的 mtime。
-// mtime 是仓库外的共享可变状态：同时开着的言会把它当成源码更新，构建戳与 /support.js 的 ETag 都跟着变
+// mtime 是仓库外的共享可变状态：同时开着的言会把它当成源码更新，构建戳与 /support.js 的 ETag 都跟着变。
+// 断言只对这个临时副本——真实源码那边一概不读、不比：开发中正保存文件时跑一遍不该红。
 function fixture(t, sources) {
   const root = mkdtempSync(path.join(tmpdir(), "yan-bundle-cache-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -68,8 +67,6 @@ function fixture(t, sources) {
 test("任一段改过（修改时间变了）就重建，不碰真实源码", t => {
   const { root, build: copy } = fixture(t, { "src/00-i18n.js": "let text = '一';\n", "src/10-next.js": "let more = '二';\n" }),
     file = path.join(root, "src/00-i18n.js"),
-    realFile = path.join(ROOT, "src/00-i18n.js"),
-    realMtime = fs.statSync(realFile).mtimeMs,
     first = copy.bundleScript();
   assert.match(first.text, /一/);
   const stat = fs.statSync(file);
@@ -82,5 +79,4 @@ test("任一段改过（修改时间变了）就重建，不碰真实源码", t 
   }
   // 恢复后的修改时间未必精确到毫秒，正文仍应与最初那份一致
   assert.equal(copy.bundleScript().text, first.text);
-  assert.equal(fs.statSync(realFile).mtimeMs, realMtime, "跑完不该动真实源码的修改时间");
 });
