@@ -153,3 +153,63 @@ test("重画与配置同步保留本页发送后新增的附件和引文", t => 
   assert.equal(f.attachmentKeepIds().has("after-send"), true);
   assert.deepEqual(f.store.drafts.A.attachments, []);
 });
+
+test("本页未寄出的稿：补言放回、别处置入附件都落在它上面，不动共享草稿", () => {
+  const f = load([
+    "putSupplementsBack",
+    "placeAttachment",
+    "localDrafts",
+    "store",
+    "setup: () => { currentId = null; store.conversations = [{ id: 'A', messages: [] }]; store.drafts = {}; localDrafts().set('A', { text: 'tail', attachments: [], quote: null }); }"
+  ]);
+  f.setup();
+  f.putSupplementsBack({ id: "A" }, [{ content: "补言" }], { quiet: true });
+  assert.equal(f.localDrafts().get("A").text, "tail\n\n补言");
+  assert.equal(f.placeAttachment("A", { id: "x1", size: 1 }), true);
+  assert.deepEqual(
+    f
+      .localDrafts()
+      .get("A")
+      .attachments.map(file => file.id),
+    ["x1"]
+  );
+  assert.equal(f.store.drafts.A, undefined);
+});
+
+test("删对话把本页未寄出草稿里的附件也记入清理", () => {
+  const f = load([
+    "detachConversation",
+    "localDrafts",
+    "store",
+    `setup: () => {
+      bootstrap.store = { root: 'test' };
+      bootstrap.work = { chats: 'test/chats', files: 'test/files' };
+      currentId = null;
+      store.conversations = [{ id: 'A', messages: [], updatedAt: 1, workdir: '', forks: [], threads: [] }];
+      store.drafts = {};
+      store.settings = {};
+      localDrafts().set('A', { text: 'tail', attachments: [{ id: 'local-only' }], quote: null });
+    }`
+  ]);
+  f.setup();
+  const [id, files] = f.detachConversation(f.store.conversations[0]);
+  assert.equal(id, "A");
+  assert.deepEqual(files, ["local-only"]);
+  assert.equal(f.localDrafts().has("A"), false);
+});
+
+test("别处删掉这段对话时，本页未寄出的稿也一并忘掉", () => {
+  const f = load([
+    "forgetConversation",
+    "localDrafts",
+    `setup: () => {
+      bootstrap.store = { root: 'test' };
+      bootstrap.work = { chats: 'test/chats', files: 'test/files' };
+      store.drafts = { A: { text: 's', attachments: [], quote: null, updatedAt: 1 } };
+      localDrafts().set('A', { text: 'tail', attachments: [], quote: null });
+    }`
+  ]);
+  f.setup();
+  f.forgetConversation("A", 0);
+  assert.equal(f.localDrafts().has("A"), false);
+});

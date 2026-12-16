@@ -94,7 +94,8 @@ function detachConversation(c) {
   intents.delete(c.id);
   intentRejects.delete(c.id);
   if (currentId === c.id) closeSidePanel();
-  const draftFiles = draftRecord(c.id).attachments.map(file => file.id);
+  const localDraft = localDrafts().get(c.id);
+  const draftFiles = [...draftRecord(c.id).attachments, ...(localDraft?.attachments || [])].map(file => file.id);
   clearDraft(c.id);
   const files = [...attachmentIds(everyMessage(c)), ...draftFiles];
   // 它所在的组记下它的时刻：删了组里最新的一段，组仍停在原处，不随余下几段的时刻往下挪；组删空了一并忘掉

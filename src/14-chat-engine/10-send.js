@@ -337,15 +337,19 @@ function putSupplementsBack(conversation, users, { quiet = false } = {}) {
   const quote = users.length === 1 ? users[0].quote || null : null,
     contents = users.map(u => (!quote && u.quote ? quotedText(u) : u.content)),
     key = draftKey(conversation.id),
-    draft = draftRecord(conversation.id),
-    keepQuote = quote && !draft.quote && !draft.text && !draft.attachments.length;
-  store.drafts ||= {};
-  store.drafts[key] = {
-    text: [draft.text, ...(quote && !keepQuote ? [quotedText(users[0])] : contents)].filter(Boolean).join("\n\n"),
-    attachments: [...draft.attachments, ...users.flatMap(u => u.attachments || [])],
-    quote: draft.quote || (keepQuote ? quote : null),
-    updatedAt: now()
-  };
+    local = localDrafts().get(key),
+    draft = local ?? draftRecord(conversation.id),
+    keepQuote = quote && !draft.quote && !draft.text && !draft.attachments.length,
+    merged = {
+      text: [draft.text, ...(quote && !keepQuote ? [quotedText(users[0])] : contents)].filter(Boolean).join("\n\n"),
+      attachments: [...draft.attachments, ...users.flatMap(u => u.attachments || [])],
+      quote: draft.quote || (keepQuote ? quote : null)
+    };
+  if (local) putLocalDraft(key, merged);
+  else {
+    store.drafts ||= {};
+    store.drafts[key] = { ...merged, updatedAt: now() };
+  }
   if (currentId === conversation.id && view === "chat") restoreDraft();
   if (!quiet) toast(t("这一答未写完，补言已放回案上"));
 }

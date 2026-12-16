@@ -419,16 +419,19 @@ function bindGeneralSettings() {
     )
       return;
     stopAllGenerations();
+    const local = localDrafts();
     void deleteStoredConversations(
       store.conversations.map(c => [
         c.id,
         [
           ...attachmentIds(everyMessage(c)),
           ...draftRecord(c.id).attachments.map(file => file.id),
+          ...(local.get(c.id)?.attachments || []).map(file => file.id),
           ...(c.id === currentId ? pendingAttachments.map(file => file.id) : [])
         ]
       ])
     );
+    for (const c of store.conversations) local.delete(c.id);
     store.conversations = [];
     store.drafts = store.drafts?.[NEW_DRAFT_ID] ? { [NEW_DRAFT_ID]: store.drafts[NEW_DRAFT_ID] } : {};
     scrollPositions.clear();
