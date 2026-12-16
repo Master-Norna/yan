@@ -654,6 +654,7 @@ var YAN_EN = {
   高: "High",
   极高: "Extra high",
   最高: "Max",
+  "模型达到上下文窗口上限，答复尚未写完": "The model hit its context window limit; the reply is incomplete",
   "模型达到输出长度上限，答复尚未写完": "The model hit its output limit; the reply is incomplete",
   "接口拦下了这一轮（finish_reason: {0}）": "The API blocked this turn (finish_reason: {0})",
   "接口异常收尾（finish_reason: {0}），答复尚未写完": "The API ended abnormally (finish_reason: {0}); the reply is incomplete",

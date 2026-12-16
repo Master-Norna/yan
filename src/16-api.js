@@ -404,6 +404,7 @@ const REFUSED_FINISH = /content_filter|refusal|safety|sensitive|blocked|prohibit
 /** 这一轮的结束原因不对时给一个错（finish 上记着原因，读流的据此判接着写还是作罢）；正常给 null */
 function finishFault(reason) {
   if (!reason || NORMAL_FINISH.has(reason)) return null;
+  if (reason === "context_length") return Object.assign(Error("模型达到上下文窗口上限，答复尚未写完"), { finish: reason });
   const why =
     reason === "length"
       ? "模型达到输出长度上限，答复尚未写完"
