@@ -35,17 +35,18 @@ function load(t) {
   fs.writeFileSync(runtime, "测试中的 Node 副本");
   fs.writeFileSync(file, zip);
   fs.writeFileSync(file + ".sha256", digest);
-  const response = () => Object.assign(new EventEmitter(), {
-    writeHead(status) {
-      this.status = status;
-      this.headersSent = true;
-    },
-    end(body) {
-      this.data = JSON.parse(body);
-      this.writableEnded = this.writableFinished = true;
-      this.emit("finish");
-    }
-  });
+  const response = () =>
+    Object.assign(new EventEmitter(), {
+      writeHead(status) {
+        this.status = status;
+        this.headersSent = true;
+      },
+      end(body) {
+        this.data = JSON.parse(body);
+        this.writableEnded = this.writableFinished = true;
+        this.emit("finish");
+      }
+    });
   const res = response();
   let root = initial,
     working = "",
@@ -157,7 +158,6 @@ test("没换根、没有作业、请求仍在：真离线时照旧走已记摘�
   assert.equal(f.exits(), 1);
 });
 
-
 test("同时安装只启动一个执行器", async t => {
   const f = load(t);
   const other = f.response();
@@ -181,7 +181,9 @@ test("同时安装只启动一个执行器", async t => {
 
 test("尚未启动执行器的安装失败后可以重试", async t => {
   const f = load(t);
-  f.hooks.stage = () => { throw Error("暂存失败"); };
+  f.hooks.stage = () => {
+    throw Error("暂存失败");
+  };
   await f.install();
   assert.equal(f.res.status, 400);
   assert.equal(f.spawned(), 0);
