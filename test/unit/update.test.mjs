@@ -10,9 +10,8 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
 
-const { selectRelease, releaseName, programDirOf, sweepInstallers, sweepOldPrograms, sweepPartialPackages, downloadTo } = createRequire(
-  import.meta.url
-)("../../server/update.js");
+const { selectRelease, releaseName, programDirOf, sweepInstallers, sweepOldPrograms, sweepPartialPackages, sweepOldPackages, downloadTo } =
+  createRequire(import.meta.url)("../../server/update.js");
 const { extractZip, swap, restore, retireBackup, stopLaunched, gone, waitStarted, portFree, waitPortFree } = createRequire(import.meta.url)(
   "../../server/update-runner.js"
 );
@@ -743,6 +742,37 @@ test("更新目录里下了一半的残件：放过一天以上的收掉，新�
     assert.equal(sweepPartialPackages(dir, now), stale.length);
     for (const name of stale) assert.equal(fs.existsSync(path.join(dir, name)), false, name);
     for (const name of [fresh, ...unrelated, dirName]) assert.equal(fs.existsSync(path.join(dir, name)), true, name);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("更新缓存只回收过了一天的旧版常规包和摘要", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-old-package-"));
+  const now = Date.now();
+  const old = new Date(now - 25 * 60 * 60 * 1000);
+  const retired = ["yan-1.4.9-win-x64.zip", "yan-1.4.9-win-x64.zip.sha256", "yan-1.3.99-mac-arm64.zip"];
+  const kept = [
+    "yan-1.4.10-win-x64.zip",
+    "yan-1.4.11-win-x64.zip.sha256",
+    "yan-01.4.9-win-x64.zip",
+    "yan-1.4.9-linux-x64.zip",
+    "yan-1.4.9-win-x64.zip.bak",
+    "yan-1.4.9-win-x64.zip.part-100-aaa-bbb"
+  ];
+  const fresh = "yan-1.4.8-win-x64.zip";
+  const nested = "yan-1.4.7-win-x64.zip";
+  try {
+    for (const file of [...retired, ...kept]) {
+      const item = path.join(dir, file);
+      fs.writeFileSync(item, "test");
+      fs.utimesSync(item, old, old);
+    }
+    fs.writeFileSync(path.join(dir, fresh), "new");
+    fs.mkdirSync(path.join(dir, nested));
+    assert.equal(sweepOldPackages(dir, "not-a-version", now), 0);
+    assert.equal(sweepOldPackages(dir, "1.4.10", now), retired.length);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [...kept, fresh, nested].sort());
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
