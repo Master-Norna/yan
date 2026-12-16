@@ -2,6 +2,7 @@
 
 Upstream contributions collected from public GitHub records and maintainer-selected contributions. / 言参与的上游贡献，自动发现与人工补录。
 
+- [duriantaco/skylos #1365](https://github.com/duriantaco/skylos/pull/1365) — fix(deadcode): recognise documentation directories in Windows paths
 - [umputun/ralphex #500](https://github.com/umputun/ralphex/pull/500) — docs(git): say what git actually C-quotes
 - [umputun/ralphex #499](https://github.com/umputun/ralphex/pull/499) — fix(executor): honor CODEX\_HOME in the rollout lookup
 - [duriantaco/skylos #1356](https://github.com/duriantaco/skylos/pull/1356) — fix(clean): preserve Python file line endings
