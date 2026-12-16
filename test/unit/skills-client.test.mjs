@@ -88,6 +88,9 @@ test("linked read-only skill has no mutation controls in settings", () => {
   const view = f.skillViewHtml({ ...skill, readOnly: true }, "Readable text");
   assert.match(row, /data-skill-edit/);
   assert.match(view, /Readable text/);
+  // 只读的锦囊仍是那枚占位的槽（宽 23px、摊开时绝对定位在左），不然行与摊开视图都会错位
+  assert.match(row, /class="skill-toggle skill-toggle-readonly"/);
+  assert.match(view, /class="skill-toggle skill-toggle-readonly"/);
   assert.doesNotMatch(row + view, /data-skill-(manual|modify|remove)/);
   assert.match(f.skillRowHtml(skill), /data-skill-manual/);
   assert.match(f.skillViewHtml(skill, "Readable text"), /data-skill-modify/);

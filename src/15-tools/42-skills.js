@@ -54,7 +54,8 @@ function skillMark(className = "skill-mark", quiet = false) {
 }
 /** @param {Skill} skill */
 function skillToggleHtml(skill) {
-  if (skill.readOnly) return `<span title="${t("只读")}">${skillMark("skill-mark", skill.manual)}</span>`;
+  if (skill.readOnly)
+    return `<span class="skill-toggle skill-toggle-readonly" title="${t("只读")}">${skillMark("skill-mark", skill.manual)}</span>`;
   return `<button type="button" class="skill-toggle" data-skill-manual="${escapeHtml(skill.dir)}" aria-pressed="${!!skill.manual}" title="${
     skill.manual ? t("只凭点名 · 点此交模型自取") : t("模型自取 · 点此改为只凭点名")
   }">${skillMark("skill-mark", skill.manual)}</button>`;

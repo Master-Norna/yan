@@ -60,10 +60,10 @@
   border-radius: var(--radius-s);
   transition: background var(--dur-quick);
 }
-.skill-toggle:hover {
+.skill-toggle:not(.skill-toggle-readonly):hover {
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
-.skill-toggle:hover .skill-mark.quiet {
+.skill-toggle:not(.skill-toggle-readonly):hover .skill-mark.quiet {
   opacity: 0.7;
 }
 .skill-name {
