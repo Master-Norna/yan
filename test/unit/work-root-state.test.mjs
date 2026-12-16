@@ -25,3 +25,13 @@ test("换根统一重置列表、改动与旧请求", () => {
   assert.equal(work.truncated, false);
   assert.equal(work.error, "");
 });
+
+test("POSIX 根面包屑不进入整盘，普通父目录仍可点", () => {
+  const { work, workCrumbsHtml } = load(["work", "workCrumbsHtml"]);
+  work.root = "/Users/me/project";
+  const html = workCrumbsHtml();
+  assert.match(html, /^<span>\/<\/span>/);
+  assert.doesNotMatch(html, /data-work-dir="\/"/);
+  assert.match(html, /data-work-dir="\/Users\/me"/);
+  assert.match(html, /data-work-pick title="\/Users\/me\/project"/);
+});
