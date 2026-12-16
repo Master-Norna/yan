@@ -587,6 +587,18 @@ test(".gitignore：取反、只管目录、带 / 的从所在层算起、**", ()
   assert.equal(ignored(rules, "sub/top.txt", false), false, "开头 / 只认这一层");
   assert.equal(ignored(rules, "docs/a/b/c.tmp", false), true);
   assert.equal(ignored(rules, "abc", false), true);
+  for (const [pattern, yes, no] of [
+    ["src/**.js", "src/x.js", "src/deep/x.js"],
+    ["src/a**/b", "src/ab/b", "src/a/deep/b"],
+    ["a**b", "x/ab", "a/deep/b"],
+    ["src/***/b", "src/deep/a/b", "src/deep/a/b.txt"],
+    ["src/**/b", "src/b", "src/deep/a/b.txt"],
+    ["src/**", "src/deep/a/b", "src-other/deep/a/b"]
+  ]) {
+    const one = [ignoreRule(pattern, "")];
+    assert.equal(ignored(one, yes, false), true, pattern);
+    assert.equal(ignored(one, no, false), false, pattern);
+  }
   // 下层 .gitignore 的规则从它所在的那一层算起
   const nested = [ignoreRule("/only.txt", "sub")];
   assert.equal(ignored(nested, "sub/only.txt", false), true);
@@ -1149,6 +1161,37 @@ test("旧版按字面路径记的册，换了口径之后仍读得到", async t 
     // 断言没过也要把两个服务收掉，否则跑测会挂在没关的监听上
     await first?.close();
     await second?.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("checkpoint globstars keep nested source files tracked without changing legacy restores", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
+    root = path.join(base, "work"),
+    home = path.join(base, "points"),
+    { post, close } = await serve(home);
+  const key = { root, conversation: "c1", answer: "m1" },
+    legacy = { ...key, answer: "m2" };
+  try {
+    write(root, ".gitignore", "src/**.js\n");
+    write(root, "src/deep/keep.txt", "fixture");
+    assert.equal((await post("/api/checkpoint/take", legacy)).status, 200);
+    const page = path.join(home, fs.readdirSync(home)[0], "册", "c1~m2.json");
+    const old = JSON.parse(fs.readFileSync(page, "utf8"));
+    delete old.globstar;
+    fs.writeFileSync(page, JSON.stringify(old));
+
+    write(root, "src/deep/nested.js", "original");
+    assert.deepEqual((await post("/api/checkpoint/diff", legacy)).changes, []);
+    assert.equal((await post("/api/checkpoint/take", key)).files, 3);
+    write(root, "src/shallow.js", "ignored");
+    write(root, "src/deep/nested.js", "changed");
+    const result = await restore(post, key);
+    assert.deepEqual([result.status, result.restored, result.removed], [200, 1, 0]);
+    assert.equal(fs.readFileSync(path.join(root, "src/deep/nested.js"), "utf8"), "original");
+    assert.equal(fs.readFileSync(path.join(root, "src/shallow.js"), "utf8"), "ignored");
+  } finally {
+    await close();
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
