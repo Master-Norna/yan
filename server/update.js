@@ -406,7 +406,7 @@ function sweepOldPackages(dir, version, now = Date.now()) {
 function sweepPackageFiles(dir, isRetired) {
   let names;
   try {
-    if (!fs.lstatSync(dir).isDirectory()) return 0;
+    // readdirSync 跟着目录联接/符号链接读；别先用 lstat 判目录，那会把链接当非目录、清扫整段失效
     names = fs.readdirSync(dir);
   } catch {
     return 0;
