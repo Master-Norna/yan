@@ -130,3 +130,27 @@ test("没有可用的工作根就不作判断；信号不接入旧档位", () =>
   assert.equal(screenAutoReview(command, options), null);
   assert.equal(screenLoose(command, options), null);
 });
+
+test("引号里的大于号是文字，真正的重定向仍是写入", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  assert.equal(screenCommand("Write-Output 'ready -> done'; Get-Content 'E:/Projects/input.txt'", root, opts), null);
+  assert.equal(screenCommand('Write-Output "2 > 1"; Get-Content "E:/Projects/input.txt"', root, opts), null);
+  assert.match(screenCommand('Write-Output "2 > 1" > "E:/Projects/report.txt"', root, opts), /越出了工作目录/);
+});
+
+test("严档只按实际落点识别带盘符的相对写路径", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  assert.match(screenCommand("Set-Content -LiteralPath 'D:report.txt' -Value ok", root, opts), /盘符相对路径/);
+  assert.equal(screenCommand("Set-Content -LiteralPath ./report.txt -Value 'a:note'", root, opts), null);
+  assert.equal(screenCommand("Get-Content 'D:report.txt'", root, opts), null);
+});
+
+test("只把直接交给 Set-Content 的单引号 here-string 正文当作数据", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  const here = "@'\nfor value in d:\n    path = '../example'\n'@";
+  assert.equal(screenCommand(here + " | Set-Content -Path ./report.txt", root, opts), null);
+  assert.match(screenCommand(here + " | Set-Content -Path ../report.txt", root, opts), /上溯/);
+});
