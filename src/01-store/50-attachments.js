@@ -278,6 +278,7 @@ function attachmentKeepIds() {
   };
   for (const file of conversationAttachments()) add(file);
   for (const file of draftAttachments()) add(file);
+  for (const draft of localDrafts().values()) draft.attachments.forEach(add);
   pendingAttachments.forEach(add);
   return ids;
 }

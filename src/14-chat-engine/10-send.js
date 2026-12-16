@@ -105,7 +105,9 @@ async function sendOrStop() {
     else {
       user = composerMessage(snapshot);
       // 别页在这段工夫里换过这一稿就整份留着，不按前缀相减（见 takeComposer 的同一层意思）
-      if (!draftReplaced(sendingDraftKey)) {
+      const pending = localDrafts().get(sendingDraftKey);
+      if (pending) putLocalDraft(sendingDraftKey, composerRest(pending, snapshot));
+      else if (!draftReplaced(sendingDraftKey)) {
         const rest = composerRest(normalizeDraft(store.drafts?.[sendingDraftKey]), snapshot);
         store.drafts ||= {};
         if (rest.text || rest.attachments.length || rest.quote) store.drafts[sendingDraftKey] = { ...rest, updatedAt: now() };
@@ -162,9 +164,8 @@ function takeComposer(input, key = draftKey(), snapshot = composerSnapshot(input
   const user = composerMessage(snapshot),
     rest = settleComposerDraft(key, { text: input.value, attachments: pendingAttachments, quote: pendingQuote }, snapshot, replaced);
   // 别页换过的稿整份留在存储里：这一页只寄走了自己那份，按前缀相减会削掉人家的前半截，一删了之更是整个抹掉
-  const visibleKey = draftKey();
-  if (localDraftTail(visibleKey) !== null) mainDraftTail = null;
-  if (replaced && rest.text) mainDraftTail = { scope: bootstrap.store, key: visibleKey, text: rest.text };
+  localDrafts().delete(key);
+  if (replaced) putLocalDraft(draftKey(), rest);
   input.value = rest.text;
   input.style.height = "auto";
   pendingAttachments = rest.attachments;

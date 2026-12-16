@@ -8,7 +8,7 @@ import { load } from "./harness.mjs";
 const f = load([
   "takeComposer",
   "restoreDraft",
-  "useComposer: input => { document.querySelector = () => input; renderAttachments = renderQuote = () => {}; }",
+  "useComposer: input => { const previous = document.querySelector; document.querySelector = () => input; renderAttachments = renderQuote = () => {}; return () => { document.querySelector = previous; }; }",
   "settleComposerDraft",
   "draftKey",
   "draftReplaced",
@@ -70,13 +70,13 @@ test("换过对话再寄先前那一键：仍认得出别页的改动", () => {
   assert.equal(f.draftReplaced("chatB"), false, "眼下这一份是本页对齐过的");
 });
 
-test("keeps a locally typed unsent tail without overwriting the newer shared draft", () => {
+test("keeps a locally typed unsent tail without overwriting the newer shared draft", t => {
   const key = f.draftKey();
   const input = { value: "abc", style: {} };
   f.store.drafts = {};
   put(key, "abc", 10);
   f.markDraftSynced(input);
-  f.useComposer(input);
+  t.after(f.useComposer(input));
   input.value = "abcdef";
   put(key, "other tab", 11);
   assert.equal(f.draftReplaced(key), true);
@@ -86,4 +86,70 @@ test("keeps a locally typed unsent tail without overwriting the newer shared dra
   f.syncMainDraftInput();
   assert.equal(input.value, "def");
   assert.equal(f.store.drafts[key].text, "other tab");
+});
+
+function composerFixture(t) {
+  const input = { value: "", style: {} };
+  const f = load([
+    "draftKey",
+    "composerSnapshot",
+    "takeComposer",
+    "restoreDraft",
+    "syncMainDraftInput",
+    "persistDraft",
+    "attachmentKeepIds",
+    "store",
+    "useComposer: input => { const previous = document.querySelector; document.querySelector = () => input; renderAttachments = renderQuote = () => {}; return () => { document.querySelector = previous; }; }",
+    "open: id => { currentId = id; restoreDraft(); }",
+    "extras: () => ({ attachments: pendingAttachments, quote: pendingQuote })",
+    "putExtras: (attachments, quote) => { pendingAttachments = attachments; pendingQuote = quote; }",
+    "changeScope: () => { bootstrap.store = {}; }"
+  ]);
+  t.after(f.useComposer(input));
+  f.store.drafts = {};
+  const settle = (key, { attachments = [], quote = null } = {}) => {
+    f.store.drafts[key] = { ...local("sent"), updatedAt: "before" };
+    f.open(key);
+    const sent = f.composerSnapshot(input);
+    input.value = "sent " + key + " tail";
+    f.putExtras(attachments, quote);
+    f.store.drafts[key] = { ...local("other " + key), updatedAt: "after" };
+    f.takeComposer(input, key, sent);
+  };
+  return { f, input, settle };
+}
+
+test("两段对话各自留住没寄出的稿，续改和寄出都不动别页的稿", t => {
+  const { f, input, settle } = composerFixture(t);
+  settle("A");
+  settle("B");
+  f.open("A");
+  assert.equal(input.value, "A tail");
+  input.value += " edited";
+  f.persistDraft();
+  f.restoreDraft();
+  assert.equal(input.value, "A tail edited");
+  assert.equal(f.store.drafts.A.text, "other A");
+  f.takeComposer(input);
+  assert.equal(f.store.drafts.A.text, "other A");
+  f.open("B");
+  assert.equal(input.value, "B tail");
+  f.changeScope();
+  f.restoreDraft();
+  assert.equal(input.value, "other B");
+});
+
+test("重画与配置同步保留本页发送后新增的附件和引文", t => {
+  const { f, settle } = composerFixture(t);
+  settle("A", { attachments: [{ id: "after-send" }], quote: { text: "later quote" } });
+  f.restoreDraft();
+  f.syncMainDraftInput();
+  assert.deepEqual(
+    f.extras().attachments.map(file => file.id),
+    ["after-send"]
+  );
+  assert.equal(f.extras().quote.text, "later quote");
+  f.open("B");
+  assert.equal(f.attachmentKeepIds().has("after-send"), true);
+  assert.deepEqual(f.store.drafts.A.attachments, []);
 });
