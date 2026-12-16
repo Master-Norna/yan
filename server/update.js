@@ -468,6 +468,7 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
   const updateDir = (root = storeRoot()) => path.join(root, "更新");
   // 上一回更新没下完的残件：这一次启动时收掉（放过一天以上的，正在下的那一路不受影响）
   sweepPartialPackages(updateDir());
+  let installing = false;
   const plan = (body, root = storeRoot()) => {
     const wanted = releaseName(String(body?.version || "").trim());
     const dir = updateDir(root),
@@ -499,6 +500,7 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
         return { ok: true, version: clean, name, file, bytes: result.bytes, cached: result.cached };
       }),
       "POST /api/update/install": jsonRoute(async (body, _req, res) => {
+        if (installing) throw Error("正在安装更新，请稍候");
         const root = storeRoot(),
           signal = requestSignal(res),
           { file, version: clean, name, url, target } = plan(body, root),
@@ -514,13 +516,19 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
         };
         assertReady();
         if (!fs.existsSync(file)) throw Error("更新包还没下载好");
-        // 安装与下载可能隔了几小时：照发布信息里那一版应得的摘要再核一次；离线仍能用已记的摘要。
-        const { digest } = await verifyInstalledPackage(file, { refetch: () => releaseDigest(clean, name, url, signal) });
-        assertReady();
-        await launchInstaller(
-          { programDir, zip: file, digest, version: clean, target, port, log: path.join(updateDir(root), "更新日志.txt") },
-          { beforeSpawn: assertReady }
-        );
+        installing = true;
+        try {
+          // 安装与下载可能隔了几小时：照发布信息里那一版应得的摘要再核一次；离线仍能用已记的摘要。
+          const { digest } = await verifyInstalledPackage(file, { refetch: () => releaseDigest(clean, name, url, signal) });
+          assertReady();
+          await launchInstaller(
+            { programDir, zip: file, digest, version: clean, target, port, log: path.join(updateDir(root), "更新日志.txt") },
+            { beforeSpawn: assertReady }
+          );
+        } catch (error) {
+          installing = false;
+          throw error;
+        }
         // 回执写完再退出，页面才收得到「正在安装」；执行器那边等这个进程消失才动目录
         onResponseSettled(res, () => setTimeout(() => process.exit(0), 400));
         return { ok: true, message: "正在退出并安装" };
