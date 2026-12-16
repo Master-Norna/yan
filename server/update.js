@@ -468,7 +468,6 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
   const updateDir = (root = storeRoot()) => path.join(root, "更新");
   // 上一回更新没下完的残件：这一次启动时收掉（放过一天以上的，正在下的那一路不受影响）
   sweepPartialPackages(updateDir());
-  let installing = false;
   const plan = (body, root = storeRoot()) => {
     const wanted = releaseName(String(body?.version || "").trim());
     const dir = updateDir(root),
@@ -476,6 +475,7 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
     if (!inside(file, dir)) throw Error("更新包的落点不对");
     return { ...wanted, file };
   };
+  let installing = false;
   return {
     openRoutes: {
       "POST /api/update/check": jsonRoute(async (_body, _req, res) => {
