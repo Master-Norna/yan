@@ -129,6 +129,8 @@ function draftRecord(id = currentId) {
 let mainDraftAt = "",
   mainDraftScope = null,
   mainDraftSynced = "",
+  // 发送完成后保留本页未寄出的字，不替换别页的共享草稿。
+  mainDraftTail = null,
   // 本页对每一份稿最后写下或对齐到的修订（键 → Draft.updatedAt）：寄出那一刻拿它认「存储里那份是不是别处换过的」
   draftRevisions = Object.create(null);
 // 草稿的内容：话、案上的件、引文。与上一次对齐时一样，就是这一页没动过它
@@ -157,6 +159,9 @@ function draftReplaced(key) {
   const revision = String(store.drafts?.[key]?.updatedAt || "");
   return !!revision && revision !== (draftRevisions[key] ?? "");
 }
+function localDraftTail(key) {
+  return mainDraftTail && mainDraftTail.scope === bootstrap.store && mainDraftTail.key === key ? mainDraftTail.text : null;
+}
 function persistDraft() {
   const input = currentConversation() ? $("#chatInput") : $("#welcomeInput"),
     key = draftKey(),
@@ -166,6 +171,7 @@ function persistDraft() {
   if (mainDraftScope === bootstrap.store && key === mainDraftAt && draftSignature(text, attachments, pendingQuote) === mainDraftSynced)
     return;
   store.drafts ||= {};
+  if (localDraftTail(key) !== null) mainDraftTail = null;
   if (text || attachments.length || pendingQuote) store.drafts[key] = { text, attachments, quote: pendingQuote, updatedAt: now() };
   else delete store.drafts[key];
   markDraftSynced(input);
@@ -181,8 +187,9 @@ function syncMainDraftInput() {
   const draft = draftRecord();
   // 别处新写了一份：照样采用它（下面按内容对齐），采用之后 markDraftSynced 会记下新的修订，
   // 于是这一份成了「本页对着的那一份」，寄出时按前缀相减、寄完清掉
-  if (input.value !== draft.text && document.activeElement !== input) {
-    input.value = draft.text;
+  const text = localDraftTail(key) ?? draft.text;
+  if (input.value !== text && document.activeElement !== input) {
+    input.value = text;
     grow(input);
   }
   if (JSON.stringify([pendingAttachments, pendingQuote]) !== JSON.stringify([draft.attachments, draft.quote])) applyDraftExtras(draft);
@@ -204,12 +211,13 @@ function restoreDraft() {
   applyDraftExtras(draft);
   const input = currentConversation() ? $("#chatInput") : $("#welcomeInput");
   if (!input) return;
-  input.value = draft.text;
+  input.value = localDraftTail(draftKey()) ?? draft.text;
   grow(input);
   markDraftSynced(input);
 }
 function clearDraft(id = currentId) {
   store.drafts ||= {};
+  if (localDraftTail(draftKey(id)) !== null) mainDraftTail = null;
   delete store.drafts[draftKey(id)];
   // 这一段里的旁注草稿一并清：键里带着对话 id
   for (const key of Object.keys(store.drafts)) if (key.startsWith(`${SIDE_DRAFT_PREFIX}${id}:`)) delete store.drafts[key];

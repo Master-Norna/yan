@@ -162,7 +162,10 @@ function takeComposer(input, key = draftKey(), snapshot = composerSnapshot(input
   const user = composerMessage(snapshot),
     rest = settleComposerDraft(key, { text: input.value, attachments: pendingAttachments, quote: pendingQuote }, snapshot, replaced);
   // 别页换过的稿整份留在存储里：这一页只寄走了自己那份，按前缀相减会削掉人家的前半截，一删了之更是整个抹掉
-  input.value = replaced ? "" : rest.text;
+  const visibleKey = draftKey();
+  if (localDraftTail(visibleKey) !== null) mainDraftTail = null;
+  if (replaced && rest.text) mainDraftTail = { scope: bootstrap.store, key: visibleKey, text: rest.text };
+  input.value = rest.text;
   input.style.height = "auto";
   pendingAttachments = rest.attachments;
   pendingQuote = rest.quote;

@@ -5,7 +5,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { load } from "./harness.mjs";
 
-const f = load(["settleComposerDraft", "draftKey", "draftReplaced", "markDraftSynced", "noteDraftRevision", "syncMainDraftInput", "store"]);
+const f = load([
+  "takeComposer",
+  "restoreDraft",
+  "useComposer: input => { document.querySelector = () => input; renderAttachments = renderQuote = () => {}; }",
+  "settleComposerDraft",
+  "draftKey",
+  "draftReplaced",
+  "markDraftSynced",
+  "noteDraftRevision",
+  "syncMainDraftInput",
+  "store"
+]);
 const snapshot = content => ({ content, attachments: [], quote: null });
 const local = text => ({ text, attachments: [], quote: null });
 const put = (key, text, at) => ((f.store.drafts ||= {})[key] = { text, attachments: [], quote: null, updatedAt: at });
@@ -57,4 +68,22 @@ test("换过对话再寄先前那一键：仍认得出别页的改动", () => {
   f.noteDraftRevision("chatB"); // 用户切到 chatB，主输入框与那一份对齐
   assert.equal(f.draftReplaced("chatA"), true, "chatA 那一份仍是别页换过的");
   assert.equal(f.draftReplaced("chatB"), false, "眼下这一份是本页对齐过的");
+});
+
+test("keeps a locally typed unsent tail without overwriting the newer shared draft", () => {
+  const key = f.draftKey();
+  const input = { value: "abc", style: {} };
+  f.store.drafts = {};
+  put(key, "abc", 10);
+  f.markDraftSynced(input);
+  f.useComposer(input);
+  input.value = "abcdef";
+  put(key, "other tab", 11);
+  assert.equal(f.draftReplaced(key), true);
+  assert.equal(f.takeComposer(input, key, snapshot("abc")).content, "abc");
+  assert.equal(input.value, "def");
+  f.restoreDraft();
+  f.syncMainDraftInput();
+  assert.equal(input.value, "def");
+  assert.equal(f.store.drafts[key].text, "other tab");
 });
