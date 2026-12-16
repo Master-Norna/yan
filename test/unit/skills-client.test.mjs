@@ -80,3 +80,15 @@ test("「＋」里点一份技能：说明作附件放上案，开头写明点�
   assert.match(catalog, /- Demo：写信/);
   assert.ok(!catalog.includes("weekly"), "manual 的不列给模型");
 });
+
+test("linked read-only skill has no mutation controls in settings", () => {
+  const f = load(["skillRowHtml", "skillViewHtml"]);
+  const skill = { name: "demo", description: "A skill", dir: "E:/skills/demo", files: [] };
+  const row = f.skillRowHtml({ ...skill, readOnly: true });
+  const view = f.skillViewHtml({ ...skill, readOnly: true }, "Readable text");
+  assert.match(row, /data-skill-edit/);
+  assert.match(view, /Readable text/);
+  assert.doesNotMatch(row + view, /data-skill-(manual|modify|remove)/);
+  assert.match(f.skillRowHtml(skill), /data-skill-manual/);
+  assert.match(f.skillViewHtml(skill, "Readable text"), /data-skill-modify/);
+});

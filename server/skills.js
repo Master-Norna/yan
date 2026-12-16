@@ -132,6 +132,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
   }
   // 同名的（隔层拷进来两份）按目录次序先到的为准
   async function listSkills(home = skillsHome(), includeFiles = true) {
+    const realHome = includeFiles ? await fs.promises.realpath(home).catch(() => null) : null;
     const skills = [],
       seen = new Set(),
       dirs = [];
@@ -155,6 +156,7 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
           .slice(0, DESCRIPTION_LIMIT),
         dir: skillDir,
         files,
+        ...(includeFiles && !(await realOwnedDir(realHome, skillDir)) ? { readOnly: true } : {}),
         manual: /^true$/i.test(meta["disable-model-invocation"] || ""),
         hidden: /^false$/i.test(meta["user-invocable"] || "")
       });
@@ -220,11 +222,15 @@ module.exports = function createSkills({ skillsHome, bundled = "", route = jsonR
       }
     return { opened: real };
   }, failed);
+  async function realOwnedDir(realHome, dir) {
+    const realDir = realHome && (await fs.promises.realpath(dir).catch(() => null));
+    return realDir && realDir !== realHome && pathIsInside(realHome, realDir) ? realDir : null;
+  }
   // 某一份：dir 须在技能目录之内、真有 SKILL.md
   async function ownSkillDir(dir, home = skillsHome()) {
-    const target = path.resolve(String(dir || ""));
-    const [realHome, realDir] = await Promise.all([fs.promises.realpath(home), fs.promises.realpath(target)]).catch(() => []);
-    if (!realDir || realDir === realHome || !pathIsInside(realHome, realDir)) throw Error(`不在技能目录里：${dir}`);
+    const realHome = await fs.promises.realpath(home).catch(() => null),
+      realDir = await realOwnedDir(realHome, path.resolve(String(dir || "")));
+    if (!realDir) throw Error(`不在技能目录里：${dir}`);
     if (!(await skillMain(realDir))) throw Error(`没有这份技能：${dir}`);
     return realDir;
   }

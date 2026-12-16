@@ -3,7 +3,7 @@
 // 人也可点名：「＋」→「技能」挑一份，那份说明作附件置于案上、随问附上（placeSkill）。
 // 只认存储根/技能一处（桥接那头扫，见 server/skills.js），放进来的都给模型、不设开合；别处的要用就拷进来——
 // 有执事时系统提示里写着这个目录（skills.home），叫模型去找、拷过来即可。设置 → 技能里就地写、改、删
-/** @typedef {{ name: string, description: string, dir: string, files: { path: string, size: number, modifiedAt: string }[], manual?: boolean, hidden?: boolean }} Skill */
+/** @typedef {{ name: string, description: string, dir: string, files: { path: string, size: number, modifiedAt: string }[], manual?: boolean, hidden?: boolean, readOnly?: boolean }} Skill */
 const SKILL_FILE = "SKILL.md";
 /** @type {{ home: string, skills: Skill[] }|null} */
 let skillSet = null;
@@ -54,6 +54,7 @@ function skillMark(className = "skill-mark", quiet = false) {
 }
 /** @param {Skill} skill */
 function skillToggleHtml(skill) {
+  if (skill.readOnly) return `<span title="${t("只读")}">${skillMark("skill-mark", skill.manual)}</span>`;
   return `<button type="button" class="skill-toggle" data-skill-manual="${escapeHtml(skill.dir)}" aria-pressed="${!!skill.manual}" title="${
     skill.manual ? t("只凭点名 · 点此交模型自取") : t("模型自取 · 点此改为只凭点名")
   }">${skillMark("skill-mark", skill.manual)}</button>`;
@@ -161,7 +162,7 @@ function skillRowHtml(skill) {
   const row = `<button type="button" class="skill-row" data-skill-edit="${dir}" title="${escapeHtml(skill.description)}"><span class="skill-name">${escapeHtml(skill.name)}</span><span class="skill-gist">${escapeHtml(gist)}</span>${
     bundled ? `<span class="skill-count" title="${t`附带 ${bundled} 件`}">${fileFigure("")}${bundled}</span>` : ""
   }</button>`;
-  return `<div class="skill-item">${skillToggleHtml(skill)}${row}<span class="memory-ops"><button type="button" class="memory-del" data-skill-remove="${dir}" title="${t(`删去`)}">${brushIcon("strike")}</button></span></div>`;
+  return `<div class="skill-item">${skillToggleHtml(skill)}${row}${skill.readOnly ? "" : `<span class="memory-ops"><button type="button" class="memory-del" data-skill-remove="${dir}" title="${t(`删去`)}">${brushIcon("strike")}</button></span>`}</div>`;
 }
 // 摊开着看的一份：与改时同样三段（名字、何时用、正文），只是字不是框，点不出光标；点字收起，正文后是「附带」一节，底下「改」「删去」。
 // 锦囊仍在行首那一列、仍可点着切换，摊开的竖痕从它底下垂下来（设计稿/104），名字、正文与上下几行的名字对齐
@@ -174,7 +175,7 @@ function skillViewHtml(skill, body) {
     `<div class="memory-body skill-edit-desc">${escapeHtml(skill.description)}</div>` +
     `<div class="memory-body">${escapeHtml(String(body).trim())}</div></div>` +
     skillFilesHtml(skill) +
-    `<div class="memory-meta"><span class="skill-dir" title="${dir}">${dir}</span><span class="memory-spacer"></span><span class="memory-ops"><button type="button" data-skill-modify title="${t(`修改`)}">${brushIcon("edit")}</button><button type="button" class="memory-del" data-skill-remove="${dir}" title="${t(`删去`)}">${brushIcon("strike")}</button></span></div></div>`
+    `<div class="memory-meta"><span class="skill-dir" title="${dir}">${dir}</span><span class="memory-spacer"></span>${skill.readOnly ? t("只读") : `<span class="memory-ops"><button type="button" data-skill-modify title="${t(`修改`)}">${brushIcon("edit")}</button><button type="button" class="memory-del" data-skill-remove="${dir}" title="${t(`删去`)}">${brushIcon("strike")}</button></span>`}</div></div>`
   );
 }
 // 摊开改着的一份：名字一行，何时用（进系统提示的就是这一句）一段，正文一段；底下注目录，右边「完成」「删去」
