@@ -130,3 +130,64 @@ test("没有可用的工作根就不作判断；信号不接入旧档位", () =>
   assert.equal(screenAutoReview(command, options), null);
   assert.equal(screenLoose(command, options), null);
 });
+
+test("引号里的大于号是文字，真正的重定向仍是写入", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  assert.equal(screenCommand("Write-Output 'ready -> done'; Get-Content 'E:/Projects/input.txt'", root, opts), null);
+  assert.equal(screenCommand('Write-Output "2 > 1"; Get-Content "E:/Projects/input.txt"', root, opts), null);
+  assert.match(screenCommand('Write-Output "2 > 1" > "E:/Projects/report.txt"', root, opts), /越出了工作目录/);
+});
+
+test("cmd 收到的实参不含空白时不带引号，引号里的大于号仍是重定向", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  const win = 'cmd /c echo "x>C:\\Windows\\temp\\evil.txt"';
+  assert.match(screenCommand(win, root, opts), /越出了工作目录/);
+  assert.match(screenCommand("cmd /c echo 'x>C:\\Windows\\temp\\evil.txt'", root, opts), /越出了工作目录/);
+  assert.match(screenAutoReview(win, { ...opts, workdir: root }), /系统目录/);
+  assert.match(screenLoose(win, opts), /系统目录/);
+  // 含空白时 PowerShell 会保留引号，cmd 看到的是文字
+  assert.equal(screenCommand('cmd /c echo "x > C:\\Windows\\temp\\evil.txt"', root, opts), null);
+});
+
+test("严档只按实际落点识别带盘符的相对写路径", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  assert.match(screenCommand("Set-Content -LiteralPath 'D:report.txt' -Value ok", root, opts), /盘符相对路径/);
+  assert.equal(screenCommand("Set-Content -LiteralPath ./report.txt -Value 'a:note'", root, opts), null);
+  assert.equal(screenCommand("Get-Content 'D:report.txt'", root, opts), null);
+});
+
+test("只把直接交给 Set-Content 的单引号 here-string 正文当作数据", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  const here = "@'\nfor value in d:\n    path = '../example'\n'@";
+  assert.equal(screenCommand(here + " | Set-Content -Path ./report.txt", root, opts), null);
+  assert.match(screenCommand(here + " | Set-Content -Path ../report.txt", root, opts), /上溯/);
+});
+
+test("here-string 正文里像用户目录、系统目录的路径不提前拦（留白在各道检查之前做）", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  const command = "@'\nsee ~/.config/app and C:/Windows/System32/x\n'@ | Set-Content -Path ./note.txt";
+  assert.equal(screenCommand(command, root, opts), null);
+  assert.equal(screenLoose(command, opts), null);
+  assert.equal(screenAutoReview(command, { ...opts, workdir: root }), null);
+});
+
+test("许多 cmd 调用与引号：判引号里的重定向不按调用数乘引号数扫", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  const command = 'cmd /c echo "a" "b" "c" "d" "e" "f"\n'.repeat(6000);
+  for (const [tier, check] of [
+    ["严", c => screenCommand(c, root, opts)],
+    ["审", c => screenAutoReview(c, { ...opts, workdir: root })],
+    ["宽", c => screenLoose(c, opts)]
+  ]) {
+    const start = performance.now();
+    assert.equal(check(command), null, tier);
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 1000, `${tier}: ${command.length} 字符耗时 ${elapsed.toFixed(1)}ms`);
+  }
+});

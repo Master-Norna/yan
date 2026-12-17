@@ -2147,10 +2147,7 @@ function outputArgsOf(call) {
 }
 // .NET 直写文件：[IO.File]::WriteAllText、[IO.Directory]::Delete、New-Object IO.StreamWriter 之类
 const DOTNET_WRITE = String.raw`\[(?:System\.)?IO\.(?:File|Directory|FileInfo|DirectoryInfo)\]::(?:Write|Append|Create|Delete|Move|Copy|Replace|Set)\w*|\b(?:System\.)?IO\.(?:StreamWriter|FileStream|BinaryWriter)\b`;
-const DIRECT_FILE_MUTATION = new RegExp(
-  String.raw`${CMD}(?:${WRITE_VERBS})(?:\.exe)?\b|(?:^|[^<])>{1,2}\s*[^&\x01]|${OUTPUT_PARAMS}|${DOTNET_WRITE}`,
-  "im"
-);
+const DIRECT_FILE_MUTATION = new RegExp(String.raw`${CMD}(?:${WRITE_VERBS})(?:\.exe)?\b|${OUTPUT_PARAMS}|${DOTNET_WRITE}`, "im");
 
 // 审而后行只守系统目录；POSIX 的 /usr、/etc、macOS 的 /System 等也认。用户目录、临时目录、别的项目照常可写。
 const REVIEW_SYSTEM_PATH = new RegExp(
@@ -2699,9 +2696,58 @@ function outputShortOption(name, value) {
   if (at < 0 || letters[at] !== "o") return null;
   return letters.slice(at + 1) + match[2];
 }
+// PowerShell 把参数交给原生程序时，不含空白的实参不补引号，引号里的 > 到 cmd 手里是重定向；
+// 含空白时 PowerShell 会保留引号，照旧是文字。只认 cmd 调用参数里的这种引号。
+// 逐个调用各扫一遍引号会成平方级：先把同一层扫描里各 cmd 调用的参数区间归并，再拿排好序的 quotes 单趟扫过。
+function cmdQuotedRedirect(scanned, calls) {
+  const byScan = new Map();
+  for (const call of calls) {
+    const scan = call.scan ?? scanned;
+    if (scan.shell !== "powershell" || !/^cmd$/i.test(call.name)) continue;
+    const end = call.argEnd ?? scan.text.length;
+    if (end <= call.nameEnd) continue;
+    const spans = byScan.get(scan);
+    if (spans) spans.push([call.nameEnd, end]);
+    else byScan.set(scan, [[call.nameEnd, end]]);
+  }
+  for (const [scan, spans] of byScan) {
+    spans.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const [start, end] of spans) {
+      const last = merged[merged.length - 1];
+      if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+      else merged.push([start, end]);
+    }
+    const quotes = [...scan.quotes].sort((a, b) => a[0] - b[0]);
+    let at = 0;
+    for (const [start, close] of quotes) {
+      while (at < merged.length && merged[at][1] <= start) at++;
+      if (at >= merged.length) break;
+      if (start < merged[at][0]) continue;
+      const quote = scan.text[start];
+      if (quote !== '"' && quote !== "'") continue;
+      const body = scan.text.slice(start + 1, close);
+      if (/\s/.test(body)) continue;
+      if (/(?<!<)>{1,2}/.test(body)) return true;
+    }
+  }
+  return false;
+}
+// 单引号 here-string 若只是直接送给 Set-Content，正文是数据：与只读来源同一层留白，
+// 此后按这份 text 判用户目录、系统目录、盘符相对与越界时都不把正文当作路径。
+// 只认解析器认出的、单独这一条字面管道；其他命令、可插值正文和解释器参数仍照原样审查。
+function blankLiteralHereString(scanned, chars) {
+  if (scanned.shell !== "powershell") return;
+  const start = scanned.source.search(/\S/);
+  if (start < 0 || !scanned.source.startsWith("@'", start)) return;
+  const end = scanned.quotes.get(start);
+  if (end === undefined) return;
+  if (!/^\s*\|\s*Set-Content\s+(?:-(?:Literal)?Path\s+)?\.([\\/])[a-z0-9_./\\-]+\s*$/i.test(scanned.source.slice(end))) return;
+  for (let i = start; i < end; i++) chars[i] = " ";
+}
 // 同一份扫描同时给出写标记与路径文本；-o 的实际参数只拆一次，不因写动词表或参数引号而漏过。
 /** @param {ReturnType<typeof shellText>} scanned */
-function scanWrites(scanned) {
+function scanWrites(scanned, strictWin = false) {
   const innerPaths = [];
   // 枚举是线性的，不做原文预筛：引号拼接与转义能把 g'c'c、-''o 藏出字面匹配
   const calls = commandInvocations(scanned);
@@ -2751,6 +2797,14 @@ function scanWrites(scanned) {
       // arg.value 是原文：引号片段与转义未拼，一律解码出真实参数值再判定
       args = call.args.map(arg => ({ ...arg, value: shellWord(scan, arg.start, arg.end) })),
       params = outputArgsOf({ name: name.toLowerCase(), args });
+    if (strictWin) {
+      const targets = boundaryFileTargets(
+        name.toLowerCase(),
+        args.map(arg => arg.value),
+        scan.shell === "powershell"
+      );
+      innerPaths.push(...targets.filter(driveRelative));
+    }
     if (!params?.length) continue;
     const target = new Set();
     for (let i = 0; i < args.length; i++) {
@@ -2778,9 +2832,18 @@ function scanWrites(scanned) {
     // 内层调用的参数偏移同样只在内层成立，工具读来源的留白只做在外层坐标上
     for (const arg of args) if (!target.has(arg) && !call.scan) toolReads.push(arg);
   }
-  const writing = DIRECT_FILE_MUTATION.test(scanned.syntax) || toolWrite || innerPaths.length > 0;
+  let redirect = false;
+  for (const match of scanned.syntax.matchAll(/(?<!<)>{1,2}(?=\s*[^&\x01])/g))
+    if (scanned.unquoted[match.index] === ">") {
+      redirect = true;
+      break;
+    }
+  if (!redirect) redirect = cmdQuotedRedirect(scanned, calls);
+  if (strictWin && redirect) for (const { redirects } of boundaryStatements(scanned)) innerPaths.push(...redirects.filter(driveRelative));
+  const writing = DIRECT_FILE_MUTATION.test(scanned.syntax) || redirect || toolWrite || innerPaths.length > 0;
   if (!writing) return { writing, text: "" };
   const chars = stripReadSources(scanned).split("");
+  blankLiteralHereString(scanned, chars);
   for (const arg of toolReads) for (let i = arg.start; i < arg.end; i++) chars[i] = " ";
   // 内层紧贴式输出路径不占外层坐标：作为完整路径值返回，由调用方逐条做目录
   // 边界校验——拼回文本会被按空白截断，带空格的路径会只验到前半段
@@ -2804,7 +2867,7 @@ function screenWritePaths(writeText, workdir, win, prefix, scanned) {
     trim = value => P.normalize(value).replace(/(?<=.)[\\/]+$/, ""),
     root = win ? trim(workdir).toLowerCase() : trim(workdir);
   for (const raw of absolutePathsIn(writeText, win, scanned)) {
-    if (win && /^[a-z]:$/i.test(raw)) return `${prefix}：不用盘符相对路径（${raw}），写完整路径`;
+    if (win && driveRelative(raw)) return `${prefix}：不用盘符相对路径（${raw}），写完整路径`;
     const candidate = win ? trim(raw).toLowerCase() : trim(raw),
       relative = P.relative(root, candidate);
     if (relative === ".." || relative.startsWith(`..${P.sep}`) || P.isAbsolute(relative))
@@ -2814,6 +2877,10 @@ function screenWritePaths(writeText, workdir, win, prefix, scanned) {
 }
 // 内层视图解出的输出路径是完整的路径值：直接对值做同一套边界检查，
 // 不走按空白切词的 absolutePathsIn——带空格的路径才不会被截成前半段
+function driveRelative(value) {
+  return /^[a-z]:(?![\\/])/i.test(value);
+}
+
 function innerPathWhy(paths, workdir, win, prefix) {
   // 与 screenWritePaths 同一套规矩：按指令要跑的那个系统的 path 实现，不按宿主
   const P = win ? path.win32 : path.posix,
@@ -2822,7 +2889,7 @@ function innerPathWhy(paths, workdir, win, prefix) {
   for (const raw of paths || []) {
     if (HOME_SYSTEM_PATH.test(raw)) return `${prefix}：不往用户目录或系统目录里写，改动一律落在工作目录之内`;
     if (/(^|[\\/:])\.\.([\\/]|$)/.test(raw)) return `${prefix}：改动的路径不用 .. 上溯，一律相对工作目录写`;
-    if (win && /^[a-z]:$/i.test(raw)) return `${prefix}：不用盘符相对路径（${raw}），写完整路径`;
+    if (win && driveRelative(raw)) return `${prefix}：不用盘符相对路径（${raw}），写完整路径`;
     if (P.isAbsolute(raw) || (win && /^[a-z]:[\\/]/i.test(raw))) {
       const candidate = win ? trim(raw).toLowerCase() : trim(raw),
         relative = P.relative(root, candidate);
@@ -3819,7 +3886,7 @@ function screenCommand(command, workdir, { platform = process.platform } = {}) {
   if (forbidden) return `沙箱拒绝：${forbidden}`;
   if (SECRET_PATH_IN_COMMAND.test(text)) return "沙箱拒绝：指令不读写 .env、密钥或凭据文件；需要普通配置时请改用不含机密的文件";
   // 目录这一道只锁「写」：查看整台机器是电脑检查的本分，锁住读等于把这件事堵死
-  const writes = scanWrites(scanned);
+  const writes = scanWrites(scanned, win);
   if (writes.writing) {
     if (GIT_INTERNAL_PATH.test(stripReadSources(scanned, false))) return "沙箱拒绝：不直接改 .git 内部；请使用相应的 git 指令";
     const why = screenWritePaths(writes.text, workdir, win, "沙箱拒绝", scanned) || innerPathWhy(writes.paths, workdir, win, "沙箱拒绝");
