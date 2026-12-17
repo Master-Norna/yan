@@ -125,6 +125,7 @@ function draftContext(session = newSession(), { storage, events, locks } = {}) {
       "TAIL_DRAFT_PREFIX",
       "oldTailDraft",
       "takeOldTail",
+      "setPreparing: value => { sendPreparing = value; }",
       "claimTabId",
       "tabId: () => TAB_ID",
       "store",
@@ -433,4 +434,107 @@ test("本页签已有自己的续稿：旧续稿不露头、取不回来，也�
   assert.equal(f.takeOldTail("A"), false, "取不回来");
   assert.equal(f.tailDraft("A").text, "new tail", "新续稿没被旧稿盖掉");
   assert.equal(f.store.drafts[oldAt].text, "old tail", "旧格原样留着");
+});
+
+test("备寄期间取不回旧续稿：旧稿不会被当成等待里新打的字剪掉开头", t => {
+  const ctx = draftContext();
+  const { f, input } = ctx;
+  const restore = f.useComposer(input);
+  t.after(restore);
+  const oldAt = f.TAIL_DRAFT_PREFIX + "A";
+  f.store.drafts = {
+    A: { text: "abc", attachments: [], quote: null, updatedAt: 1 },
+    [oldAt]: { text: "abc 旧稿的后半", attachments: [], quote: null, updatedAt: 2 }
+  };
+  f.open("A");
+  assert.equal(input.value, "abc");
+  const sent = f.composerSnapshot(input); // 点发送那一刻拍下的
+  f.setPreparing(true);
+  assert.equal(f.takeOldTail("A"), false, "备寄期间取不回来");
+  assert.equal(input.value, "abc", "输入框仍是要寄出的那份");
+  assert.equal(f.store.drafts[oldAt].text, "abc 旧稿的后半", "旧格原样留着");
+  assert.equal(f.tailDraft("A"), undefined, "没有搬成本页续稿");
+  f.takeComposer(input, "A", sent); // 准备完、寄出
+  assert.equal(input.value, "");
+  assert.equal(f.store.drafts[oldAt].text, "abc 旧稿的后半", "旧稿没被剪掉开头");
+  f.setPreparing(false);
+  assert.equal(f.takeOldTail("A"), true, "备寄完了能取回");
+  assert.equal(input.value, "abc 旧稿的后半", "取回的是整份旧稿");
+  assert.equal(f.tailDraft("A").text, "abc 旧稿的后半");
+});
+
+test("旧续稿入口在备寄期间禁用、寄完恢复", () => {
+  const f = load([
+    "renderOldTail",
+    "TAIL_DRAFT_PREFIX",
+    "store",
+    "setPreparing: value => { sendPreparing = value; }",
+    `setup: () => {
+      currentId = "A";
+      const previous = document.querySelectorAll;
+      const el = { hidden: false, disabled: false, classList: { toggle(name, on) { if (name === "hidden") el.hidden = on; } } };
+      document.querySelectorAll = selector => (selector === "[data-take-old-tail]" ? [el] : []);
+      return { el, restore: () => { document.querySelectorAll = previous; } };
+    }`
+  ]);
+  const { el, restore } = f.setup();
+  try {
+    f.store.drafts = {
+      A: { text: "shared", attachments: [], quote: null, updatedAt: 1 },
+      [f.TAIL_DRAFT_PREFIX + "A"]: { text: "old", attachments: [], quote: null, updatedAt: 2 }
+    };
+    f.renderOldTail();
+    assert.equal(el.hidden, false);
+    assert.equal(el.disabled, false);
+    f.setPreparing(true);
+    f.renderOldTail();
+    assert.equal(el.hidden, false, "入口还露着，只是禁用");
+    assert.equal(el.disabled, true);
+    f.setPreparing(false);
+    f.renderOldTail();
+    assert.equal(el.disabled, false, "寄完恢复");
+    delete f.store.drafts[f.TAIL_DRAFT_PREFIX + "A"];
+    f.renderOldTail();
+    assert.equal(el.hidden, true);
+  } finally {
+    restore();
+  }
+});
+
+test("点发送进入备寄：旧续稿入口随即禁用，寄完恢复", async () => {
+  let release;
+  const gate = new Promise(resolve => (release = resolve));
+  const field = { value: "abc", style: {} };
+  const f = load([
+    "sendOrStop",
+    "doc: () => document",
+    `setup: (field, gate) => {
+      store.conversations = [{ id: "c", messages: [], forks: [], threads: [] }];
+      currentId = "c";
+      store.drafts = { "tail:c": { text: "abc 旧稿", attachments: [], quote: null, updatedAt: 1 } };
+      pendingAttachments = []; pendingQuote = null;
+      const previousOne = document.querySelector, previousAll = document.querySelectorAll;
+      const el = { hidden: false, disabled: false, classList: { toggle(name, on) { if (name === "hidden") el.hidden = on; } } };
+      document.querySelector = () => field;
+      document.querySelectorAll = selector => (selector === "[data-take-old-tail]" ? [el] : []);
+      renderSendButtons = renderAttachments = renderQuote = () => {};
+      activeProfile = () => ({ id: "p" }); quotaBlocked = () => false;
+      prepareTurn = () => gate; startTurn = async () => {};
+      return { el, restore: () => { document.querySelector = previousOne; document.querySelectorAll = previousAll; } };
+    }`
+  ]);
+  const { el, restore } = f.setup(field, gate);
+  let sending;
+  try {
+    sending = f.sendOrStop();
+    assert.equal(el.hidden, false, "有旧稿时入口露着");
+    assert.equal(el.disabled, true, "备寄期间入口禁用");
+    release(true);
+    await sending;
+    assert.equal(el.disabled, false, "寄完恢复");
+  } finally {
+    release(true);
+    await sending;
+    restore();
+  }
 });

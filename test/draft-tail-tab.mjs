@@ -1,7 +1,7 @@
 // 续稿只认写下它的那个页签（#628）：复制标签页把 sessionStorage 连同身份一并带过来时要换号，两页同号会互相盖掉续稿；
 // 同一标签页刷新仍沿用原来的号，自己的续稿还在眼前；#626 留下的无页签旧续稿不自动填框，按需「取回旧续稿」搬成本页续稿.
 // 号靠一把随页面结束自动放开的 Web Lock 占住：崩溃（没有 pagehide）后重开仍沿用原号；本页已有自己的续稿时旧续稿不再露头、取不回
-import { connect, check, sleep, PAGE, DEBUG } from "./lib.mjs";
+import { connect, check, sleep, PAGE, DEBUG, WORK } from "./lib.mjs";
 const BASE = PAGE.replace(/\/$/, "");
 const post = (path, body) =>
   fetch(BASE + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json());
@@ -212,5 +212,110 @@ for (let i = 0; i < 30; i++) {
   if (!targets.some(t => [b.id, c.id, d.id].includes(t.id))) break;
   await sleep(100);
 }
+// 备寄期间不许取回旧续稿：点发送后、桥接还在准备时若点了它，寄出会按点发送那一刻的稿相减，
+// 以刚发出文字开头的旧稿会被剪掉那段开头，磁盘和刷新后都只剩后半截
+await post("/api/chats/save", {
+  root: "",
+  savedAt: Date.now(),
+  conversation: {
+    id: "tail-send",
+    title: "备寄取回",
+    createdAt: now,
+    updatedAt: now,
+    profileId: "p1",
+    workdir: WORK,
+    forks: [],
+    threads: [],
+    messages: [
+      { id: "tail-send-u", role: "user", content: "问一句", timestamp: now },
+      { id: "tail-send-a", role: "assistant", content: "答一句", status: "complete", timestamp: now, modelName: "假模型" }
+    ]
+  }
+});
+await send("Page.navigate", { url: PAGE + "preview.html" });
+await sleep(500);
+await evalJs(
+  `localStorage.setItem("yan-chat-v1", JSON.stringify({ version: 5, settings: { name: "测", theme: "light", inkMotion: "off", activeProfileId: "p1", autoTitle: false }, profiles: [{ id: "p1", source: "custom", name: "假模型", model: "fake", baseUrl: "http://127.0.0.1:8798/v1", apiKey: "k", temperature: .7, quota: "", usedTokens: 0, systemPrompt: "" }], conversations: [], library: [], drafts: { "tail-send": { text: "abc", attachments: [], quote: null, updatedAt: 10 }, "tail:tail-send": { text: "abc 旧稿的后半", attachments: [], quote: { text: "旧引文", messageId: "" }, updatedAt: 11 } } })); true`
+);
+await send("Page.navigate", { url: PAGE });
+await waitFor(`!!document.querySelector('[data-conversation="tail-send"]')`, 8000);
+await evalJs(`document.querySelector('[data-conversation="tail-send"] .history-open').click(); true`);
+await waitFor(
+  `!!document.querySelector("#chatInput") && !document.querySelector("#composerArea").classList.contains("hidden") && document.querySelector("#chatInput").value === "abc"`,
+  8000
+);
+const oldTake = await evalJs(
+  `(() => { const el = document.querySelector("#composerArea [data-take-old-tail]"); return { visible: !el.classList.contains("hidden"), disabled: el.disabled }; })()`
+);
+check("before sending, the old-tail entry is visible and enabled", oldTake.visible && oldTake.disabled === false, JSON.stringify(oldTake));
+await evalJs(`(() => {
+  const original = window.fetch.bind(window);
+  let release;
+  const gate = new Promise(resolve => (release = resolve));
+  window.__tailSend = { calls: 0, release, original };
+  window.fetch = (...args) => {
+    const prepare = String(args[0]).includes("/api/work/prepare") || String(args[1]?.body || "").includes('"path":"/api/work/prepare"');
+    if (prepare && ++window.__tailSend.calls === 1) return gate.then(() => original(...args));
+    return original(...args);
+  };
+  document.querySelector("#chatInput").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  return true;
+})()`);
+await waitFor(`window.__tailSend.calls === 1`, 8000);
+const preparing = await evalJs(`(() => {
+  const take = document.querySelector("#composerArea [data-take-old-tail]");
+  take.click();
+  return { visible: !take.classList.contains("hidden"), disabled: take.disabled, sendDisabled: document.querySelector("#chatSend").disabled, value: document.querySelector("#chatInput").value, old: __yanState().drafts["tail:tail-send"]?.text, own: __yanState().drafts["tail:" + sessionStorage.getItem("yan-tab") + ":tail-send"] };
+})()`);
+check(
+  "while the send is being prepared, the restore entry is disabled and taking it does nothing",
+  preparing.visible &&
+    preparing.disabled &&
+    preparing.sendDisabled &&
+    preparing.value === "abc" &&
+    preparing.old === "abc 旧稿的后半" &&
+    preparing.own === undefined,
+  JSON.stringify(preparing)
+);
+await evalJs(`window.__tailSend.release(); true`);
+await waitFor(`__yanState().conversations.find(c => c.id === "tail-send")?.messages.length >= 4`, 15000);
+await evalJs(`window.fetch = window.__tailSend.original; true`);
+const sentState = await evalJs(`(() => {
+  const c = __yanState().conversations.find(c => c.id === "tail-send");
+  const take = document.querySelector("#composerArea [data-take-old-tail]");
+  return { role: c.messages[2]?.role, sent: c.messages[2]?.content, value: document.querySelector("#chatInput").value, visible: !take.classList.contains("hidden"), disabled: take.disabled, old: __yanState().drafts["tail:tail-send"]?.text };
+})()`);
+check(
+  "after the send the old draft is whole and the restore entry is enabled again",
+  sentState.role === "user" &&
+    sentState.sent === "abc" &&
+    sentState.value === "" &&
+    sentState.visible &&
+    sentState.disabled === false &&
+    sentState.old === "abc 旧稿的后半",
+  JSON.stringify(sentState)
+);
+const takenAfter = await evalJs(`(() => {
+  document.querySelector("#composerArea [data-take-old-tail]").click();
+  return { value: document.querySelector("#chatInput").value, old: __yanState().drafts["tail:tail-send"] === undefined, own: __yanState().drafts["tail:" + sessionStorage.getItem("yan-tab") + ":tail-send"]?.text };
+})()`);
+check(
+  "taking the old draft after the send restores all of it, prefix included",
+  takenAfter.value === "abc 旧稿的后半" && takenAfter.old && takenAfter.own === "abc 旧稿的后半",
+  JSON.stringify(takenAfter)
+);
+await evalJs(`__yanSave(); true`);
+await sleep(300);
+await send("Page.reload");
+await waitFor(`!!document.querySelector('[data-conversation="tail-send"]')`, 8000);
+await evalJs(`document.querySelector('[data-conversation="tail-send"] .history-open').click(); true`);
+await until(() => evalJs(`!document.querySelector("#composerArea").classList.contains("hidden")`), 8000);
+await sleep(300);
+const reloadedSend = await evalJs(`({ value: document.querySelector("#chatInput").value, entry: ${takeVisible} })`);
+check(
+  "after a reload the restored old draft still has its whole text",
+  reloadedSend.value === "abc 旧稿的后半" && reloadedSend.entry === false,
+  JSON.stringify(reloadedSend)
+);
 await close();
 process.exit(0);

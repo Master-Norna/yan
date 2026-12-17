@@ -2,16 +2,21 @@
 // 本文件是 support.js 的一段，由桥接按文件名顺序拼进同一个闭包；无需模块系统
 // 准备工作目录或重连桥接时还没有生成任务；这段等待里再次点发送、重答、改问、续写都不能再起一问。
 let sendPreparing = false;
+// 备寄状态一改，发送印与旧续稿入口一起刷新：备寄期间不许取回旧续稿——
+// 寄出时会按点发送那一刻的稿相减，这时取回的旧稿会被当成等待期间新打的字，剪掉刚发出的那段开头
+function setSendPreparing(value) {
+  sendPreparing = value;
+  renderSendButtons();
+  renderOldTail();
+}
 // 消息上的重答、改问、续写与发送共用这一道闸
 async function preparing(task) {
   if (sendPreparing) return false;
-  sendPreparing = true;
-  renderSendButtons();
+  setSendPreparing(true);
   try {
     return await task();
   } finally {
-    sendPreparing = false;
-    renderSendButtons();
+    setSendPreparing(false);
   }
 }
 // 开工前：工作目录立起来，再向桥接认领这段对话——两页同时开工，桥接按先来后到只放一页（见 claimConversation）
@@ -46,8 +51,7 @@ async function sendOrStop() {
   const input = currentConversation() ? $("#chatInput") : $("#welcomeInput");
   const text = input.value.trim();
   if (!text && !pendingAttachments.length && !pendingQuote) return;
-  sendPreparing = true;
-  renderSendButtons();
+  setSendPreparing(true);
   let releaseAttachments = () => {};
   try {
     const profile = activeProfile();
@@ -117,8 +121,7 @@ async function sendOrStop() {
     return startTurn(c, user, profile);
   } finally {
     releaseAttachments();
-    sendPreparing = false;
-    renderSendButtons();
+    setSendPreparing(false);
   }
 }
 // 案上此刻的东西：话、附件、引文（换对话时 restoreDraft 会把附件、引文整个换成另一份，这里拿住的仍是这一份）

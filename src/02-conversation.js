@@ -196,6 +196,8 @@ function oldTailDraft(key) {
 }
 /** 取回这一键的旧续稿：搬成本页签的续稿、删掉旧格；眼前正看着这一键时输入框也换成它 @param {string} [key] @returns {boolean} */
 function takeOldTail(key = draftKey()) {
+  // 备寄期间不取（入口也已禁用）：寄出按点发送那一刻的稿相减，这时取回的旧稿会被剪掉刚发出的那段开头
+  if (sendPreparing) return false;
   const draft = oldTailDraft(key);
   if (!draft) return false;
   delete store.drafts[TAIL_DRAFT_PREFIX + key];
@@ -212,10 +214,13 @@ function takeOldTail(key = draftKey()) {
   renderOldTail();
   return true;
 }
-// 输入框前那一行「取回旧续稿」：有旧稿才出现（不自动填进框里，也不动共享草稿）
+// 输入框前那一行「取回旧续稿」：有旧稿才出现（不自动填进框里，也不动共享草稿）；备寄期间禁用，寄完恢复
 function renderOldTail() {
   const has = !!oldTailDraft(draftKey());
-  for (const el of document.querySelectorAll("[data-take-old-tail]")) el.classList.toggle("hidden", !has);
+  for (const el of document.querySelectorAll("[data-take-old-tail]")) {
+    el.classList.toggle("hidden", !has);
+    el.disabled = sendPreparing;
+  }
 }
 // 草稿的内容：话、案上的件、引文。与上一次对齐时一样，就是这一页没动过它
 /** @param {string} text @param {Array<{ id?: string, name?: string }>} attachments @param {{ text?: string }|null} [quote] */
