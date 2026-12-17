@@ -53,10 +53,18 @@ test("同时到达的用量批次合并写盘，重复批次只计一次；换�
   target = path.join(root, "second.json");
   await post(batch("a"));
   assert.equal(JSON.parse(fs.readFileSync(target, "utf8")).days["2026-11-22"].main, 10);
-  fs.writeFileSync(target, "{broken");
-  const rejected = await post(batch("b"));
-  assert.ok(rejected.error);
-  assert.equal(fs.readFileSync(target, "utf8"), "{broken");
+  const corrupt = Buffer.from([0x7b, 0xff]);
+  fs.writeFileSync(target, corrupt);
+  const recovered = await Promise.all([post(batch("b")), post(batch("b"))]);
+  assert.equal(recovered.filter(item => item.duplicate).length, 1);
+  assert.equal(JSON.parse(fs.readFileSync(target, "utf8")).days["2026-11-22"].main, 10);
+  const backups = fs.readdirSync(root).filter(name => name.endsWith(".bad"));
+  assert.equal(backups.length, 1);
+  assert.deepEqual(fs.readFileSync(path.join(root, backups[0])), corrupt);
+
+  target = root;
+  assert.ok((await post(batch("c"))).error);
+  assert.equal(fs.readdirSync(root).filter(name => name.endsWith(".bad")).length, 1);
 });
 
 test("搬家复制前冲刷待写批次，回执与用量一同搬过去", async t => {

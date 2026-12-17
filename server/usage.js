@@ -5,7 +5,7 @@
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
-const { jsonRoute, writeAtomic, parseJsonText, errorText } = require("./http.js");
+const { jsonRoute, writeAtomic, parseJsonText, errorText, uniqueStamp } = require("./http.js");
 
 const KINDS = ["main", "helper", "side", "review", "image"];
 
@@ -14,15 +14,22 @@ module.exports = function createUsage({ file, route = jsonRoute }) {
   // 把批次回执和日用量写进同一次原子替换：桥接已记账、页面没收到 ACK 时，
   // 页面重试同一个 batchId 不再重复入账。旧的只有 days 的文件仍能读。
   function read(target) {
+    let bytes;
     try {
-      const saved = parseJsonText(fs.readFileSync(target, "utf8")) || {};
+      bytes = fs.readFileSync(target);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      return { days: {}, batches: [] };
+    }
+    try {
+      const saved = parseJsonText(bytes) || {};
       return {
         days: saved.days && typeof saved.days === "object" ? saved.days : {},
         batches: Array.isArray(saved.batches) ? saved.batches : []
       };
     } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      return { days: {}, batches: [] };
+      if (!(error instanceof SyntaxError)) throw error;
+      return { days: {}, batches: [], corrupt: bytes };
     }
   }
   // 同一存储根短时间到达的批次一起记账；写盘成功才确认，仍是原来的原子提交语义。
@@ -43,7 +50,9 @@ module.exports = function createUsage({ file, route = jsonRoute }) {
       }
       if (dirty) {
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        writeAtomic(target, JSON.stringify({ 言: "用量", ...state }, null, 1));
+        const { days, batches, corrupt } = state;
+        if (corrupt) fs.writeFileSync(target + "." + uniqueStamp() + ".bad", corrupt, { flag: "wx", flush: true });
+        writeAtomic(target, JSON.stringify({ 言: "用量", days, batches }, null, 1), true);
       }
       group.items.forEach((item, i) => item.resolve(results[i]));
     } catch (error) {
