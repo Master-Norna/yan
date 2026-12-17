@@ -1693,7 +1693,7 @@ function workCrumbsHtml() {
       const sep = i ? `<span class="sep" aria-hidden="true">›</span>` : "";
       if (i === crumbs.length - 1)
         return `${sep}<button type="button" class="here" data-work-pick title="${escapeHtml(crumb.at)}" aria-label="${t("选择文件夹…")}">${escapeHtml(crumb.name)}</button>`;
-      if (/^[a-z]:$/i.test(crumb.at) || (crumb.at.startsWith("//") && workParts(crumb.at).length < 2))
+      if (crumb.at === "/" || /^[a-z]:$/i.test(crumb.at) || (crumb.at.startsWith("//") && workParts(crumb.at).length < 2))
         return `${sep}<span>${escapeHtml(crumb.name)}</span>`;
       if (!crumb.at) return `${sep}<span class="sep" aria-hidden="true">…</span>`;
       return `${sep}<button type="button" data-work-dir="${escapeHtml(crumb.at)}" title="${escapeHtml(crumb.at)}">${escapeHtml(crumb.name)}</button>`;

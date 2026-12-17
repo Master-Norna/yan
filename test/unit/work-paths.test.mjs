@@ -93,7 +93,7 @@ test("工作区夹的数量和日期复用卷宗格式，未知数量不当作�
   assert.match(workRowHtml(rows[1]), /空/);
 });
 
-test("POSIX 根可浏览且不混同不同大小写的目录", () => {
+test("POSIX 根不可跳转，路径仍区分大小写", () => {
   const { work, workCrumbsHtml, workRows, slashed, joinFile, relInside } = load([
     "work",
     "workCrumbsHtml",
@@ -111,6 +111,10 @@ test("POSIX 根可浏览且不混同不同大小写的目录", () => {
   work.dirs = [{ path: "home", name: "home" }];
   assert.match(workCrumbsHtml(), /data-work-pick/);
   assert.equal(workRows()[0].path, "/home");
-  work.root = "/home";
-  assert.match(workCrumbsHtml(), /data-work-dir="\/"/);
+  work.root = "/home/project";
+  const html = workCrumbsHtml();
+  assert.match(html, /^<span>\/<\/span>/);
+  assert.doesNotMatch(html, /data-work-dir="\/"/);
+  assert.match(html, /data-work-dir="\/home"/);
+  assert.match(html, /data-work-pick title="\/home\/project"/);
 });
