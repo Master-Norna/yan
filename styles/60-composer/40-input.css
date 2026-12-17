@@ -30,7 +30,7 @@
   color: var(--ink-3);
   font-size: var(--fs-note);
 }
-.composer-old-tail:hover {
+.composer-old-tail:hover:not(:disabled) {
   background: var(--paper-2);
   color: var(--ink);
 }
