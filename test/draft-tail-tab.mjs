@@ -50,7 +50,7 @@ async function openTarget(url) {
   await send("Runtime.enable");
   await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await send("Emulation.setDeviceMetricsOverride", { width: 1380, height: 900, deviceScaleFactor: 1, mobile: false });
-  return { send, evalJs, close: () => ws.close() };
+  return { id: target.id, send, evalJs, close: () => ws.close() };
 }
 const booted = e => e(`typeof document.querySelector("#openLibrary")?.onclick === "function"`).catch(() => false);
 async function until(fn, timeout = 20000) {
@@ -150,6 +150,14 @@ check(
   afterReload.value === "旧日的续稿" && afterReload.entry === false,
   JSON.stringify(afterReload)
 );
+// 另开的这一页用完就关：/json 里新建的 page 排在最前，connect() 取的是第一个 page——不关的话后面的用例会接到这一页上，
+// 它还占着这个来源的浏览器存储（IndexedDB 连接开着，用例之间的 Storage.clearDataForOrigin 清不干净）
+await fetch(`${DEBUG}/json/close/${b.id}`).catch(() => {});
+for (let i = 0; i < 30; i++) {
+  const targets = await (await fetch(DEBUG + "/json")).json().catch(() => []);
+  if (!targets.some(t => t.id === b.id)) break;
+  await sleep(100);
+}
 b.close();
 await close();
 process.exit(0);
