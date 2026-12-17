@@ -131,28 +131,58 @@ let mainDraftAt = "",
   mainDraftSynced = "",
   // 本页对每一份稿最后写下或对齐到的修订（键 → Draft.updatedAt）：寄出那一刻拿它认「存储里那份是不是别处换过的」
   draftRevisions = Object.create(null);
-// 本页寄出后新打的续稿：别页换过共享草稿时不覆盖人家那份，另存在 store.drafts 的 tail:<键> 下。
-// 与正文草稿同一条生命周期：随配置写盘、别页同步、复制迁移跟着走，换到别的存储根时随 store.drafts 一并清掉
-/** 某一键未寄出的续稿（没有即 undefined） @param {string} key @returns {Draft | undefined} */
+// 本页寄出后新打的续稿：别页换过共享草稿时不覆盖人家那份，另存在 store.drafts 的 tail:<页签>:<键> 下。
+// 与正文草稿同一条生命周期：随配置写盘、别页同步、复制迁移跟着走，换到别的存储根时随 store.drafts 一并清掉。
+// 只有写它的那个页签（TAB_ID，刷新不变）认它：别页的输入框显示共享草稿，既不显示、也不改写别页的续稿
+/** 某一键在本页签的续稿在 store.drafts 里的键 @param {string} key */
+function tailKey(key) {
+  return `${TAIL_DRAFT_PREFIX}${TAB_ID}:${key}`;
+}
+/** 一格 tail 键说的是哪一对话（不是 tail 键即 null）：tail:<页签>:<键>；旧版无页签的 tail:<键> 也算 @param {string} at @returns {string|null} */
+function tailKeyOf(at) {
+  if (!at.startsWith(TAIL_DRAFT_PREFIX)) return null;
+  const rest = at.slice(TAIL_DRAFT_PREFIX.length),
+    cut = rest.indexOf(":");
+  return cut < 0 ? rest : rest.slice(cut + 1);
+}
+/** 本页签某一键未寄出的续稿（没有即 undefined） @param {string} key @returns {Draft | undefined} */
 function tailDraft(key) {
-  const draft = store.drafts?.[TAIL_DRAFT_PREFIX + key];
+  const draft = store.drafts?.[tailKey(key)];
   return draft ? normalizeDraft(draft) : undefined;
 }
 
-/** 记下某一键未寄出的续稿（空的即删） @param {string} key @param {Draft} draft */
+/** 记下本页签某一键未寄出的续稿（空的即删） @param {string} key @param {Draft} draft */
 function putTailDraft(key, draft) {
   store.drafts ||= {};
-  const at = TAIL_DRAFT_PREFIX + key;
+  const at = tailKey(key);
   if (draft.text || draft.attachments.length || draft.quote)
     store.drafts[at] = { text: draft.text, attachments: draft.attachments, quote: draft.quote ?? null, updatedAt: now() };
   else delete store.drafts[at];
   saveStoreSoon();
 }
-/** 忘掉某一键未寄出的续稿 @param {string} key */
+/** 忘掉本页签某一键未寄出的续稿 @param {string} key */
 function dropTailDraft(key) {
-  if (!store.drafts || !(TAIL_DRAFT_PREFIX + key in store.drafts)) return;
-  delete store.drafts[TAIL_DRAFT_PREFIX + key];
+  const at = tailKey(key);
+  if (!store.drafts || !(at in store.drafts)) return;
+  delete store.drafts[at];
   saveStoreSoon();
+}
+// 所有页签留在某一键上的续稿：删对话、清空时连同别页的尾稿与附件一并照看
+/** @param {string} key @returns {Draft[]} */
+function tailDrafts(key) {
+  const out = [];
+  for (const [at, value] of Object.entries(store.drafts || {})) if (tailKeyOf(at) === key) out.push(normalizeDraft(value));
+  return out;
+}
+/** 令所有页签都忘掉某一键的续稿（对话删了、清空时） @param {string} key */
+function dropTailDrafts(key) {
+  let any = false;
+  for (const at of Object.keys(store.drafts || {}))
+    if (tailKeyOf(at) === key) {
+      delete store.drafts[at];
+      any = true;
+    }
+  if (any) saveStoreSoon();
 }
 // 草稿的内容：话、案上的件、引文。与上一次对齐时一样，就是这一页没动过它
 /** @param {string} text @param {Array<{ id?: string, name?: string }>} attachments @param {{ text?: string }|null} [quote] */
@@ -237,7 +267,7 @@ function restoreDraft() {
 }
 function clearDraft(id = currentId) {
   store.drafts ||= {};
-  dropTailDraft(draftKey(id));
+  dropTailDrafts(draftKey(id));
   delete store.drafts[draftKey(id)];
   // 这一段里的旁注草稿一并清：键里带着对话 id
   for (const key of Object.keys(store.drafts)) if (key.startsWith(`${SIDE_DRAFT_PREFIX}${id}:`)) delete store.drafts[key];

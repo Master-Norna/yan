@@ -326,6 +326,19 @@ let pendingProfileId = "";
 let pendingQuote = null;
 // 这个页面的名号：总线认它回话（01-bridge.js），几个页面同开时租约认它是谁在作答（01-store/40-leases.js）
 const PAGE_ID = uid();
+// 这个页签的名号：同一个标签页刷新之后仍是它（记在 sessionStorage 里），另开的标签页各是各的。
+// 寄出后本页新打的续稿认它作主：别页写下的续稿不该成了这一页的草稿，这一页也不该把别页的续稿改掉（见 02-conversation.js）
+const TAB_ID = (() => {
+  try {
+    const saved = sessionStorage.getItem("yan-tab");
+    if (saved) return saved;
+    const id = uid();
+    sessionStorage.setItem("yan-tab", id);
+    return id;
+  } catch {
+    return PAGE_ID;
+  }
+})();
 let suppressViz = false;
 let followBottom = true,
   autoScrolling = false;
