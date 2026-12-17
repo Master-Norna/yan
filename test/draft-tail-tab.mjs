@@ -1,5 +1,6 @@
 // 续稿只认写下它的那个页签（#628）：复制标签页把 sessionStorage 连同身份一并带过来时要换号，两页同号会互相盖掉续稿；
-// 同一标签页刷新仍沿用原来的号，自己的续稿还在眼前；#626 留下的无页签旧续稿不自动填框，按需「取回旧续稿」搬成本页续稿
+// 同一标签页刷新仍沿用原来的号，自己的续稿还在眼前；#626 留下的无页签旧续稿不自动填框，按需「取回旧续稿」搬成本页续稿.
+// 号靠一把随页面结束自动放开的 Web Lock 占住：崩溃（没有 pagehide）后重开仍沿用原号；本页已有自己的续稿时旧续稿不再露头、取不回
 import { connect, check, sleep, PAGE, DEBUG } from "./lib.mjs";
 const BASE = PAGE.replace(/\/$/, "");
 const post = (path, body) =>
@@ -150,14 +151,66 @@ check(
   afterReload.value === "旧日的续稿" && afterReload.entry === false,
   JSON.stringify(afterReload)
 );
-// 另开的这一页用完就关：/json 里新建的 page 排在最前，connect() 取的是第一个 page——不关的话后面的用例会接到这一页上，
+// 本页已有自己的续稿（上面取回的那份）时，#626 的旧续稿不该再露头，更不许点一下把新稿盖掉
+await b.evalJs(
+  `(() => { __yanState().drafts["tail:tail-1"] = { text: "另一份旧续稿", attachments: [], quote: null, updatedAt: Date.now() }; __yanSave(); return true; })()`
+);
+await b.send("Page.reload");
+await reopen(b.evalJs, async (expr, ms) => until(() => b.evalJs(expr), ms));
+const guarded = await b.evalJs(
+  `(() => { const before = document.querySelector("#chatInput").value, entry = ${takeVisible}; document.querySelector("#composerArea [data-take-old-tail]").click(); return { before, entry, after: document.querySelector("#chatInput").value, own: __yanState().drafts["tail:" + ${JSON.stringify(tabB)} + ":tail-1"]?.text, old: __yanState().drafts["tail:tail-1"]?.text, entryAfter: ${takeVisible} }; })()`
+);
+check(
+  "with a tail of its own this tab hides the old-tail entry and never lets the old draft overwrite the newer one",
+  guarded.before === "旧日的续稿" &&
+    guarded.entry === false &&
+    guarded.after === "旧日的续稿" &&
+    guarded.own === "旧日的续稿" &&
+    guarded.old === "另一份旧续稿" &&
+    guarded.entryAfter === false,
+  JSON.stringify(guarded)
+);
+// 异常退出（崩溃，没有离页事件）：锁由浏览器随页面结束自动放开，重开同一号时仍沿用原来的号、续稿还在眼前
+const crasher = "crash-tab";
+await b.evalJs(
+  `(() => { __yanState().drafts["tail:" + ${JSON.stringify(crasher)} + ":tail-1"] = { text: "崩溃前的续稿", attachments: [], quote: null, updatedAt: Date.now() }; __yanSave(); return true; })()`
+);
+const c = await openTarget(PAGE + "preview.html");
+await until(() => c.evalJs(`document.readyState === "complete"`));
+await c.evalJs(`sessionStorage.setItem("yan-tab", ${JSON.stringify(crasher)}); true`);
+await c.send("Page.navigate", { url: PAGE });
+await until(() => booted(c.evalJs));
+await reopen(c.evalJs, async (expr, ms) => until(() => c.evalJs(expr), ms));
+check("a tab with its own tail shows that tail", (await c.evalJs(`document.querySelector("#chatInput").value`)) === "崩溃前的续稿");
+// 崩掉这一页：不派 pagehide、不做任何清理；试探到浏览器把它的锁放开（实测一两秒）再重开
+void c.send("Page.crash").catch(() => {});
+await until(
+  () =>
+    b.evalJs(`navigator.locks.query().then(q => !q.held.some(l => l.name === "yan-tab:" + ${JSON.stringify(crasher)}))`).catch(() => false),
+  30000
+);
+const d = await openTarget(PAGE + "preview.html");
+await until(() => d.evalJs(`document.readyState === "complete"`));
+await d.evalJs(`sessionStorage.setItem("yan-tab", ${JSON.stringify(crasher)}); true`);
+await d.send("Page.navigate", { url: PAGE });
+await until(() => booted(d.evalJs));
+await reopen(d.evalJs, async (expr, ms) => until(() => d.evalJs(expr), ms));
+const revived = await d.evalJs(`({ tab: sessionStorage.getItem("yan-tab"), value: document.querySelector("#chatInput").value })`);
+check(
+  "after an abnormal exit the reopened page keeps its tab number and its own tail is still in front of it",
+  revived.tab === crasher && revived.value === "崩溃前的续稿",
+  JSON.stringify(revived)
+);
+// 另开的几页用完就关：/json 里新建的 page 排在最前，connect() 取的是第一个 page——不关的话后面的用例会接到这一页上，
 // 它还占着这个来源的浏览器存储（IndexedDB 连接开着，用例之间的 Storage.clearDataForOrigin 清不干净）
-await fetch(`${DEBUG}/json/close/${b.id}`).catch(() => {});
+for (const target of [b, c, d]) {
+  await fetch(`${DEBUG}/json/close/${target.id}`).catch(() => {});
+  target.close();
+}
 for (let i = 0; i < 30; i++) {
   const targets = await (await fetch(DEBUG + "/json")).json().catch(() => []);
-  if (!targets.some(t => t.id === b.id)) break;
+  if (!targets.some(t => [b.id, c.id, d.id].includes(t.id))) break;
   await sleep(100);
 }
-b.close();
 await close();
 process.exit(0);

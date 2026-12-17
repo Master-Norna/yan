@@ -326,43 +326,58 @@ let pendingProfileId = "";
 let pendingQuote = null;
 // 这个页面的名号：总线认它回话（01-bridge.js），几个页面同开时租约认它是谁在作答（01-store/40-leases.js）
 const PAGE_ID = uid();
-// 这个页签的名号：同一标签页刷新、重新进入仍是它（记在 sessionStorage 里），另开的标签页各是各的。
-// 复制标签页、恢复会话会把 sessionStorage 连同名号一并带过来：启动时看 localStorage 里这个名号眼下是否已登记着另一活页
-// （yan-tab-live:<名号> → 那页的 PAGE_ID）——占着就换一个新号，两页同号会互相盖掉对方寄出后的续稿。
-// 页签离开时撤掉自己的登记（pagehide），刷新回来、从关闭的标签页里重新打开时于是还沿用原来的号。
-// 寄出后本页新打的续稿认它作主：别页写下的续稿不该成了这一页的草稿，这一页也不该把别页的续稿改掉（见 02-conversation.js）
-const TAB_LIVE_KEY = "yan-tab-live:";
-const TAB_ID = (() => {
+// 这个页签的名号（TAB_ID）：同一标签页刷新、重新进入仍是它（记在 sessionStorage 里），另开的标签页各是各的。
+// 复制标签页、恢复会话会把 sessionStorage 连同名号一并带过来，两页同号会互相盖掉对方寄出后的续稿——
+// 所以名号还要在浏览器里占住：页面活着时一直攥着 Web Lock「yan-tab:<名号>」，页面一结束（刷新、关掉、崩掉）
+// 由浏览器自动放开，不靠离页事件去清什么登记。启动时（boot 里，动草稿之前）试拿：拿得到才算自己的号，
+// 拿不到（另一活页正攥着）就换一个新号。寄出后本页新打的续稿认名号作主（见 02-conversation.js）
+const TAB_LOCK_PREFIX = "yan-tab:";
+let TAB_ID = (() => {
   try {
     const saved = sessionStorage.getItem("yan-tab");
-    let occupied = false;
-    if (saved)
-      try {
-        const owner = localStorage.getItem(TAB_LIVE_KEY + saved);
-        occupied = !!owner && owner !== PAGE_ID;
-      } catch {}
-    const id = saved && !occupied ? saved : uid();
+    if (saved) return saved;
+    const id = uid();
     sessionStorage.setItem("yan-tab", id);
-    const claim = () => {
-      try {
-        localStorage.setItem(TAB_LIVE_KEY + id, PAGE_ID);
-      } catch {}
-    };
-    claim();
-    window.addEventListener("pagehide", () => {
-      try {
-        if (localStorage.getItem(TAB_LIVE_KEY + id) === PAGE_ID) localStorage.removeItem(TAB_LIVE_KEY + id);
-      } catch {}
-    });
-    // 从往返缓存里回来的仍是这一页：pagehide 时撤掉的登记重新挂上
-    window.addEventListener("pageshow", event => {
-      if (event.persisted) claim();
-    });
     return id;
   } catch {
     return PAGE_ID;
   }
 })();
+// 试拿这个名号的锁：拿到就一直攥着（回调返回一个永不落定的 Promise，页面结束由浏览器放开），回 true；
+// 被另一活页攥着回 false；没有 Web Locks 的环境不设这道防，按拿得到算
+function holdTabLock(id) {
+  return new Promise(resolve => {
+    const locks = typeof navigator === "undefined" ? null : navigator.locks;
+    if (typeof locks?.request !== "function") return resolve(true);
+    let done = false;
+    const settle = ok => {
+      if (done) return;
+      done = true;
+      resolve(ok);
+    };
+    try {
+      locks
+        .request(TAB_LOCK_PREFIX + id, { ifAvailable: true }, lock => {
+          settle(!!lock);
+          if (lock) return new Promise(() => {});
+        })
+        .catch(() => settle(true));
+    } catch {
+      settle(true);
+    }
+  });
+}
+// 定下这一页的名号：sessionStorage 里的号拿得到锁就用它（刷新、重开时原来的页已经结束，锁自动放开了）；
+// 被另一活页占着（复制标签页带来的同号）就换一个新号记进 sessionStorage 再拿
+async function claimTabId() {
+  if (await holdTabLock(TAB_ID)) return TAB_ID;
+  TAB_ID = uid();
+  try {
+    sessionStorage.setItem("yan-tab", TAB_ID);
+  } catch {}
+  await holdTabLock(TAB_ID);
+  return TAB_ID;
+}
 let suppressViz = false;
 let followBottom = true,
   autoScrolling = false;

@@ -185,10 +185,12 @@ function dropTailDrafts(key) {
   if (any) saveStoreSoon();
 }
 // #626 留下的旧续稿：键是 tail:<键>（没有页签，新的带页签是 tail:<页签>:<键>）。升级之后本页签读不到它——
-// 那头是往日的页签名号——也不该自动塞进输入框（会盖了正在打的字、或挡下别页的共享草稿），按需由「取回旧续稿」搬成本页签的续稿
-/** 这一键 #626 留下的无页签旧续稿（没有即 undefined） @param {string} key @returns {Draft | undefined} */
+// 那头是往日的页签名号——也不该自动塞进输入框（会盖了正在打的字、或挡下别页的共享草稿），按需由「取回旧续稿」搬成本页签的续稿。
+// 本页签已经有自己的续稿（后来打的、更新的一份）时不算可取：旧稿不许盖掉新稿
+/** 这一键可取的 #626 无页签旧续稿（没有、或本页已有自己的续稿即 undefined） @param {string} key @returns {Draft | undefined} */
 function oldTailDraft(key) {
   if (!key || key.includes(":")) return undefined;
+  if (tailDraft(key)) return undefined;
   const draft = store.drafts?.[TAIL_DRAFT_PREFIX + key];
   return draft ? normalizeDraft(draft) : undefined;
 }

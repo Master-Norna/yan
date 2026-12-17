@@ -74,6 +74,8 @@ async function syncBootLeases() {
   if (currentId && view === "chat") renderConversation(false);
 }
 async function boot() {
+  // 先定下页签名号（续稿的格子按它认主）：sessionStorage 里的号若被另一活页攥着锁，这里就换号
+  await claimTabId();
   // 时令那一件只看日子：先画上，等桥接那一阵角上就是它，不先露出底下那两道圈
   paintSeason();
   await awaitBridge();
