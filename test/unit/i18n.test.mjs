@@ -213,3 +213,29 @@ test("英文表：工具静态 display 字符串均有英文译文", () => {
     delete globalThis.YAN_EN;
   }
 });
+
+test("英文界面：工作区打开、保存与预览的桥接原因", () => {
+  globalThis.YAN_EN = EN;
+  try {
+    const { errorDetail } = load(["errorDetail"]);
+    for (const [message, expected] of [
+      ["文件不存在：文档/原件.md", "File doesn't exist: 文档/原件.md"],
+      ["文件不存在：a.md；同名的在：别处/a.md", "File doesn't exist: a.md. Same name at: 别处/a.md"],
+      ["文件不存在：a.md；./ 下有：b.md、c.md", "File doesn't exist: a.md. In ./: b.md、c.md"],
+      ["文件不存在：a.md；./ 下有：b.md、c.md 等 12 项", "File doesn't exist: a.md. In ./: b.md、c.md (12 items total)"],
+      ["路径经过链接越出了工作目录：文档", "Path follows a link outside the workspace: 文档"],
+      ["没有这一件：E:/卷宗/a.md", "No such file: E:/卷宗/a.md"],
+      ["原件在保存途中被别处改动", "The original file was changed elsewhere during saving"],
+      ["不可预览此目录中的网页", "Web pages in this folder can't be previewed"],
+      ["须是本机目录内的一件网页", "Select a web page in a local folder"],
+      ["网页草稿内容过大或无效", "The web page draft is too large or invalid"],
+      ["网页不在可预览范围内", "The web page is outside the preview scope"],
+      ["文件超过 8 MB，不予读取", "Files larger than 8 MB can't be opened"],
+      ["二进制文件，不予读取", "Binary files can't be opened"]
+    ]) {
+      assert.equal(errorDetail(new Error(message), Infinity), expected);
+    }
+  } finally {
+    delete globalThis.YAN_EN;
+  }
+});
