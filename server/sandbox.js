@@ -2698,18 +2698,52 @@ function outputShortOption(name, value) {
 }
 // PowerShell 把参数交给原生程序时，不含空白的实参不补引号，引号里的 > 到 cmd 手里是重定向；
 // 含空白时 PowerShell 会保留引号，照旧是文字。只认 cmd 调用参数里的这种引号。
-function cmdQuotedRedirect(scan, call) {
-  if (scan.shell !== "powershell" || !/^cmd$/i.test(call.name)) return false;
-  const end = call.argEnd ?? scan.text.length;
-  for (const [start, close] of scan.quotes) {
-    if (start < call.nameEnd || start >= end) continue;
-    const quote = scan.text[start];
-    if (quote !== '"' && quote !== "'") continue;
-    const body = scan.text.slice(start + 1, close);
-    if (/\s/.test(body)) continue;
-    if (/(?<!<)>{1,2}/.test(body)) return true;
+// 逐个调用各扫一遍引号会成平方级：先把同一层扫描里各 cmd 调用的参数区间归并，再拿排好序的 quotes 单趟扫过。
+function cmdQuotedRedirect(scanned, calls) {
+  const byScan = new Map();
+  for (const call of calls) {
+    const scan = call.scan ?? scanned;
+    if (scan.shell !== "powershell" || !/^cmd$/i.test(call.name)) continue;
+    const end = call.argEnd ?? scan.text.length;
+    if (end <= call.nameEnd) continue;
+    const spans = byScan.get(scan);
+    if (spans) spans.push([call.nameEnd, end]);
+    else byScan.set(scan, [[call.nameEnd, end]]);
+  }
+  for (const [scan, spans] of byScan) {
+    spans.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const [start, end] of spans) {
+      const last = merged[merged.length - 1];
+      if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+      else merged.push([start, end]);
+    }
+    const quotes = [...scan.quotes].sort((a, b) => a[0] - b[0]);
+    let at = 0;
+    for (const [start, close] of quotes) {
+      while (at < merged.length && merged[at][1] <= start) at++;
+      if (at >= merged.length) break;
+      if (start < merged[at][0]) continue;
+      const quote = scan.text[start];
+      if (quote !== '"' && quote !== "'") continue;
+      const body = scan.text.slice(start + 1, close);
+      if (/\s/.test(body)) continue;
+      if (/(?<!<)>{1,2}/.test(body)) return true;
+    }
   }
   return false;
+}
+// 单引号 here-string 若只是直接送给 Set-Content，正文是数据：与只读来源同一层留白，
+// 此后按这份 text 判用户目录、系统目录、盘符相对与越界时都不把正文当作路径。
+// 只认解析器认出的、单独这一条字面管道；其他命令、可插值正文和解释器参数仍照原样审查。
+function blankLiteralHereString(scanned, chars) {
+  if (scanned.shell !== "powershell") return;
+  const start = scanned.source.search(/\S/);
+  if (start < 0 || !scanned.source.startsWith("@'", start)) return;
+  const end = scanned.quotes.get(start);
+  if (end === undefined) return;
+  if (!/^\s*\|\s*Set-Content\s+(?:-(?:Literal)?Path\s+)?\.([\\/])[a-z0-9_./\\-]+\s*$/i.test(scanned.source.slice(end))) return;
+  for (let i = start; i < end; i++) chars[i] = " ";
 }
 // 同一份扫描同时给出写标记与路径文本；-o 的实际参数只拆一次，不因写动词表或参数引号而漏过。
 /** @param {ReturnType<typeof shellText>} scanned */
@@ -2798,13 +2832,18 @@ function scanWrites(scanned, strictWin = false) {
     // 内层调用的参数偏移同样只在内层成立，工具读来源的留白只做在外层坐标上
     for (const arg of args) if (!target.has(arg) && !call.scan) toolReads.push(arg);
   }
-  const redirect =
-    Array.from(scanned.syntax.matchAll(/(?<!<)>{1,2}(?=\s*[^&\x01])/g)).some(match => scanned.unquoted[match.index] === ">") ||
-    calls.some(call => cmdQuotedRedirect(call.scan ?? scanned, call));
+  let redirect = false;
+  for (const match of scanned.syntax.matchAll(/(?<!<)>{1,2}(?=\s*[^&\x01])/g))
+    if (scanned.unquoted[match.index] === ">") {
+      redirect = true;
+      break;
+    }
+  if (!redirect) redirect = cmdQuotedRedirect(scanned, calls);
   if (strictWin && redirect) for (const { redirects } of boundaryStatements(scanned)) innerPaths.push(...redirects.filter(driveRelative));
   const writing = DIRECT_FILE_MUTATION.test(scanned.syntax) || redirect || toolWrite || innerPaths.length > 0;
   if (!writing) return { writing, text: "" };
   const chars = stripReadSources(scanned).split("");
+  blankLiteralHereString(scanned, chars);
   for (const arg of toolReads) for (let i = arg.start; i < arg.end; i++) chars[i] = " ";
   // 内层紧贴式输出路径不占外层坐标：作为完整路径值返回，由调用方逐条做目录
   // 边界校验——拼回文本会被按空白截断，带空格的路径会只验到前半段
@@ -2820,18 +2859,6 @@ function scanWrites(scanned, strictWin = false) {
 function screenWritePaths(writeText, workdir, win, prefix, scanned) {
   // 用户目录与系统目录：只是读的来源可以（把 ~/x.txt 拷进来），写进去不行
   if (HOME_SYSTEM_PATH.test(writeText)) return `${prefix}：不往用户目录或系统目录里写，改动一律落在工作目录之内`;
-  // 单引号 here-string 若只是直接送给 Set-Content，正文是数据。只有解析器认出的、
-  // 单独这一条字面管道才留白；其他命令、可插值正文和解释器参数仍照原样审查。
-  if (win && scanned.shell === "powershell") {
-    const start = scanned.source.search(/\S/);
-    const end = scanned.quotes.get(start);
-    if (
-      end !== undefined &&
-      scanned.source.startsWith("@'", start) &&
-      /^\s*\|\s*Set-Content\s+(?:-(?:Literal)?Path\s+)?\.([\\/])[a-z0-9_./\\-]+\s*$/i.test(scanned.source.slice(end))
-    )
-      writeText = writeText.slice(0, start) + " ".repeat(end - start) + writeText.slice(end);
-  }
   // .. 上溯：起点在工作目录，往上一级就出去了；深处的 cd .. 静态看不出来，一律不许，改用相对工作目录的路径
   if (/(^|[\s"'=(\\/:])\.\.([\\/]|$|["'\s;|&)])/.test(writeText)) return `${prefix}：改动的路径不用 .. 上溯，一律相对工作目录写`;
   // 判据按指令要跑的那个系统的规矩来（win），不按跑这份代码的宿主机：在 macOS 上验一条 Windows 指令
