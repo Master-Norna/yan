@@ -450,19 +450,20 @@ async function readReply(profile, history, signal, overrides, target, retried = 
     };
   return readSse(response, sink, { onFrame }).then(note, async error => {
     if (error.name === "AbortError") throw error;
-    if (cutAtToolCall(error, target)) return note();
+    const contextLength = error.finish === "context_length";
+    if (!contextLength && cutAtToolCall(error, target)) return note();
     // 流里才说放不下（开口前没拦住）：与请求被拒时一样，压了再发一回
     if (
-      !error.finish &&
+      (contextLength || !error.finish) &&
       !retried &&
       target.content.length === wrote &&
       !target.toolCalls?.length &&
-      contextOverflow(error.message) &&
+      (contextLength || contextOverflow(error.message)) &&
       (await keepInWindow(profile, history, signal, overrides, { overflow: true, target }))
     )
       return readReply(profile, history, signal, overrides, target, true, onOpen, onFrame);
     // 开了口才断的（掉线、上游掐线、静默超时、写到输出上限）：记一笔，runRounds 据此接着写而不是整答作废；被拦下的不接
-    if (!REFUSED_FINISH.test(error.finish || "")) error.midStream = true;
+    if (!contextLength && !REFUSED_FINISH.test(error.finish || "")) error.midStream = true;
     throw error;
   });
 }

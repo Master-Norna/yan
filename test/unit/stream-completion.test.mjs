@@ -304,3 +304,12 @@ test("上游事件转换：多行 JSON 可读，转换器内部异常不能静�
   );
   await assert.rejects(new Response(failed).text(), /converter failure/);
 });
+
+test("上下文窗口不足时保留半句，不拿原上下文自动续写", async () => {
+  const f = setup([sse(event({ content: "半句" }, "context_length"))]);
+  const assistant = await turn(f);
+  assert.equal(assistant.status, "interrupted");
+  assert.equal(assistant.content, "半句");
+  assert.match(assistant.error, /上下文窗口上限/);
+  assert.equal(f.requests.length, 1);
+});

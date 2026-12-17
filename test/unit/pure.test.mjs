@@ -877,6 +877,7 @@ test("结束原因：认不出的原样交出，由页面的白名单判半途�
   };
   assert.equal(await stopWith("end_turn"), "stop");
   assert.equal(await stopWith("max_tokens"), "length");
+  assert.equal(await stopWith("model_context_window_exceeded"), "context_length");
   assert.equal(await stopWith("refusal"), "refusal");
   const redacted = [
     ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "redacted_thinking", data: "密文" } }],

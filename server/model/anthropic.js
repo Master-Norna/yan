@@ -176,7 +176,7 @@ const ANTHROPIC_FINISH = {
   stop_sequence: "stop",
   tool_use: "tool_calls",
   max_tokens: "length",
-  model_context_window_exceeded: "length"
+  model_context_window_exceeded: "context_length"
 };
 // Messages API 的事件流 → OpenAI 风格的 SSE 分块（data: {...}\n\n，末尾 [DONE]）。
 // text_delta → content，thinking_delta → reasoning_content，tool_use 块 → tool_calls（按出现顺序编号），思考块收尾时整块带上签名
