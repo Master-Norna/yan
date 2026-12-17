@@ -88,7 +88,8 @@ test("keeps a locally typed unsent tail without overwriting the newer shared dra
   assert.equal(f.store.drafts[key].text, "other tab");
 });
 
-function composerFixture(t) {
+// 一份页面闭包与它的输入框：关页重开就是另起一份，只带上存下来的 store.drafts
+function draftContext() {
   const input = { value: "", style: {} };
   const f = load([
     "draftKey",
@@ -98,6 +99,7 @@ function composerFixture(t) {
     "syncMainDraftInput",
     "persistDraft",
     "attachmentKeepIds",
+    "tailDraft",
     "store",
     "useComposer: input => { const previous = document.querySelector; document.querySelector = () => input; renderAttachments = renderQuote = () => {}; return () => { document.querySelector = previous; }; }",
     "open: id => { currentId = id; restoreDraft(); }",
@@ -105,7 +107,13 @@ function composerFixture(t) {
     "putExtras: (attachments, quote) => { pendingAttachments = attachments; pendingQuote = quote; }",
     "changeScope: () => { bootstrap.store = {}; }"
   ]);
-  t.after(f.useComposer(input));
+  return { f, input };
+}
+function composerFixture(t) {
+  const ctx = draftContext();
+  const { f, input } = ctx;
+  const restore = f.useComposer(input);
+  t.after(restore);
   f.store.drafts = {};
   const settle = (key, { attachments = [], quote = null } = {}) => {
     f.store.drafts[key] = { ...local("sent"), updatedAt: "before" };
@@ -116,7 +124,7 @@ function composerFixture(t) {
     f.store.drafts[key] = { ...local("other " + key), updatedAt: "after" };
     f.takeComposer(input, key, sent);
   };
-  return { f, input, settle };
+  return { ...ctx, settle, restore };
 }
 
 test("两段对话各自留住没寄出的稿，续改和寄出都不动别页的稿", t => {
@@ -134,9 +142,39 @@ test("两段对话各自留住没寄出的稿，续改和寄出都不动别页�
   assert.equal(f.store.drafts.A.text, "other A");
   f.open("B");
   assert.equal(input.value, "B tail");
+  // 复制迁移会换一个 bootstrap.store 对象、草稿随配置带走：续稿也在 store.drafts 里，跟着还在
   f.changeScope();
   f.restoreDraft();
-  assert.equal(input.value, "other B");
+  assert.equal(input.value, "B tail");
+});
+
+test("续稿与草稿同存 store.drafts：关页重开（新闭包只带配置里那份）后面上还是它", t => {
+  const { f, settle, restore } = composerFixture(t);
+  settle("A");
+  // 存在 store.drafts 的 tail:<键> 一格，与别页换过的那份草稿（键 A）各占一格
+  assert.equal(f.store.drafts["tail:A"].text, "A tail");
+  assert.equal(f.store.drafts.A.text, "other A");
+  const persisted = JSON.parse(JSON.stringify(f.store.drafts));
+  restore(); // 先撤下 document.querySelector 的替身，才能再载一份页面闭包
+  const fresh = draftContext();
+  const restoreFresh = fresh.f.useComposer(fresh.input);
+  try {
+    fresh.f.store.drafts = persisted;
+    fresh.f.open("A");
+    assert.equal(fresh.input.value, "A tail");
+    assert.equal(fresh.f.store.drafts.A.text, "other A");
+  } finally {
+    restoreFresh();
+  }
+});
+
+test("接入别的存储根（那份的草稿整个换进来）：旧的续稿随 store.drafts 一起去掉", t => {
+  const { f, input, settle } = composerFixture(t);
+  settle("A");
+  // 90-open.js 的 adopted 分支先 store.drafts = {}，再换成新根的草稿
+  f.store.drafts = { A: { ...local("新根那一份"), updatedAt: 1 } };
+  f.restoreDraft();
+  assert.equal(input.value, "新根那一份");
 });
 
 test("重画与配置同步保留本页发送后新增的附件和引文", t => {
@@ -158,19 +196,17 @@ test("本页未寄出的稿：补言放回、别处置入附件都落在它上�
   const f = load([
     "putSupplementsBack",
     "placeAttachment",
-    "localDrafts",
+    "tailDraft",
+    "putTailDraft",
     "store",
-    "setup: () => { currentId = null; store.conversations = [{ id: 'A', messages: [] }]; store.drafts = {}; localDrafts().set('A', { text: 'tail', attachments: [], quote: null }); }"
+    "setup: () => { currentId = null; store.conversations = [{ id: 'A', messages: [] }]; store.drafts = {}; putTailDraft('A', { text: 'tail', attachments: [], quote: null }); }"
   ]);
   f.setup();
   f.putSupplementsBack({ id: "A" }, [{ content: "补言" }], { quiet: true });
-  assert.equal(f.localDrafts().get("A").text, "tail\n\n补言");
+  assert.equal(f.tailDraft("A").text, "tail\n\n补言");
   assert.equal(f.placeAttachment("A", { id: "x1", size: 1 }), true);
   assert.deepEqual(
-    f
-      .localDrafts()
-      .get("A")
-      .attachments.map(file => file.id),
+    f.tailDraft("A").attachments.map(file => file.id),
     ["x1"]
   );
   assert.equal(f.store.drafts.A, undefined);
@@ -179,7 +215,8 @@ test("本页未寄出的稿：补言放回、别处置入附件都落在它上�
 test("删对话把本页未寄出草稿里的附件也记入清理", () => {
   const f = load([
     "detachConversation",
-    "localDrafts",
+    "tailDraft",
+    "putTailDraft",
     "store",
     `setup: () => {
       bootstrap.store = { root: 'test' };
@@ -188,28 +225,32 @@ test("删对话把本页未寄出草稿里的附件也记入清理", () => {
       store.conversations = [{ id: 'A', messages: [], updatedAt: 1, workdir: '', forks: [], threads: [] }];
       store.drafts = {};
       store.settings = {};
-      localDrafts().set('A', { text: 'tail', attachments: [{ id: 'local-only' }], quote: null });
+      putTailDraft('A', { text: 'tail', attachments: [{ id: 'local-only' }], quote: null });
     }`
   ]);
   f.setup();
   const [id, files] = f.detachConversation(f.store.conversations[0]);
   assert.equal(id, "A");
   assert.deepEqual(files, ["local-only"]);
-  assert.equal(f.localDrafts().has("A"), false);
+  assert.equal(f.tailDraft("A"), undefined);
+  assert.equal(f.store.drafts["tail:A"], undefined);
 });
 
 test("别处删掉这段对话时，本页未寄出的稿也一并忘掉", () => {
   const f = load([
     "forgetConversation",
-    "localDrafts",
+    "tailDraft",
+    "putTailDraft",
+    "store",
     `setup: () => {
       bootstrap.store = { root: 'test' };
       bootstrap.work = { chats: 'test/chats', files: 'test/files' };
       store.drafts = { A: { text: 's', attachments: [], quote: null, updatedAt: 1 } };
-      localDrafts().set('A', { text: 'tail', attachments: [], quote: null });
+      putTailDraft('A', { text: 'tail', attachments: [], quote: null });
     }`
   ]);
   f.setup();
   f.forgetConversation("A", 0);
-  assert.equal(f.localDrafts().has("A"), false);
+  assert.equal(f.tailDraft("A"), undefined);
+  assert.equal(f.store.drafts["tail:A"], undefined);
 });

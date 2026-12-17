@@ -6,6 +6,8 @@ const STORE_VERSION = 6;
 const NEW_DRAFT_ID = "__new__";
 // 旁注草稿在 store.drafts 里的键：thread:<对话id>:<旁注id>。正文草稿按对话 id 存（对话 id 不含冒号），两不相干
 const SIDE_DRAFT_PREFIX = "thread:";
+// 寄出后本页又新打的续稿：别页换过共享草稿时不覆盖人家那份，另存在 draftKey 前加这个前缀的一格（同样带冒号，不与对话 id 撞）
+const TAIL_DRAFT_PREFIX = "tail:";
 /** 专司里另配的一份：缺的补上，认不得的接口换回各职的起手（审查 OpenAI 兼容、生图硅基流动） @returns {Duty} */
 function normalizeDuty(raw, api) {
   const d = raw && typeof raw === "object" ? raw : {};
