@@ -1341,6 +1341,7 @@ var YAN_EN = {
   "已下载 v{0}，可安装": "v{0} downloaded; ready to install",
   安装并重启: "Install and restart",
   安装中: "Installing",
+  "正在安装更新，请稍候": "An update is already being installed. Please wait.",
   "正在退出并安装，稍后重新打开": "Quitting to install; reopen shortly",
   下载更新失败: "Download failed",
   安装失败: "Install failed",
