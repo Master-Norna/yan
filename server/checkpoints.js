@@ -74,7 +74,7 @@ function ignoreClass(text, start) {
   } while (text[++i] !== "]");
   return { end: i, body: `(?!/)[${negate ? "^" : ""}${members}]` };
 }
-function ignoreRule(line, base) {
+function ignoreRule(line, base, legacyGlobstar = false) {
   let text = line.replace(/(?<!\\)\s+$/, "");
   if (!text || text.startsWith("#")) return null;
   const negate = text.startsWith("!");
@@ -89,12 +89,16 @@ function ignoreRule(line, base) {
   let body = "";
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (ch === "*" && text[i + 1] === "*") {
-      const slash = text[i + 2] === "/";
-      body += slash ? "(?:.*/)?" : ".*";
-      i += slash ? 2 : 1;
-    } else if (ch === "*") body += "[^/]*";
-    else if (ch === "?") body += "[^/]";
+    if (ch === "*") {
+      let end = i + 1;
+      if (!legacyGlobstar) while (text[end] === "*") end++;
+      else if (text[end] === "*") end++;
+      const slash = text[end] === "/";
+      // Git 只把完整路径分段里的连续星号当成跨目录通配。
+      const globstar = end - i > 1 && (legacyGlobstar || ((!i || text[i - 1] === "/") && (slash || end === text.length)));
+      body += globstar ? (slash ? "(?:.*/)?" : ".*") : "[^/]*";
+      i = end - 1 + Number(globstar && slash);
+    } else if (ch === "?") body += "[^/]";
     else if (ch === "[") {
       const set = ignoreClass(text, i + 1);
       if (!set) return null;
@@ -105,13 +109,13 @@ function ignoreRule(line, base) {
   }
   return { negate, dirOnly, base: globBytes(base), test: new RegExp(anchored ? `^${body}$` : `^(?:.*/)?${body}$`, "s") };
 }
-/** 这一层的 .gitignore 接在上层的规则后面；根上先读仓库自己的 .git/info/exclude（不随仓库走的那份，git 一样认） @param {string} abs @param {string} rel @param {any[]} rules */
-function rulesFor(abs, rel, rules) {
-  if (!rel) rules = rulesIn(path.join(abs, ".git", "info", "exclude"), "", rules);
-  return rulesIn(path.join(abs, ".gitignore"), rel, rules);
+/** 这一层的 .gitignore 接在上层的规则后面；根上先读仓库自己的 .git/info/exclude（不随仓库走的那份，git 一样认） @param {string} abs @param {string} rel @param {any[]} rules @param {boolean} legacyGlobstar */
+function rulesFor(abs, rel, rules, legacyGlobstar) {
+  if (!rel) rules = rulesIn(path.join(abs, ".git", "info", "exclude"), "", rules, legacyGlobstar);
+  return rulesIn(path.join(abs, ".gitignore"), rel, rules, legacyGlobstar);
 }
-/** @param {string} file @param {string} rel @param {any[]} rules */
-function rulesIn(file, rel, rules) {
+/** @param {string} file @param {string} rel @param {any[]} rules @param {boolean} legacyGlobstar */
+function rulesIn(file, rel, rules, legacyGlobstar) {
   let text = "";
   try {
     text = fs.readFileSync(file, "utf8");
@@ -121,7 +125,7 @@ function rulesIn(file, rel, rules) {
   }
   const own = text
     .split(/\r?\n/)
-    .map(line => ignoreRule(line, rel))
+    .map(line => ignoreRule(line, rel, legacyGlobstar))
     .filter(Boolean);
   return own.length ? [...rules, ...own] : rules;
 }
@@ -243,14 +247,20 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
   const INTENT_DIR = INTENT_PATH.slice(0, INTENT_PATH.lastIndexOf("/")),
     INTENT_PATHS = [INTENT_PATH, INTENT_LEGACY_PATH],
     isIntent = rel => INTENT_PATHS.includes(rel);
-  async function walk(root, visit, onUnreadable = (/** @type {string} */ _rel) => {}, onSkipped = (/** @type {string} */ _rel) => {}) {
+  async function walk(
+    root,
+    visit,
+    onUnreadable = (/** @type {string} */ _rel) => {},
+    onSkipped = (/** @type {string} */ _rel) => {},
+    legacyGlobstar = false
+  ) {
     const skipped = skip().map(dir => path.resolve(dir));
     /** @param {boolean} sealed 这一层整棵被忽略、只为收图进来：除它以外一律记「不明」 */
     const down = async (abs, rel, rules, sealed) => {
       // 浏览的起点自己就是跳过的一处（工作目录选成了存储根本身）：整棵都不记——不这么判，
       // 「检查点/」「对话/」会被自己照进快照，退回时把它们当作新增删掉
       if (skipped.some(dir => same(dir, path.resolve(abs)))) return [];
-      const own = rulesFor(abs, rel, rules),
+      const own = rulesFor(abs, rel, rules, legacyGlobstar),
         entries = (await fs.promises.readdir(abs, { withFileTypes: true })).sort((a, b) =>
           a.name < b.name ? -1 : a.name > b.name ? 1 : 0
         ),
@@ -351,7 +361,7 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       fs.mkdirSync(store.book, { recursive: true });
       writeAtomic(
         path.join(store.book, `${key}.json`),
-        JSON.stringify({ 言: "检查点", root: store.full, at: Date.now(), tree: rootHash, files })
+        JSON.stringify({ 言: "检查点", root: store.full, at: Date.now(), tree: rootHash, files, globstar: 2 })
       );
       writeAtomic(store.index, JSON.stringify(next));
       return { key, files, read, ms: Date.now() - started };
@@ -384,10 +394,10 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
       }
     };
     read(page.tree, "");
-    return { files, unknown, dirs, modes };
+    return { files, unknown, dirs, modes, legacyGlobstar: page.globstar !== 2 };
   }
   // 此刻的目录：路径 → 哈希（大小、时刻与索引对得上的不重读），连同此刻有哪些夹
-  async function presentOf(store) {
+  async function presentOf(store, legacyGlobstar) {
     const index = readJsonFile(store.index, {}),
       files = new Map(),
       dirs = new Set(),
@@ -413,7 +423,8 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
         }
       },
       rel => unknown.add(rel),
-      rel => skipped.add(rel)
+      rel => skipped.add(rel),
+      legacyGlobstar
     );
     const collectDirs = (items, rel) => {
       for (const item of items) {
@@ -431,7 +442,8 @@ module.exports = function createCheckpoints({ home, skip = () => [], deleted = (
   // 夹只在底下一件文件也不牵涉时才单列（路径带 /）：空夹建了或删了，文件那几行管不到它
   async function changesOf(store, key) {
     const then = snapshotOf(store, key),
-      now = await presentOf(store),
+      // 旧册沿用旧通配口径，避免把从前不看的新文件当成可删除的新增。
+      now = await presentOf(store, then.legacyGlobstar),
       changes = [];
     // 路径集合已在内存：沿祖先查不明项，不必为每件文件重扫整张表。
     const under = (paths, rel) => {
