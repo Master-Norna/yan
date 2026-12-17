@@ -139,6 +139,18 @@ test("引号里的大于号是文字，真正的重定向仍是写入", () => {
   assert.match(screenCommand('Write-Output "2 > 1" > "E:/Projects/report.txt"', root, opts), /越出了工作目录/);
 });
 
+test("cmd 收到的实参不含空白时不带引号，引号里的大于号仍是重定向", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  const win = 'cmd /c echo "x>C:\\Windows\\temp\\evil.txt"';
+  assert.match(screenCommand(win, root, opts), /越出了工作目录/);
+  assert.match(screenCommand("cmd /c echo 'x>C:\\Windows\\temp\\evil.txt'", root, opts), /越出了工作目录/);
+  assert.match(screenAutoReview(win, { ...opts, workdir: root }), /系统目录/);
+  assert.match(screenLoose(win, opts), /系统目录/);
+  // 含空白时 PowerShell 会保留引号，cmd 看到的是文字
+  assert.equal(screenCommand('cmd /c echo "x > C:\\Windows\\temp\\evil.txt"', root, opts), null);
+});
+
 test("严档只按实际落点识别带盘符的相对写路径", () => {
   const root = "E:/Projects/Work Tree";
   const opts = { platform: "win32" };

@@ -2696,6 +2696,21 @@ function outputShortOption(name, value) {
   if (at < 0 || letters[at] !== "o") return null;
   return letters.slice(at + 1) + match[2];
 }
+// PowerShell 把参数交给原生程序时，不含空白的实参不补引号，引号里的 > 到 cmd 手里是重定向；
+// 含空白时 PowerShell 会保留引号，照旧是文字。只认 cmd 调用参数里的这种引号。
+function cmdQuotedRedirect(scan, call) {
+  if (scan.shell !== "powershell" || !/^cmd$/i.test(call.name)) return false;
+  const end = call.argEnd ?? scan.text.length;
+  for (const [start, close] of scan.quotes) {
+    if (start < call.nameEnd || start >= end) continue;
+    const quote = scan.text[start];
+    if (quote !== '"' && quote !== "'") continue;
+    const body = scan.text.slice(start + 1, close);
+    if (/\s/.test(body)) continue;
+    if (/(?<!<)>{1,2}/.test(body)) return true;
+  }
+  return false;
+}
 // 同一份扫描同时给出写标记与路径文本；-o 的实际参数只拆一次，不因写动词表或参数引号而漏过。
 /** @param {ReturnType<typeof shellText>} scanned */
 function scanWrites(scanned, strictWin = false) {
@@ -2783,7 +2798,9 @@ function scanWrites(scanned, strictWin = false) {
     // 内层调用的参数偏移同样只在内层成立，工具读来源的留白只做在外层坐标上
     for (const arg of args) if (!target.has(arg) && !call.scan) toolReads.push(arg);
   }
-  const redirect = Array.from(scanned.syntax.matchAll(/(?<!<)>{1,2}(?=\s*[^&\x01])/g)).some(match => scanned.unquoted[match.index] === ">");
+  const redirect =
+    Array.from(scanned.syntax.matchAll(/(?<!<)>{1,2}(?=\s*[^&\x01])/g)).some(match => scanned.unquoted[match.index] === ">") ||
+    calls.some(call => cmdQuotedRedirect(call.scan ?? scanned, call));
   if (strictWin && redirect) for (const { redirects } of boundaryStatements(scanned)) innerPaths.push(...redirects.filter(driveRelative));
   const writing = DIRECT_FILE_MUTATION.test(scanned.syntax) || redirect || toolWrite || innerPaths.length > 0;
   if (!writing) return { writing, text: "" };
