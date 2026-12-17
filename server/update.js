@@ -392,19 +392,31 @@ const PART_ALIVE_MS = 24 * 60 * 60 * 1000;
 const PART_PACKAGE =
   /^yan-(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-(?:win-x64|mac-arm64)\.zip\.part-[1-9]\d*-[0-9a-z]+-[0-9a-z]{0,6}$/;
 function sweepPartialPackages(dir, now = Date.now()) {
+  return sweepPackageFiles(dir, (name, stat) => PART_PACKAGE.test(name) && now - stat.mtimeMs >= PART_ALIVE_MS);
+}
+// 旧版下载包只在启动时收，留当天的包给可能还打开的另一份便携版。
+const RETIRED_PACKAGE = /^yan-([0-9]+\.[0-9]+\.[0-9]+)-(?:win-x64|mac-arm64)\.zip(?:\.sha256)?$/;
+function sweepOldPackages(dir, version, now = Date.now()) {
+  if (!versionParts(version)) return 0;
+  return sweepPackageFiles(dir, (name, stat) => {
+    const match = RETIRED_PACKAGE.exec(name);
+    return match && olderVersion(match[1], version) && now - stat.mtimeMs >= PART_ALIVE_MS;
+  });
+}
+function sweepPackageFiles(dir, isRetired) {
   let names;
   try {
+    // readdirSync 跟着目录联接/符号链接读；别先用 lstat 判目录，那会把链接当非目录、清扫整段失效
     names = fs.readdirSync(dir);
   } catch {
     return 0;
   }
   let removed = 0;
   for (const name of names) {
-    if (!PART_PACKAGE.test(name)) continue;
     const file = path.join(dir, name);
     try {
       const stat = fs.lstatSync(file);
-      if (!stat.isFile() || now - stat.mtimeMs < PART_ALIVE_MS) continue;
+      if (!stat.isFile() || !isRetired(name, stat)) continue;
       fs.unlinkSync(file);
       removed += 1;
     } catch {}
@@ -468,6 +480,7 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
   const updateDir = (root = storeRoot()) => path.join(root, "更新");
   // 上一回更新没下完的残件：这一次启动时收掉（放过一天以上的，正在下的那一路不受影响）
   sweepPartialPackages(updateDir());
+  sweepOldPackages(updateDir(), version);
   const plan = (body, root = storeRoot()) => {
     const wanted = releaseName(String(body?.version || "").trim());
     const dir = updateDir(root),
@@ -545,5 +558,6 @@ module.exports = {
   sweepInstallers,
   sweepOldPrograms,
   sweepPartialPackages,
+  sweepOldPackages,
   inside
 };
