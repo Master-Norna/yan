@@ -105,7 +105,9 @@ async function sendOrStop() {
     else {
       user = composerMessage(snapshot);
       // 别页在这段工夫里换过这一稿就整份留着，不按前缀相减（见 takeComposer 的同一层意思）
-      if (!draftReplaced(sendingDraftKey)) {
+      const pending = tailDraft(sendingDraftKey);
+      if (pending) putTailDraft(sendingDraftKey, composerRest(pending, snapshot));
+      else if (!draftReplaced(sendingDraftKey)) {
         const rest = composerRest(normalizeDraft(store.drafts?.[sendingDraftKey]), snapshot);
         store.drafts ||= {};
         if (rest.text || rest.attachments.length || rest.quote) store.drafts[sendingDraftKey] = { ...rest, updatedAt: now() };
@@ -162,7 +164,9 @@ function takeComposer(input, key = draftKey(), snapshot = composerSnapshot(input
   const user = composerMessage(snapshot),
     rest = settleComposerDraft(key, { text: input.value, attachments: pendingAttachments, quote: pendingQuote }, snapshot, replaced);
   // 别页换过的稿整份留在存储里：这一页只寄走了自己那份，按前缀相减会削掉人家的前半截，一删了之更是整个抹掉
-  input.value = replaced ? "" : rest.text;
+  dropTailDraft(key);
+  if (replaced) putTailDraft(draftKey(), rest);
+  input.value = rest.text;
   input.style.height = "auto";
   pendingAttachments = rest.attachments;
   pendingQuote = rest.quote;
@@ -333,15 +337,19 @@ function putSupplementsBack(conversation, users, { quiet = false } = {}) {
   const quote = users.length === 1 ? users[0].quote || null : null,
     contents = users.map(u => (!quote && u.quote ? quotedText(u) : u.content)),
     key = draftKey(conversation.id),
-    draft = draftRecord(conversation.id),
-    keepQuote = quote && !draft.quote && !draft.text && !draft.attachments.length;
-  store.drafts ||= {};
-  store.drafts[key] = {
-    text: [draft.text, ...(quote && !keepQuote ? [quotedText(users[0])] : contents)].filter(Boolean).join("\n\n"),
-    attachments: [...draft.attachments, ...users.flatMap(u => u.attachments || [])],
-    quote: draft.quote || (keepQuote ? quote : null),
-    updatedAt: now()
-  };
+    tail = tailDraft(key),
+    draft = tail ?? draftRecord(conversation.id),
+    keepQuote = quote && !draft.quote && !draft.text && !draft.attachments.length,
+    merged = {
+      text: [draft.text, ...(quote && !keepQuote ? [quotedText(users[0])] : contents)].filter(Boolean).join("\n\n"),
+      attachments: [...draft.attachments, ...users.flatMap(u => u.attachments || [])],
+      quote: draft.quote || (keepQuote ? quote : null)
+    };
+  if (tail) putTailDraft(key, merged);
+  else {
+    store.drafts ||= {};
+    store.drafts[key] = { ...merged, updatedAt: now() };
+  }
   if (currentId === conversation.id && view === "chat") restoreDraft();
   if (!quiet) toast(t("这一答未写完，补言已放回案上"));
 }

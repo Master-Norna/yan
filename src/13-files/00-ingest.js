@@ -46,7 +46,8 @@ async function addFiles(fileList) {
 // 读好的一件放上案：案上（pendingAttachments）此刻若已换成别段的草稿，就记进原来那段的草稿里，回去时还在
 function placeAttachment(key, file) {
   // 两批同时读（选取、拖入、卷宗置入）时，开头看到的数量与容量都可能已旧；落进目标草稿的这一刻再核一次。
-  const attachments = draftKey() === key ? pendingAttachments : draftRecord(key).attachments;
+  const tail = draftKey() === key ? null : tailDraft(key);
+  const attachments = draftKey() === key ? pendingAttachments : (tail ?? draftRecord(key)).attachments;
   if (!canPlaceAttachment(file.size, attachments)) {
     void deleteAttachments([file.id]);
     return false;
@@ -55,6 +56,10 @@ function placeAttachment(key, file) {
     pendingAttachments.push(file);
     // 随即记进草稿：一次拖进好几件，读着后面的时候页面若重画（restoreDraft 照草稿摆案），读好的几件不至于丢
     persistDraft();
+    return true;
+  }
+  if (tail) {
+    putTailDraft(key, { ...tail, attachments: [...tail.attachments, file] });
     return true;
   }
   const draft = draftRecord(key);

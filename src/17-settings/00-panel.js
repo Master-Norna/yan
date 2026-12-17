@@ -425,12 +425,17 @@ function bindGeneralSettings() {
         [
           ...attachmentIds(everyMessage(c)),
           ...draftRecord(c.id).attachments.map(file => file.id),
+          ...(tailDraft(c.id)?.attachments || []).map(file => file.id),
           ...(c.id === currentId ? pendingAttachments.map(file => file.id) : [])
         ]
       ])
     );
+    for (const c of store.conversations) dropTailDraft(c.id);
     store.conversations = [];
-    store.drafts = store.drafts?.[NEW_DRAFT_ID] ? { [NEW_DRAFT_ID]: store.drafts[NEW_DRAFT_ID] } : {};
+    const kept = store.drafts || {};
+    store.drafts = {};
+    if (kept[NEW_DRAFT_ID]) store.drafts[NEW_DRAFT_ID] = kept[NEW_DRAFT_ID];
+    if (kept[TAIL_DRAFT_PREFIX + NEW_DRAFT_ID]) store.drafts[TAIL_DRAFT_PREFIX + NEW_DRAFT_ID] = kept[TAIL_DRAFT_PREFIX + NEW_DRAFT_ID];
     scrollPositions.clear();
     currentId = null;
     pendingAttachments = [];
