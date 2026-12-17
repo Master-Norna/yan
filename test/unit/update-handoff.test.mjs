@@ -36,9 +36,6 @@ function load(t) {
   fs.writeFileSync(runtime, "测试中的 Node 副本");
   fs.writeFileSync(file, zip);
   fs.writeFileSync(file + ".sha256", digest);
-  fs.writeFileSync(stale, zip);
-  const past = new Date(Date.now() - 25 * 60 * 60 * 1000);
-  fs.utimesSync(stale, past, past);
   const res = Object.assign(new EventEmitter(), {
     writeHead(status) {
       this.status = status;
@@ -95,6 +92,9 @@ function load(t) {
     process: { platform: "win32", arch: "x64", execPath: runtime, pid: process.pid, exit: () => exits++ },
     setTimeout: callback => callback()
   })(name => mocks.get(name) || require(name), module, path.dirname(require.resolve("./update.js")));
+  fs.writeFileSync(stale, zip);
+  const past = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  fs.utimesSync(stale, past, past);
   const routes = module.exports.routes({
     version: "1.4.20",
     port: 0,
@@ -105,7 +105,6 @@ function load(t) {
   return {
     temp,
     res,
-    stale,
     hooks,
     busy: () => (working = "有对话正在作答，等答完再更新"),
     move: () => (root = path.join(base, "另一个存储")),
@@ -121,7 +120,8 @@ function load(t) {
 
 test("桥接启动时收掉过期的旧版下载包", async t => {
   const f = load(t);
-  assert.equal(fs.existsSync(f.stale), false);
+  const stale = path.join(path.dirname(f.temp), "存储", "更新", "yan-1.4.19-win-x64.zip");
+  assert.equal(fs.existsSync(stale), false);
 });
 
 test("更新查发布信息时有新的答开始，不启动执行器、不退出", async t => {
