@@ -22,6 +22,18 @@
   background: none;
   line-height: 1.65;
 }
+/* 取回旧续稿（#626 留下的无页签那一格）：有旧稿时在输入框前露一行字钮，取回即隐 */
+.composer-old-tail {
+  margin: 0 0 3px;
+  padding: 3px 7px;
+  border-radius: var(--radius-m);
+  color: var(--ink-3);
+  font-size: var(--fs-note);
+}
+.composer-old-tail:hover {
+  background: var(--paper-2);
+  color: var(--ink);
+}
 .composer-row {
   display: flex;
   align-items: center;

@@ -594,6 +594,7 @@ var YAN_EN = {
   "单个附件不超过 {0}": "Each attachment must be at most {0}",
   卷宗里已没有这件: "This file is no longer in Files",
   取回失败: "Failed to load",
+  取回旧续稿: "Restore earlier draft",
   "已置于原对话的案上：{0}": "Attached to the original chat: {0}",
   "已置于原对话的案上：{0} 件": "{0} {0|item|items} attached to the original chat",
   "置入失败：{0}": "Attach failed: {0}",

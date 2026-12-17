@@ -1,0 +1,163 @@
+// 续稿只认写下它的那个页签（#628）：复制标签页把 sessionStorage 连同身份一并带过来时要换号，两页同号会互相盖掉续稿；
+// 同一标签页刷新仍沿用原来的号，自己的续稿还在眼前；#626 留下的无页签旧续稿不自动填框，按需「取回旧续稿」搬成本页续稿
+import { connect, check, sleep, PAGE, DEBUG } from "./lib.mjs";
+const BASE = PAGE.replace(/\/$/, "");
+const post = (path, body) =>
+  fetch(BASE + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json());
+const now = new Date().toISOString();
+const conversation = {
+  id: "tail-1",
+  title: "续稿",
+  createdAt: now,
+  updatedAt: now,
+  profileId: "p1",
+  forks: [],
+  threads: [],
+  messages: [
+    { id: "tail-1-u", role: "user", content: "问一句", timestamp: now },
+    { id: "tail-1-a", role: "assistant", content: "答一句", status: "complete", timestamp: now, modelName: "假模型" }
+  ]
+};
+await post("/api/chats/save", { root: "", savedAt: Date.now(), conversation });
+const seed = `localStorage.setItem("yan-chat-v1", JSON.stringify({ version: 5, settings: { name: "测", theme: "light", inkMotion: "off", activeProfileId: "p1", autoTitle: false }, profiles: [{ id: "p1", source: "custom", name: "假模型", model: "fake", baseUrl: "http://127.0.0.1:8798/v1", apiKey: "k", temperature: .7, quota: "", usedTokens: 0, systemPrompt: "" }], conversations: [], library: [], drafts: {} })); true`;
+// 自己连一个页面 target（另开的标签页，不共用 connect 的那一页）
+async function openTarget(url) {
+  const target = await (await fetch(DEBUG + "/json/new?" + encodeURIComponent(url), { method: "PUT" })).json();
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise(r => (ws.onopen = r));
+  let seq = 0;
+  const pending = new Map();
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.id && pending.has(m.id)) {
+      const p = pending.get(m.id);
+      pending.delete(m.id);
+      m.error ? p.reject(Error(m.error.message)) : p.resolve(m.result);
+    }
+  };
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = ++seq;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  const evalJs = async expression => {
+    const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || "eval failed");
+    return r.result.value;
+  };
+  await send("Page.enable");
+  await send("Runtime.enable");
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1380, height: 900, deviceScaleFactor: 1, mobile: false });
+  return { id: target.id, send, evalJs, close: () => ws.close() };
+}
+const booted = e => e(`typeof document.querySelector("#openLibrary")?.onclick === "function"`).catch(() => false);
+async function until(fn, timeout = 20000) {
+  for (const t = Date.now(); Date.now() - t < timeout; await sleep(120)) {
+    const v = await fn().catch(() => false);
+    if (v) return v;
+  }
+  throw Error("timeout");
+}
+const { send, evalJs, waitFor, close } = await connect();
+await send("Page.navigate", { url: PAGE + "preview.html" });
+await sleep(500);
+await evalJs(seed);
+await send("Page.navigate", { url: PAGE });
+await waitFor(`!!document.querySelector('[data-conversation="tail-1"]')`, 8000);
+await evalJs(`document.querySelector('[data-conversation="tail-1"] .history-open').click(); true`);
+await waitFor(`!!document.querySelector("#chatInput") && !document.querySelector("#composerArea").classList.contains("hidden")`, 8000);
+// 这一页写一份共享草稿
+await evalJs(`(i => { i.value = "共享稿"; i.dispatchEvent(new Event("input")); })(document.querySelector("#chatInput")); true`);
+const tabA = await evalJs(`sessionStorage.getItem("yan-tab")`);
+check("the page keeps its tab number in sessionStorage", !!tabA);
+// 给这一页安一份自己的续稿（认这个页签的号），存盘后刷新
+await evalJs(
+  `(() => { __yanState().drafts["tail:" + ${JSON.stringify(tabA)} + ":tail-1"] = { text: "A 的续稿", attachments: [], quote: null, updatedAt: Date.now() }; __yanSave(); return true; })()`
+);
+const reopen = async (e, w) => {
+  // 刚发过 reload：等新文档把事件绑好（旧文档在换页那一下还答得出话），再点开对话
+  await until(() => e(`typeof document.querySelector("#openLibrary")?.onclick === "function"`), 15000);
+  await w(`!!document.querySelector('[data-conversation="tail-1"]')`, 8000);
+  await e(`document.querySelector('[data-conversation="tail-1"] .history-open').click(); true`);
+  await until(() => e(`!document.querySelector("#composerArea").classList.contains("hidden")`), 8000);
+  await sleep(300);
+};
+await send("Page.reload");
+await waitFor(`!!document.querySelector('[data-conversation="tail-1"]')`, 8000);
+await reopen(evalJs, waitFor);
+check(
+  "a same-tab reload keeps the same tab number and shows its own tail",
+  (await evalJs(`sessionStorage.getItem("yan-tab")`)) === tabA &&
+    (await evalJs(`document.querySelector("#chatInput").value`)) === "A 的续稿"
+);
+// 复制标签页：同一份 yan-tab 被带到新页，localStorage 同源共享，原页还活着
+const b = await openTarget(PAGE + "preview.html");
+await until(() => b.evalJs(`document.readyState === "complete"`));
+await b.evalJs(`sessionStorage.setItem("yan-tab", ${JSON.stringify(tabA)}); true`);
+await b.send("Page.navigate", { url: PAGE });
+await until(() => booted(b.evalJs));
+const tabB = await b.evalJs(`sessionStorage.getItem("yan-tab")`);
+check("a copied page inheriting the same sessionStorage number gets a new one", !!tabB && tabB !== tabA, `${tabA} → ${tabB}`);
+await reopen(b.evalJs, async (expr, ms) => until(() => b.evalJs(expr), ms));
+check(
+  "the copied page sees the shared draft, not the other tab's tail",
+  (await b.evalJs(`document.querySelector("#chatInput").value`)) === "共享稿"
+);
+await b.evalJs(`(i => { i.value += "，新页添一句"; i.dispatchEvent(new Event("input")); })(document.querySelector("#chatInput")); true`);
+await sleep(500);
+const afterB = await b.evalJs(
+  `({ shared: __yanState().drafts["tail-1"]?.text, tail: __yanState().drafts["tail:" + ${JSON.stringify(tabA)} + ":tail-1"]?.text })`
+);
+check(
+  "typing in the copied page writes the shared draft and leaves the other tab's tail alone",
+  afterB.shared === "共享稿，新页添一句" && afterB.tail === "A 的续稿",
+  JSON.stringify(afterB)
+);
+// #626 的无页签旧续稿：不自动填框，按需出现「取回旧续稿」，点了搬成本页的续稿
+await b.evalJs(
+  `(() => { __yanState().drafts["tail:tail-1"] = { text: "旧日的续稿", attachments: [], quote: { text: "旧引文", messageId: "" }, updatedAt: Date.now() }; __yanSave(); return true; })()`
+);
+await b.send("Page.reload");
+await reopen(b.evalJs, async (expr, ms) => until(() => b.evalJs(expr), ms));
+const takeVisible = `[...document.querySelectorAll("#composerArea [data-take-old-tail]")].some(el => !el.classList.contains("hidden"))`;
+check(
+  "the old untagged tail is not put into the box, and a restore entry appears",
+  (await b.evalJs(`document.querySelector("#chatInput").value`)) === "共享稿，新页添一句" && (await b.evalJs(takeVisible)) === true
+);
+await b.evalJs(`document.querySelector("#composerArea [data-take-old-tail]").click(); true`);
+await sleep(500);
+const afterTake = await b.evalJs(
+  `({ value: document.querySelector("#chatInput").value, quote: document.querySelector("#composerQuote").classList.contains("hidden") ? "" : document.querySelector("#composerQuote .composer-quote-text").textContent, old: __yanState().drafts["tail:tail-1"] === undefined, own: __yanState().drafts["tail:" + ${JSON.stringify(tabB)} + ":tail-1"]?.text, shared: __yanState().drafts["tail-1"]?.text, entry: ${takeVisible} })`
+);
+check(
+  "taking it moves the old tail to this tab's own slot, with its quote, leaving the shared draft be",
+  afterTake.value === "旧日的续稿" &&
+    afterTake.quote === "旧引文" &&
+    afterTake.old &&
+    afterTake.own === "旧日的续稿" &&
+    afterTake.shared === "共享稿，新页添一句" &&
+    afterTake.entry === false,
+  JSON.stringify(afterTake)
+);
+await b.evalJs(`__yanSave(); true`);
+await b.send("Page.reload");
+await reopen(b.evalJs, async (expr, ms) => until(() => b.evalJs(expr), ms));
+const afterReload = await b.evalJs(`({ value: document.querySelector("#chatInput").value, entry: ${takeVisible} })`);
+check(
+  "the taken tail is still there after a reload, and the restore entry is gone",
+  afterReload.value === "旧日的续稿" && afterReload.entry === false,
+  JSON.stringify(afterReload)
+);
+// 另开的这一页用完就关：/json 里新建的 page 排在最前，connect() 取的是第一个 page——不关的话后面的用例会接到这一页上，
+// 它还占着这个来源的浏览器存储（IndexedDB 连接开着，用例之间的 Storage.clearDataForOrigin 清不干净）
+await fetch(`${DEBUG}/json/close/${b.id}`).catch(() => {});
+for (let i = 0; i < 30; i++) {
+  const targets = await (await fetch(DEBUG + "/json")).json().catch(() => []);
+  if (!targets.some(t => t.id === b.id)) break;
+  await sleep(100);
+}
+b.close();
+await close();
+process.exit(0);

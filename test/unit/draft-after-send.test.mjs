@@ -88,29 +88,59 @@ test("keeps a locally typed unsent tail without overwriting the newer shared dra
   assert.equal(f.store.drafts[key].text, "other tab");
 });
 
-// 一份页面闭包与它的输入框：关页重开就是另起一份，只带上存下来的 store.drafts
-function draftContext() {
-  const input = { value: "", style: {} };
-  const f = load([
-    "draftKey",
-    "composerSnapshot",
-    "takeComposer",
-    "restoreDraft",
-    "syncMainDraftInput",
-    "persistDraft",
-    "attachmentKeepIds",
-    "tailDraft",
-    "store",
-    "useComposer: input => { const previous = document.querySelector; document.querySelector = () => input; renderAttachments = renderQuote = () => {}; return () => { document.querySelector = previous; }; }",
-    "open: id => { currentId = id; restoreDraft(); }",
-    "extras: () => ({ attachments: pendingAttachments, quote: pendingQuote })",
-    "putExtras: (attachments, quote) => { pendingAttachments = attachments; pendingQuote = quote; }",
-    "changeScope: () => { bootstrap.store = {}; }"
-  ]);
-  return { f, input };
+// 一个标签页的 sessionStorage 桩：同一份传给两次 load 就是同一个标签页
+function newSession() {
+  const map = new Map();
+  return {
+    getItem: key => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => void map.set(key, String(value)),
+    removeItem: key => void map.delete(key)
+  };
 }
-function composerFixture(t) {
-  const ctx = draftContext();
+// 一份同源共用的 localStorage 桩：两个页签（复制标签页、同源的两页）共用同一份
+function newStorage() {
+  const map = new Map();
+  return {
+    getItem: key => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => void map.set(key, String(value)),
+    removeItem: key => void map.delete(key)
+  };
+}
+// 一份页面闭包与它的输入框。session 是这一页所在标签页的 sessionStorage：传同一份即同一标签页刷新，不传即另开的页签。
+// storage 是 localStorage 的桩（默认永远读不到东西）；events 传了就会收到 pagehide / pageshow 的监听
+// 新闭包只带上存下来的 store.drafts（由用例塞进来）
+function draftContext(session = newSession(), { storage, events } = {}) {
+  const input = { value: "", style: {} };
+  const f = load(
+    [
+      "draftKey",
+      "composerSnapshot",
+      "takeComposer",
+      "restoreDraft",
+      "syncMainDraftInput",
+      "persistDraft",
+      "attachmentKeepIds",
+      "tailDraft",
+      "tailKey",
+      "TAIL_DRAFT_PREFIX",
+      "oldTailDraft",
+      "takeOldTail",
+      "TAB_ID",
+      "TAB_LIVE_KEY",
+      "PAGE_ID",
+      "store",
+      "useComposer: input => { const previous = document.querySelector; document.querySelector = () => input; renderAttachments = renderQuote = () => {}; return () => { document.querySelector = previous; }; }",
+      "open: id => { currentId = id; restoreDraft(); }",
+      "extras: () => ({ attachments: pendingAttachments, quote: pendingQuote })",
+      "putExtras: (attachments, quote) => { pendingAttachments = attachments; pendingQuote = quote; }",
+      "changeScope: () => { bootstrap.store = {}; }"
+    ],
+    { session, storage, events }
+  );
+  return { f, input, session };
+}
+function composerFixture(t, options = {}) {
+  const ctx = draftContext(newSession(), options);
   const { f, input } = ctx;
   const restore = f.useComposer(input);
   t.after(restore);
@@ -148,15 +178,15 @@ test("两段对话各自留住没寄出的稿，续改和寄出都不动别页�
   assert.equal(input.value, "B tail");
 });
 
-test("续稿与草稿同存 store.drafts：关页重开（新闭包只带配置里那份）后面上还是它", t => {
-  const { f, settle, restore } = composerFixture(t);
+test("续稿与草稿同存 store.drafts：同一标签页刷新后眼前仍是自己的续稿", t => {
+  const { f, settle, restore, session } = composerFixture(t);
   settle("A");
-  // 存在 store.drafts 的 tail:<键> 一格，与别页换过的那份草稿（键 A）各占一格
-  assert.equal(f.store.drafts["tail:A"].text, "A tail");
+  // 存在 store.drafts 的 tail:<页签>:<键> 一格（页签是本页刷新不变的身份），与别页换过的那份共享草稿（键 A）各占一格
+  assert.equal(f.store.drafts[f.tailKey("A")].text, "A tail");
   assert.equal(f.store.drafts.A.text, "other A");
   const persisted = JSON.parse(JSON.stringify(f.store.drafts));
   restore(); // 先撤下 document.querySelector 的替身，才能再载一份页面闭包
-  const fresh = draftContext();
+  const fresh = draftContext(session); // 同一个标签页刷新：同一份 sessionStorage、新闭包，只带配置里那份
   const restoreFresh = fresh.f.useComposer(fresh.input);
   try {
     fresh.f.store.drafts = persisted;
@@ -166,6 +196,54 @@ test("续稿与草稿同存 store.drafts：关页重开（新闭包只带配置�
   } finally {
     restoreFresh();
   }
+});
+
+test("另开的页签看到的是共享草稿；它再打一行只写共享草稿，不覆盖原页的续稿", t => {
+  const a = composerFixture(t);
+  a.settle("A"); // A 页签：寄出原文后补的 "A tail"；共享草稿被别页换成了 "other A"
+  const tailAt = a.f.tailKey("A");
+  const shared = a.f.store.drafts; // 同一份配置（store.drafts）
+  a.restore(); // 先撤下 document.querySelector 的替身，才能再载一份页面闭包
+  // B 页签：另开一个标签页（另一份 sessionStorage）、新闭包，只带配置里那份
+  const b = draftContext();
+  const restoreB = b.f.useComposer(b.input);
+  t.after(restoreB);
+  b.f.store.drafts = shared;
+  assert.notEqual(b.f.TAB_ID, a.f.TAB_ID);
+  b.f.open("A");
+  assert.equal(b.input.value, "other A", "B 页签看的是共享草稿，不是 A 页签的续稿");
+  assert.equal(b.f.tailDraft("A"), undefined, "A 页签的续稿不算 B 页签的");
+  b.input.value = "other A 再添一行";
+  b.f.persistDraft();
+  assert.equal(b.f.store.drafts.A.text, "other A 再添一行", "B 打的字写进共享草稿");
+  assert.equal(b.f.store.drafts[tailAt].text, "A tail", "A 页签的续稿一字未动");
+  restoreB();
+  // A 页签刷新（同一个标签页、同一份 sessionStorage）后眼前仍是自己的续稿，共享草稿是 B 改的那份
+  const fresh = draftContext(a.session);
+  const restoreFresh = fresh.f.useComposer(fresh.input);
+  t.after(restoreFresh);
+  fresh.f.store.drafts = shared;
+  fresh.f.open("A");
+  assert.equal(fresh.input.value, "A tail");
+  assert.equal(fresh.f.store.drafts.A.text, "other A 再添一行");
+});
+
+test("另开的页签寄出自己的共享草稿：原页的续稿留在盘上，不被一并清掉", t => {
+  const a = composerFixture(t);
+  a.settle("A");
+  const tailAt = a.f.tailKey("A");
+  const shared = a.f.store.drafts;
+  a.restore();
+  const b = draftContext();
+  const restoreB = b.f.useComposer(b.input);
+  t.after(restoreB);
+  b.f.store.drafts = shared;
+  b.f.open("A");
+  const sent = b.f.composerSnapshot(b.input);
+  assert.equal(sent.content, "other A", "B 页签寄出的是共享草稿");
+  b.f.takeComposer(b.input, "A", sent);
+  assert.equal(b.f.store.drafts.A, undefined, "共享草稿寄出后清掉");
+  assert.equal(b.f.store.drafts[tailAt].text, "A tail", "A 页签的续稿没被顺手删掉");
 });
 
 test("接入别的存储根（那份的草稿整个换进来）：旧的续稿随 store.drafts 一起去掉", t => {
@@ -253,4 +331,82 @@ test("别处删掉这段对话时，本页未寄出的稿也一并忘掉", () =>
   f.forgetConversation("A", 0);
   assert.equal(f.tailDraft("A"), undefined);
   assert.equal(f.store.drafts["tail:A"], undefined);
+});
+
+test("复制标签页把 sessionStorage 一并带过来：新页换号，不认也不改原页的续稿", t => {
+  const storage = newStorage();
+  const a = composerFixture(t, { storage });
+  a.settle("A");
+  const tailAt = a.f.tailKey("A");
+  assert.equal(storage.getItem(a.f.TAB_LIVE_KEY + a.f.TAB_ID), a.f.PAGE_ID, "活页在 localStorage 里登记着自己的号");
+  a.restore();
+  // 复制标签页：同一个 yan-tab 值被带到新页；localStorage 同源共享，原页还活着、登记还在
+  const copied = draftContext(a.session, { storage });
+  const restoreB = copied.f.useComposer(copied.input);
+  t.after(restoreB);
+  assert.notEqual(copied.f.TAB_ID, a.f.TAB_ID, "继承了同一身份的新页换了一个号");
+  assert.equal(storage.getItem(a.f.TAB_LIVE_KEY + a.f.TAB_ID), a.f.PAGE_ID, "原页的登记没被顶掉");
+  copied.f.store.drafts = a.f.store.drafts;
+  copied.f.open("A");
+  assert.equal(copied.input.value, "other A", "新页看的是共享草稿，不是原页的续稿");
+  assert.equal(copied.f.tailDraft("A"), undefined, "原页的续稿不算新页的");
+  copied.input.value = "other A 新页再添一行";
+  copied.f.persistDraft();
+  assert.equal(copied.f.store.drafts.A.text, "other A 新页再添一行");
+  assert.equal(copied.f.store.drafts[tailAt].text, "A tail", "原页的续稿一字未动");
+});
+
+test("同一标签页刷新时 pagehide 撤掉登记，新文档沿用原来的号、眼前还是自己的续稿", t => {
+  const storage = newStorage(),
+    events = [];
+  const a = composerFixture(t, { storage, events });
+  a.settle("A");
+  assert.equal(storage.getItem(a.f.TAB_LIVE_KEY + a.f.TAB_ID), a.f.PAGE_ID);
+  // 刷新即这一页卸载：浏览器派 pagehide，旧文档撤掉自己的登记
+  for (const [type, fn] of events) if (type === "pagehide") fn({ persisted: false });
+  assert.equal(storage.getItem(a.f.TAB_LIVE_KEY + a.f.TAB_ID), null, "撤了登记");
+  a.restore();
+  const fresh = draftContext(a.session, { storage });
+  const restoreFresh = fresh.f.useComposer(fresh.input);
+  t.after(restoreFresh);
+  assert.equal(fresh.f.TAB_ID, a.f.TAB_ID, "同一标签页刷新仍用原来的号");
+  assert.equal(storage.getItem(fresh.f.TAB_LIVE_KEY + fresh.f.TAB_ID), fresh.f.PAGE_ID, "新文档重新登记");
+  fresh.f.store.drafts = a.f.store.drafts;
+  fresh.f.open("A");
+  assert.equal(fresh.input.value, "A tail", "刷新后眼前仍是自己的续稿");
+});
+
+test("#626 的无页签旧续稿：不自动填框、不盖共享草稿，点了取回才搬成本页续稿、刷新仍在", t => {
+  const ctx = draftContext();
+  const { f, input } = ctx;
+  const restore = f.useComposer(input);
+  t.after(restore);
+  const oldAt = f.TAIL_DRAFT_PREFIX + "A";
+  f.store.drafts = {
+    A: { text: "shared", attachments: [], quote: null, updatedAt: 1 },
+    [oldAt]: { text: "old tail", attachments: [], quote: { text: "old quote" }, updatedAt: 2 }
+  };
+  f.open("A");
+  assert.equal(input.value, "shared", "旧续稿不自动塞进输入框");
+  assert.equal(f.oldTailDraft("A").text, "old tail");
+  assert.equal(f.store.drafts.A.text, "shared", "共享草稿没被动");
+  assert.equal(f.takeOldTail("A"), true);
+  assert.equal(input.value, "old tail", "取回后输入框换成旧稿");
+  assert.equal(f.extras().quote?.text, "old quote", "引文一并回");
+  assert.equal(f.tailDraft("A").text, "old tail", "搬成了本页签的续稿");
+  assert.equal(f.store.drafts[oldAt], undefined, "旧格删掉");
+  assert.equal(f.store.drafts.A.text, "shared", "共享草稿还在原处");
+  const persisted = JSON.parse(JSON.stringify(f.store.drafts));
+  restore();
+  const fresh = draftContext(ctx.session);
+  const restoreFresh = fresh.f.useComposer(fresh.input);
+  try {
+    fresh.f.store.drafts = persisted;
+    fresh.f.open("A");
+    assert.equal(fresh.input.value, "old tail", "取回后刷新仍在");
+    assert.equal(fresh.f.extras().quote?.text, "old quote");
+    assert.equal(fresh.f.oldTailDraft("A"), undefined, "旧格没了，取回入口也不再出现");
+  } finally {
+    restoreFresh();
+  }
 });

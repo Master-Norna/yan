@@ -131,6 +131,8 @@ function bindComposerEvents() {
       persistDraft();
       (currentConversation() ? $("#chatInput") : $("#welcomeInput")).focus();
     };
+  // 旧续稿（#626 那枚无页签的 tail:<键>）：按需在输入框前露一行，点了搬成本页签的续稿
+  for (const take of document.querySelectorAll("[data-take-old-tail]")) take.onclick = () => takeOldTail();
   $("#messages").addEventListener("click", event => {
     const block = event.target.closest(".user-quote");
     // 点的是引文里的画面：看图（图片查看器自己接），不回出处

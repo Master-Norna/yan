@@ -16,6 +16,15 @@ const required = createRequire(import.meta.url);
 const promptTools = readFileSync(required.resolve("../../prompts/tools.js"), "utf8");
 
 const noop = () => {};
+// 每个页面闭包一份内存 sessionStorage：传同一份给两次 load 即同一个标签页（刷新），各用各的则是另开的页签
+const memorySession = () => {
+  const map = new Map();
+  return {
+    getItem: key => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => void map.set(key, String(value)),
+    removeItem: key => void map.delete(key)
+  };
+};
 const media = () => ({ matches: false, addEventListener: noop, removeEventListener: noop });
 const element = () => ({
   classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
@@ -67,9 +76,16 @@ const stubs = {
 /**
  * 取出指定名字的函数（与顶层常量）。每次调用都是一份新的闭包，测试之间互不串状态
  * @param {string[]} names
+ * @param {{ session?: ReturnType<typeof memorySession>, storage?: object, events?: [string, Function][] }} [options]
+ *   session：这一趟的 sessionStorage（页签身份存在里面）；storage：localStorage 桩（默认是永远读不到东西的桩）；
+ *   events：给了就把 window.addEventListener 的监听记进去（[type, fn]），测 pagehide 之类用
  * @returns {Record<string, any>}
  */
-export function load(names) {
-  const factory = new Function(...Object.keys(stubs), `"use strict";\n${promptTools}\n${body}\nreturn { ${names.join(", ")} };`);
-  return factory(...Object.values(stubs));
+export function load(names, { session, storage, events } = {}) {
+  const win = events
+    ? { ...stubs.window, addEventListener: (type, fn) => void events.push([type, fn]), removeEventListener: noop }
+    : stubs.window;
+  const scope = { ...stubs, window: win, sessionStorage: session || memorySession(), localStorage: storage || stubs.localStorage };
+  const factory = new Function(...Object.keys(scope), `"use strict";\n${promptTools}\n${body}\nreturn { ${names.join(", ")} };`);
+  return factory(...Object.values(scope));
 }

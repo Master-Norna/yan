@@ -326,6 +326,43 @@ let pendingProfileId = "";
 let pendingQuote = null;
 // 这个页面的名号：总线认它回话（01-bridge.js），几个页面同开时租约认它是谁在作答（01-store/40-leases.js）
 const PAGE_ID = uid();
+// 这个页签的名号：同一标签页刷新、重新进入仍是它（记在 sessionStorage 里），另开的标签页各是各的。
+// 复制标签页、恢复会话会把 sessionStorage 连同名号一并带过来：启动时看 localStorage 里这个名号眼下是否已登记着另一活页
+// （yan-tab-live:<名号> → 那页的 PAGE_ID）——占着就换一个新号，两页同号会互相盖掉对方寄出后的续稿。
+// 页签离开时撤掉自己的登记（pagehide），刷新回来、从关闭的标签页里重新打开时于是还沿用原来的号。
+// 寄出后本页新打的续稿认它作主：别页写下的续稿不该成了这一页的草稿，这一页也不该把别页的续稿改掉（见 02-conversation.js）
+const TAB_LIVE_KEY = "yan-tab-live:";
+const TAB_ID = (() => {
+  try {
+    const saved = sessionStorage.getItem("yan-tab");
+    let occupied = false;
+    if (saved)
+      try {
+        const owner = localStorage.getItem(TAB_LIVE_KEY + saved);
+        occupied = !!owner && owner !== PAGE_ID;
+      } catch {}
+    const id = saved && !occupied ? saved : uid();
+    sessionStorage.setItem("yan-tab", id);
+    const claim = () => {
+      try {
+        localStorage.setItem(TAB_LIVE_KEY + id, PAGE_ID);
+      } catch {}
+    };
+    claim();
+    window.addEventListener("pagehide", () => {
+      try {
+        if (localStorage.getItem(TAB_LIVE_KEY + id) === PAGE_ID) localStorage.removeItem(TAB_LIVE_KEY + id);
+      } catch {}
+    });
+    // 从往返缓存里回来的仍是这一页：pagehide 时撤掉的登记重新挂上
+    window.addEventListener("pageshow", event => {
+      if (event.persisted) claim();
+    });
+    return id;
+  } catch {
+    return PAGE_ID;
+  }
+})();
 let suppressViz = false;
 let followBottom = true,
   autoScrolling = false;
