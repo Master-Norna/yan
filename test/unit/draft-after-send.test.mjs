@@ -97,9 +97,19 @@ function newSession() {
     removeItem: key => void map.delete(key)
   };
 }
+// 一份同源共用的 localStorage 桩：两个页签（复制标签页、同源的两页）共用同一份
+function newStorage() {
+  const map = new Map();
+  return {
+    getItem: key => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => void map.set(key, String(value)),
+    removeItem: key => void map.delete(key)
+  };
+}
 // 一份页面闭包与它的输入框。session 是这一页所在标签页的 sessionStorage：传同一份即同一标签页刷新，不传即另开的页签。
+// storage 是 localStorage 的桩（默认永远读不到东西）；events 传了就会收到 pagehide / pageshow 的监听
 // 新闭包只带上存下来的 store.drafts（由用例塞进来）
-function draftContext(session = newSession()) {
+function draftContext(session = newSession(), { storage, events } = {}) {
   const input = { value: "", style: {} };
   const f = load(
     [
@@ -112,7 +122,12 @@ function draftContext(session = newSession()) {
       "attachmentKeepIds",
       "tailDraft",
       "tailKey",
+      "TAIL_DRAFT_PREFIX",
+      "oldTailDraft",
+      "takeOldTail",
       "TAB_ID",
+      "TAB_LIVE_KEY",
+      "PAGE_ID",
       "store",
       "useComposer: input => { const previous = document.querySelector; document.querySelector = () => input; renderAttachments = renderQuote = () => {}; return () => { document.querySelector = previous; }; }",
       "open: id => { currentId = id; restoreDraft(); }",
@@ -120,12 +135,12 @@ function draftContext(session = newSession()) {
       "putExtras: (attachments, quote) => { pendingAttachments = attachments; pendingQuote = quote; }",
       "changeScope: () => { bootstrap.store = {}; }"
     ],
-    { session }
+    { session, storage, events }
   );
   return { f, input, session };
 }
-function composerFixture(t) {
-  const ctx = draftContext();
+function composerFixture(t, options = {}) {
+  const ctx = draftContext(newSession(), options);
   const { f, input } = ctx;
   const restore = f.useComposer(input);
   t.after(restore);
@@ -316,4 +331,82 @@ test("别处删掉这段对话时，本页未寄出的稿也一并忘掉", () =>
   f.forgetConversation("A", 0);
   assert.equal(f.tailDraft("A"), undefined);
   assert.equal(f.store.drafts["tail:A"], undefined);
+});
+
+test("复制标签页把 sessionStorage 一并带过来：新页换号，不认也不改原页的续稿", t => {
+  const storage = newStorage();
+  const a = composerFixture(t, { storage });
+  a.settle("A");
+  const tailAt = a.f.tailKey("A");
+  assert.equal(storage.getItem(a.f.TAB_LIVE_KEY + a.f.TAB_ID), a.f.PAGE_ID, "活页在 localStorage 里登记着自己的号");
+  a.restore();
+  // 复制标签页：同一个 yan-tab 值被带到新页；localStorage 同源共享，原页还活着、登记还在
+  const copied = draftContext(a.session, { storage });
+  const restoreB = copied.f.useComposer(copied.input);
+  t.after(restoreB);
+  assert.notEqual(copied.f.TAB_ID, a.f.TAB_ID, "继承了同一身份的新页换了一个号");
+  assert.equal(storage.getItem(a.f.TAB_LIVE_KEY + a.f.TAB_ID), a.f.PAGE_ID, "原页的登记没被顶掉");
+  copied.f.store.drafts = a.f.store.drafts;
+  copied.f.open("A");
+  assert.equal(copied.input.value, "other A", "新页看的是共享草稿，不是原页的续稿");
+  assert.equal(copied.f.tailDraft("A"), undefined, "原页的续稿不算新页的");
+  copied.input.value = "other A 新页再添一行";
+  copied.f.persistDraft();
+  assert.equal(copied.f.store.drafts.A.text, "other A 新页再添一行");
+  assert.equal(copied.f.store.drafts[tailAt].text, "A tail", "原页的续稿一字未动");
+});
+
+test("同一标签页刷新时 pagehide 撤掉登记，新文档沿用原来的号、眼前还是自己的续稿", t => {
+  const storage = newStorage(),
+    events = [];
+  const a = composerFixture(t, { storage, events });
+  a.settle("A");
+  assert.equal(storage.getItem(a.f.TAB_LIVE_KEY + a.f.TAB_ID), a.f.PAGE_ID);
+  // 刷新即这一页卸载：浏览器派 pagehide，旧文档撤掉自己的登记
+  for (const [type, fn] of events) if (type === "pagehide") fn({ persisted: false });
+  assert.equal(storage.getItem(a.f.TAB_LIVE_KEY + a.f.TAB_ID), null, "撤了登记");
+  a.restore();
+  const fresh = draftContext(a.session, { storage });
+  const restoreFresh = fresh.f.useComposer(fresh.input);
+  t.after(restoreFresh);
+  assert.equal(fresh.f.TAB_ID, a.f.TAB_ID, "同一标签页刷新仍用原来的号");
+  assert.equal(storage.getItem(fresh.f.TAB_LIVE_KEY + fresh.f.TAB_ID), fresh.f.PAGE_ID, "新文档重新登记");
+  fresh.f.store.drafts = a.f.store.drafts;
+  fresh.f.open("A");
+  assert.equal(fresh.input.value, "A tail", "刷新后眼前仍是自己的续稿");
+});
+
+test("#626 的无页签旧续稿：不自动填框、不盖共享草稿，点了取回才搬成本页续稿、刷新仍在", t => {
+  const ctx = draftContext();
+  const { f, input } = ctx;
+  const restore = f.useComposer(input);
+  t.after(restore);
+  const oldAt = f.TAIL_DRAFT_PREFIX + "A";
+  f.store.drafts = {
+    A: { text: "shared", attachments: [], quote: null, updatedAt: 1 },
+    [oldAt]: { text: "old tail", attachments: [], quote: { text: "old quote" }, updatedAt: 2 }
+  };
+  f.open("A");
+  assert.equal(input.value, "shared", "旧续稿不自动塞进输入框");
+  assert.equal(f.oldTailDraft("A").text, "old tail");
+  assert.equal(f.store.drafts.A.text, "shared", "共享草稿没被动");
+  assert.equal(f.takeOldTail("A"), true);
+  assert.equal(input.value, "old tail", "取回后输入框换成旧稿");
+  assert.equal(f.extras().quote?.text, "old quote", "引文一并回");
+  assert.equal(f.tailDraft("A").text, "old tail", "搬成了本页签的续稿");
+  assert.equal(f.store.drafts[oldAt], undefined, "旧格删掉");
+  assert.equal(f.store.drafts.A.text, "shared", "共享草稿还在原处");
+  const persisted = JSON.parse(JSON.stringify(f.store.drafts));
+  restore();
+  const fresh = draftContext(ctx.session);
+  const restoreFresh = fresh.f.useComposer(fresh.input);
+  try {
+    fresh.f.store.drafts = persisted;
+    fresh.f.open("A");
+    assert.equal(fresh.input.value, "old tail", "取回后刷新仍在");
+    assert.equal(fresh.f.extras().quote?.text, "old quote");
+    assert.equal(fresh.f.oldTailDraft("A"), undefined, "旧格没了，取回入口也不再出现");
+  } finally {
+    restoreFresh();
+  }
 });

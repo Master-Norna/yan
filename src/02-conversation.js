@@ -184,6 +184,37 @@ function dropTailDrafts(key) {
     }
   if (any) saveStoreSoon();
 }
+// #626 留下的旧续稿：键是 tail:<键>（没有页签，新的带页签是 tail:<页签>:<键>）。升级之后本页签读不到它——
+// 那头是往日的页签名号——也不该自动塞进输入框（会盖了正在打的字、或挡下别页的共享草稿），按需由「取回旧续稿」搬成本页签的续稿
+/** 这一键 #626 留下的无页签旧续稿（没有即 undefined） @param {string} key @returns {Draft | undefined} */
+function oldTailDraft(key) {
+  if (!key || key.includes(":")) return undefined;
+  const draft = store.drafts?.[TAIL_DRAFT_PREFIX + key];
+  return draft ? normalizeDraft(draft) : undefined;
+}
+/** 取回这一键的旧续稿：搬成本页签的续稿、删掉旧格；眼前正看着这一键时输入框也换成它 @param {string} [key] @returns {boolean} */
+function takeOldTail(key = draftKey()) {
+  const draft = oldTailDraft(key);
+  if (!draft) return false;
+  delete store.drafts[TAIL_DRAFT_PREFIX + key];
+  putTailDraft(key, draft);
+  if (key === draftKey()) {
+    applyDraftExtras(draft);
+    const input = currentConversation() ? $("#chatInput") : $("#welcomeInput");
+    if (input) {
+      input.value = draft.text;
+      grow(input);
+    }
+    markDraftSynced(input);
+  }
+  renderOldTail();
+  return true;
+}
+// 输入框前那一行「取回旧续稿」：有旧稿才出现（不自动填进框里，也不动共享草稿）
+function renderOldTail() {
+  const has = !!oldTailDraft(draftKey());
+  for (const el of document.querySelectorAll("[data-take-old-tail]")) el.classList.toggle("hidden", !has);
+}
 // 草稿的内容：话、案上的件、引文。与上一次对齐时一样，就是这一页没动过它
 /** @param {string} text @param {Array<{ id?: string, name?: string }>} attachments @param {{ text?: string }|null} [quote] */
 function draftSignature(text, attachments, quote) {
@@ -244,6 +275,7 @@ function syncMainDraftInput() {
   }
   if (JSON.stringify([pendingAttachments, pendingQuote]) !== JSON.stringify([draft.attachments, draft.quote])) applyDraftExtras(draft);
   markDraftSynced(input);
+  renderOldTail();
 }
 /** @param {Draft} draft */
 function applyDraftExtras(draft) {
@@ -264,6 +296,7 @@ function restoreDraft() {
   input.value = draft.text;
   grow(input);
   markDraftSynced(input);
+  renderOldTail();
 }
 function clearDraft(id = currentId) {
   store.drafts ||= {};
@@ -271,4 +304,5 @@ function clearDraft(id = currentId) {
   delete store.drafts[draftKey(id)];
   // 这一段里的旁注草稿一并清：键里带着对话 id
   for (const key of Object.keys(store.drafts)) if (key.startsWith(`${SIDE_DRAFT_PREFIX}${id}:`)) delete store.drafts[key];
+  renderOldTail();
 }
