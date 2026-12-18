@@ -74,10 +74,10 @@ def retry_wait(error, detail, attempt):
         if reset is not None:
             wait = max(0, reset - int(time.time())) + 1
     if wait is None:
-        # A 403 without either header is abuse detection rather than a spent
-        # budget: GitHub asks for minutes, so pace the retries to match.
+        # A 403 or 429 without either header is abuse detection rather than
+        # a spent budget: GitHub asks for minutes, so pace the retries to match.
         refused = re.sub(r"[\s_-]", "", detail.lower())
-        throttled = error.code == 403 and ("ratelimit" in refused or not refused)
+        throttled = error.code in (403, 429) and ("ratelimit" in refused or not refused)
         wait = min((SECONDARY_WAIT if throttled else 1) * 2 ** attempt, RETRY_WAIT_CAP)
     return wait if wait <= RETRY_WAIT_CAP else None
 
