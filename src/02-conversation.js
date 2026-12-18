@@ -257,6 +257,8 @@ function takeOldTail(key = draftKey()) {
     markDraftSynced(input);
   }
   renderOldTail();
+  // 取回的稿写进输入框不走 input 事件：发送印的「空 / 有稿」与禁用状态要在这里刷一回
+  renderSendButtons();
   return true;
 }
 // 输入框前那一行「取回旧续稿」：有旧稿才出现（不自动填进框里，也不动共享草稿）；备寄期间禁用，寄完恢复
@@ -304,6 +306,8 @@ function persistDraft() {
   if (tailDraft(key)) {
     putTailDraft(key, { text, attachments, quote: pendingQuote });
     markDraftSynced(input);
+    // 本页续稿清空后，这一键的无页签旧稿又变得可取：入口随之露出来
+    if (!tailDraft(key)) renderOldTail();
     return;
   }
   store.drafts ||= {};
