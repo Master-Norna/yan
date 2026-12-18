@@ -4,7 +4,7 @@
 // 「关于滚动条·3f9a2c1b0e.json」；标题改了文件跟着改名，删对话就删文件。配置不在这里，在存储根的 配置.json
 // 收了尾的一答，思绪与帮手的经过可另存在 行迹/<短码>/ 里，以 cold.key 引用；对话文件仍保存正文等其余字段（见 src/01-store/35-cold.js）
 "use strict";
-const { sendJson, jsonRoute, errorText, writeAtomic, parseJsonText, readJsonFile } = require("./http.js");
+const { sendJson, jsonRoute, errorText, writeAtomic, parseJsonText, readJsonFile, uniqueStamp } = require("./http.js");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -32,8 +32,26 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
       throw error;
     }
     const deleted = data?.deleted;
-    if (!deleted || typeof deleted !== "object" || Array.isArray(deleted)) throw Error("删除记录读不出来");
+    if (!deleted || typeof deleted !== "object" || Array.isArray(deleted))
+      throw Object.assign(Error("删除记录读不出来"), { corrupt: true });
     return deleted;
+  }
+  // 读目录时单独容错：语法或形状坏的删除记录另存为 .bad、让开原件，按空记录继续读对话。
+  // 删除类接口、保存与行迹仍走严格的 readTombstones——坏着就照旧抛错（fail-closed）。
+  function loadTombstones(home) {
+    try {
+      return readTombstones(home);
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && !error.corrupt) throw error;
+      const file = path.join(home, TOMBSTONE_FILE);
+      try {
+        fs.renameSync(file, `${file}.${uniqueStamp()}.bad`);
+      } catch (backup) {
+        debugWarn("删除记录读不出，另存 .bad 也没成", backup);
+      }
+      debugWarn("删除记录读不出，已另存为 .bad 并按空记录继续读目录", error);
+      return {};
+    }
   }
   function writeTombstones(home, deleted) {
     const cutoff = Date.now() - TOMBSTONE_DAYS * 86400000,
@@ -182,7 +200,7 @@ module.exports = function createChats({ chatsHome, route = jsonRoute, onDelete =
           const suffix = suffixOf(name);
           if (wanted.has(suffix)) counts.set(suffix, (counts.get(suffix) || 0) + 1);
         }
-      const deleted = readTombstones(home);
+      const deleted = loadTombstones(home);
       let skipped = 0;
       for (const name of names) {
         if (wanted) {
