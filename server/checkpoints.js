@@ -20,6 +20,8 @@ const { jsonRoute, errorText, writeAtomic, readJsonFile, fileHash } = require(".
 const { WORK_SKIP, INTENT_PATH, INTENT_LEGACY_PATH, physicalPath } = require("./work/paths.js");
 
 const KEY = /^[\w-]{1,80}~[\w-]{1,80}$/;
+// Windows / macOS 的文件系统默认不区分大小写，git 在这两处也默认 core.ignorecase=true：忽略规则同样不区分大小写。
+const IGNORE_CASE = process.platform === "win32" || process.platform === "darwin";
 
 // ---------- .gitignore：常用的那些写法（注释、! 取反、末尾 / 只管目录、带 / 的从所在目录算起、* ? ** [..]） ----------
 // Git 的通配按字节走；用 Latin-1 把 UTF-8 的每个字节映到一个正则字符，ASCII 不必转换。
@@ -107,7 +109,12 @@ function ignoreRule(line, base, legacyGlobstar = false) {
     } else if (ch === "\\" && i + 1 < text.length) body += text[++i].replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
     else body += ch.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   }
-  return { negate, dirOnly, base: globBytes(base), test: new RegExp(anchored ? `^${body}$` : `^(?:.*/)?${body}$`, "s") };
+  return {
+    negate,
+    dirOnly,
+    base: globBytes(base),
+    test: new RegExp(anchored ? `^${body}$` : `^(?:.*/)?${body}$`, IGNORE_CASE ? "is" : "s")
+  };
 }
 /** 这一层的 .gitignore 接在上层的规则后面；根上先读仓库自己的 .git/info/exclude（不随仓库走的那份，git 一样认） @param {string} abs @param {string} rel @param {any[]} rules @param {boolean} legacyGlobstar */
 function rulesFor(abs, rel, rules, legacyGlobstar) {
