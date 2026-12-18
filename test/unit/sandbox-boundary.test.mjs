@@ -215,6 +215,43 @@ test("here-string 正文里像用户目录、系统目录的路径不提前拦�
   assert.equal(screenAutoReview(command, { ...opts, workdir: root }), null);
 });
 
+test("单引号 here-string 直接管道送入 Set-Content / Out-File 的常见写法：正文留白，目标仍受检", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  const body = "@'\nimport x from \"../test/unit/harness.mjs\"\n'@";
+  for (const command of [
+    "$p = '.\\probe.mjs'; " + body + " | Set-Content -Path $p",
+    body + " | Set-Content report.mjs",
+    body + " | Set-Content ./report.mjs -Encoding UTF8",
+    body + " | Out-File ./report.mjs",
+    "@'\nsee C:/Windows/System32/x\n'@ | Set-Content -Path $p",
+    "@'\nsee C:/Windows/System32/x\n'@ | Out-File -FilePath ./note.txt -Encoding utf8",
+    body + " | Add-Content -Path ./report.mjs",
+    body + " | Set-Content -Encoding UTF8 -Path .\\report.mjs"
+  ])
+    assert.equal(screenCommand(command, root, opts), null, command);
+  for (const [command, why] of [
+    [body + " | Set-Content ../report.mjs", /上溯/],
+    [body + " | Set-Content C:\\Windows\\temp\\x.txt", /越出了工作目录/],
+    [body + " | Out-File ..\\report.mjs", /上溯/]
+  ])
+    assert.match(screenCommand(command, root, opts) || "", why, command);
+});
+
+test("解释器 -c / -e 后面的脚本正文当数据，不当路径", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  for (const command of [
+    'python -c "try:\\n  pass\\nexcept Exception as e:\\n  pass" | Set-Content .\\dump.py',
+    'python -c "try:\\n  pass\\nexcept Exception as e:\\n  pass" | Set-Content $p',
+    "python -c \"print('../x')\" | Set-Content ./o.txt",
+    "node -e \"console.log('..')\" > out.txt"
+  ])
+    assert.equal(screenCommand(command, root, opts), null, command);
+  // 普通命令的引号参数不是解释器正文，仍照旧受检
+  assert.match(screenCommand('Set-Content .\\a "see C:\\Windows\\temp\\x"', root, opts) || "", /越出了工作目录/);
+});
+
 test("许多 cmd 调用与引号：判引号里的重定向不按调用数乘引号数扫", () => {
   const root = "E:/Projects/Work Tree";
   const opts = { platform: "win32" };

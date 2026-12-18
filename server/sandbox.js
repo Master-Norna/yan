@@ -2757,17 +2757,55 @@ function cmdQuotedRedirect(scanned, calls) {
   }
   return false;
 }
-// 单引号 here-string 若只是直接送给 Set-Content，正文是数据：与只读来源同一层留白，
-// 此后按这份 text 判用户目录、系统目录、盘符相对与越界时都不把正文当作路径。
-// 只认解析器认出的、单独这一条字面管道；其他命令、可插值正文和解释器参数仍照原样审查。
+// 写文件的 PowerShell 命令：单引号 here-string 直接管道送给它时，左边那一段是数据。
+const LITERAL_SINK = /^(?:Set-Content|Out-File|Add-Content|sc|ac)$/i;
+// 单引号 here-string 若直接作管道左端送入 Set-Content / Out-File / Add-Content，正文是数据：
+// 与只读来源同一层留白，此后按这份 text 判用户目录、系统目录、盘符相对与越界时都不把正文当作路径。
+// 右端的参数写法不限（目标可以是变量或相对字面量，-Encoding 等参数顺序随意），目标本身仍留在 text 里受检；
+// 其他命令、可插值正文与不是直接送入写文件命令的管道仍照原样审查。
 function blankLiteralHereString(scanned, chars) {
   if (scanned.shell !== "powershell") return;
-  const start = scanned.source.search(/\S/);
-  if (start < 0 || !scanned.source.startsWith("@'", start)) return;
-  const end = scanned.quotes.get(start);
-  if (end === undefined) return;
-  if (!/^\s*\|\s*Set-Content\s+(?:-(?:Literal)?Path\s+)?\.([\\/])[a-z0-9_./\\-]+\s*$/i.test(scanned.source.slice(end))) return;
-  for (let i = start; i < end; i++) chars[i] = " ";
+  const source = scanned.source;
+  for (const [start, end] of scanned.quotes) {
+    if (!source.startsWith("@'", start)) continue;
+    const sink = /^\s*\|\s*(?:&\s*)?(?:[\w.-]+[\\/])?([A-Za-z][\w-]*)/.exec(source.slice(end));
+    if (!sink || !LITERAL_SINK.test(sink[1])) continue;
+    for (let i = start; i < end; i++) chars[i] = " ";
+  }
+}
+// 解释器 -c / -e 后面的参数是脚本正文，不是路径：静态筛查本就不追脚本内部（见 docs/sandbox.md），
+// 同一条指令里另有写入时，也不把正文里的 e:\n、../x 当成它的写路径。
+// PowerShell / sh 的 -c 与 cmd /c 仍照常审查；只认下列解释器自己的取码开关。
+/** @type {[RegExp, string[]][]} */
+const SCRIPT_CODE_FLAGS = [
+  [/^(?:py|python(?:\d+(?:\.\d+)*)?)$/i, ["-c"]],
+  [/^(?:node|nodejs)$/i, ["-e", "--eval", "-p", "--print"]],
+  [/^perl$/i, ["-e", "-E"]],
+  [/^ruby$/i, ["-e"]],
+  [/^php$/i, ["-r"]]
+];
+// 先用 call.name 粗筛一遍，免得为普通命令再走 shellWord
+const INTERPRETER_NAME = /^(?:py|python[\d.]*|node|nodejs|perl|ruby|php)(?:\.exe)?$/i;
+function blankInterpreterCode(scanned, calls, chars) {
+  for (const call of calls) {
+    if (call.scan || !INTERPRETER_NAME.test(call.name || "")) continue;
+    const scan = invocationWordScan(scanned, call),
+      name = shellWord(scan, call.nameStart, call.nameEnd)
+        .split(/[\\/]/)
+        .pop()
+        .replace(/\.exe$/i, ""),
+      flags = SCRIPT_CODE_FLAGS.find(([pattern]) => pattern.test(name))?.[1];
+    if (!flags) continue;
+    for (let i = 0; i < call.args.length; i++) {
+      const raw = scan.text.slice(call.args[i].start, call.args[i].end),
+        value = shellWord(scan, call.args[i].start, call.args[i].end),
+        glued = flags.find(flag => raw.startsWith(flag) && /^[="']/.test(raw.slice(flag.length)));
+      if (!flags.includes(value) && !glued) continue;
+      const code = glued ? call.args[i] : call.args[i + 1];
+      if (code) for (let j = code.start; j < code.end; j++) chars[j] = " ";
+      break;
+    }
+  }
 }
 // 同一份扫描同时给出写标记与路径文本；-o 的实际参数只拆一次，不因写动词表或参数引号而漏过。
 /** @param {ReturnType<typeof shellText>} scanned */
@@ -2868,6 +2906,7 @@ function scanWrites(scanned, strictWin = false) {
   if (!writing) return { writing, text: "" };
   const chars = stripReadSources(scanned).split("");
   blankLiteralHereString(scanned, chars);
+  blankInterpreterCode(scanned, calls, chars);
   for (const arg of toolReads) for (let i = arg.start; i < arg.end; i++) chars[i] = " ";
   // 内层紧贴式输出路径不占外层坐标：作为完整路径值返回，由调用方逐条做目录
   // 边界校验——拼回文本会被按空白截断，带空格的路径会只验到前半段
