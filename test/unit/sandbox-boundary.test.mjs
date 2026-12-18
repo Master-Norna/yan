@@ -139,6 +139,21 @@ test("引号里的大于号是文字，真正的重定向仍是写入", () => {
   assert.match(screenCommand('Write-Output "2 > 1" > "E:/Projects/report.txt"', root, opts), /越出了工作目录/);
 });
 
+test("重定向目标紧贴在 > 后时，.. 上溯照样拦；正常相对写不误伤", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  for (const command of [
+    "echo hi >..\\out\\t19.txt",
+    "echo hi >../out/t20.txt",
+    "cmd /c echo hi>..\\out\\t21.txt",
+    'cmd /c "echo hi>..\\out\\t22.txt"',
+    "echo hi > ..\\out\\t24.txt"
+  ])
+    assert.match(screenCommand(command, root, opts), /上溯/, command);
+  for (const command of ["echo hi >> out\\x.txt", "echo hi > out\\x.txt", "echo hi > ./sub/t27.txt", 'echo hi >"out\\x.txt"'])
+    assert.equal(screenCommand(command, root, opts), null, command);
+});
+
 test("cmd 收到的实参不含空白时不带引号，引号里的大于号仍是重定向", () => {
   const root = "E:/Projects/Work Tree";
   const opts = { platform: "win32" };
