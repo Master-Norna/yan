@@ -83,6 +83,8 @@ async function boot() {
   await hydrateStore();
   setupMarkdown();
   await syncConfigWithDisk();
+  // 关掉的页签留下的续稿（锁已放开、页签号已死去）收成旧续稿，给「取回旧续稿」入口
+  await adoptOrphanTails();
   await syncChatsWithDisk();
   // MCP 服务起得慢（起进程、握手）：先起着，头一问发出前会等它；环境备没备好也问一声，系统提示里要说
   void mcpReady();

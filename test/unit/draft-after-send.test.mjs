@@ -127,6 +127,7 @@ function draftContext(session = newSession(), { storage, events, locks } = {}) {
       "takeOldTail",
       "setPreparing: value => { sendPreparing = value; }",
       "claimTabId",
+      "adoptOrphanTails",
       "tabId: () => TAB_ID",
       "store",
       "useComposer: input => { const previous = document.querySelector; document.querySelector = () => input; renderAttachments = renderQuote = () => {}; return () => { document.querySelector = previous; }; }",
@@ -380,6 +381,86 @@ test("页面一结束锁自动放开（不靠离页事件）：刷新、重开�
   fresh.f.store.drafts = a.f.store.drafts;
   fresh.f.open("A");
   assert.equal(fresh.input.value, "A tail", "眼前仍是自己的续稿");
+});
+
+test("页签关掉后的孤儿续稿转成可取回的旧续稿：最新一格搬成 tail:<键>，不丢字", async t => {
+  const storage = newStorage(),
+    locks = newLocks();
+  const pageA = {};
+  const a = composerFixture(t, { storage, locks: locks.forPage(pageA) });
+  await a.f.claimTabId();
+  a.settle("A");
+  const deadAt = a.f.tailKey("A");
+  const shared = a.f.store.drafts;
+  // 同一对话键还有一格更早关掉的页签续稿：只搬最新的一格
+  shared["tail:deadOld:A"] = { text: "older orphan", attachments: [], quote: null, updatedAt: 1 };
+  shared[deadAt] = { ...shared[deadAt], updatedAt: 5 };
+  locks.end(pageA); // A 页关掉，锁放开
+  a.restore();
+  const pageB = {};
+  const b = draftContext(newSession(), { storage, locks: locks.forPage(pageB) });
+  const restoreB = b.f.useComposer(b.input);
+  t.after(restoreB);
+  await b.f.claimTabId();
+  b.f.store.drafts = shared;
+  assert.equal(await b.f.adoptOrphanTails(), 1, "只搬最新的一格");
+  assert.equal(shared[b.f.TAIL_DRAFT_PREFIX + "A"].text, "A tail", "最新那格成了旧续稿");
+  assert.equal(shared[deadAt], undefined, "死页签那格搬走了");
+  assert.equal(shared["tail:deadOld:A"].text, "older orphan", "更早的那格原样留着，不丢字");
+  b.f.open("A");
+  assert.equal(b.f.oldTailDraft("A").text, "A tail");
+  assert.equal(b.f.takeOldTail("A"), true);
+  assert.equal(b.input.value, "A tail", "关页后孤儿续稿能取回");
+});
+
+test("活页签的续稿不算孤儿：另一页不搬它，也不盖自己的", async t => {
+  const storage = newStorage(),
+    locks = newLocks();
+  const pageA = {};
+  const a = composerFixture(t, { storage, locks: locks.forPage(pageA) });
+  await a.f.claimTabId();
+  a.settle("A");
+  const tailAt = a.f.tailKey("A");
+  const shared = a.f.store.drafts;
+  a.restore();
+  const pageB = {};
+  const b = draftContext(newSession(), { storage, locks: locks.forPage(pageB) });
+  const restoreB = b.f.useComposer(b.input);
+  t.after(restoreB);
+  await b.f.claimTabId();
+  b.f.store.drafts = shared;
+  assert.equal(await b.f.adoptOrphanTails(), 0, "A 页还攥着锁，不算孤儿");
+  assert.equal(shared[tailAt].text, "A tail");
+  assert.equal(shared["tail:A"], undefined, "没有搬成旧续稿");
+  assert.equal(b.f.oldTailDraft("A"), undefined);
+});
+
+test("孤儿续稿不盖已有的旧续稿格；没有 Web Locks 时安全降级原样留着", async t => {
+  const locks = newLocks();
+  const deadAt = "tail:dead:A";
+  const shared = {
+    A: { text: "shared", attachments: [], quote: null, updatedAt: 1 },
+    [deadAt]: { text: "orphan", attachments: [], quote: null, updatedAt: 9 },
+    "tail:A": { text: "old tail", attachments: [], quote: null, updatedAt: 2 }
+  };
+  const fallback = draftContext();
+  const restoreFallback = fallback.f.useComposer(fallback.input);
+  try {
+    fallback.f.store.drafts = { [deadAt]: { text: "orphan", attachments: [], quote: null, updatedAt: 9 } };
+    assert.equal(await fallback.f.adoptOrphanTails(), 0, "没有 Web Locks 时不动");
+    assert.equal(fallback.f.store.drafts[deadAt].text, "orphan", "死格原样留着");
+  } finally {
+    restoreFallback();
+  }
+  const pageB = {};
+  const b = draftContext(newSession(), { locks: locks.forPage(pageB) });
+  const restoreB = b.f.useComposer(b.input);
+  t.after(restoreB);
+  await b.f.claimTabId();
+  b.f.store.drafts = shared;
+  assert.equal(await b.f.adoptOrphanTails(), 0, "已有旧续稿格就不搬");
+  assert.equal(shared["tail:A"].text, "old tail", "已有旧续稿格不被盖");
+  assert.equal(shared[deadAt].text, "orphan", "那格留着");
 });
 
 test("#626 的无页签旧续稿：不自动填框、不盖共享草稿，点了取回才搬成本页续稿、刷新仍在", t => {
