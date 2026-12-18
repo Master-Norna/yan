@@ -151,6 +151,43 @@ test("cmd 收到的实参不含空白时不带引号，引号里的大于号仍�
   assert.equal(screenCommand('cmd /c echo "x > C:\\Windows\\temp\\evil.txt"', root, opts), null);
 });
 
+test("壳执行的引号串按内层脚本再扫：目录外写入仍算写，字面文字不误报", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  for (const command of [
+    '$c = "echo hi > ..\\out\\t3.txt"; cmd /c $c',
+    '$c = "echo hi > E:\\OutsideDir\\evil.txt"; cmd /c $c',
+    'Start-Process cmd -ArgumentList "/c","echo hi > ..\\out\\t4.txt" -Wait',
+    'Start-Process cmd -ArgumentList "/c","echo hi > E:\\OutsideDir\\evil.txt" -Wait',
+    'Start-Process powershell -ArgumentList "-c","echo hi > ..\\out\\t13.txt" -Wait',
+    'cmd /c powershell -c "echo hi > ..\\out\\t5.txt"',
+    'cmd /c pwsh -c "echo hi > ..\\out\\t6.txt"',
+    '& "cmd" /c "echo hi > ..\\out\\t7.txt"',
+    '& "powershell" -c "echo hi > ..\\out\\t15.txt"',
+    'cmd /c "echo hi>..\\out\\t1.txt"',
+    'cmd /c "echo hi > ..\\out\\t2.txt"'
+  ])
+    assert.match(screenCommand(command, root, opts) || "", /上溯|越出了工作目录/, command);
+  for (const command of [
+    'Start-Process cmd -ArgumentList "/c","echo hi > C:\\Windows\\temp\\t4.txt" -Wait',
+    'cmd /c powershell -c "echo hi > C:\\Windows\\temp\\x.txt"',
+    '& "cmd" /c "echo hi > C:\\Windows\\temp\\t7.txt"',
+    '$c = "echo hi > C:\\Windows\\temp\\t3.txt"; cmd /c $c'
+  ]) {
+    assert.match(screenCommand(command, root, opts) || "", /越出了工作目录/, command);
+    assert.match(screenAutoReview(command, { ...opts, workdir: root }) || "", /系统目录/, command);
+    assert.match(screenLoose(command, opts) || "", /系统目录/, command);
+  }
+  // #627 的正面：这些引号里的大于号只是文字，不是重定向
+  for (const command of [
+    'Write-Output "a > C:\\Windows\\temp\\evil.txt"',
+    'cmd /c echo "x > C:\\Windows\\temp\\evil.txt"',
+    'cmd /c echo "x > ..\\out\\t16.txt"',
+    '$c = "echo hi > ..\\out\\t3.txt"; Write-Output $c'
+  ])
+    assert.equal(screenCommand(command, root, opts), null, command);
+});
+
 test("严档只按实际落点识别带盘符的相对写路径", () => {
   const root = "E:/Projects/Work Tree";
   const opts = { platform: "win32" };
