@@ -2839,7 +2839,7 @@ function scanWrites(scanned, strictWin = false) {
       break;
     }
   if (!redirect) redirect = cmdQuotedRedirect(scanned, calls);
-  if (strictWin && redirect) for (const { redirects } of boundaryStatements(scanned)) innerPaths.push(...redirects.filter(driveRelative));
+  if (strictWin && redirect) innerPaths.push(...redirectDriveRelative(scanned));
   const writing = DIRECT_FILE_MUTATION.test(scanned.syntax) || redirect || toolWrite || innerPaths.length > 0;
   if (!writing) return { writing, text: "" };
   const chars = stripReadSources(scanned).split("");
@@ -2879,6 +2879,30 @@ function screenWritePaths(writeText, workdir, win, prefix, scanned) {
 // 不走按空白切词的 absolutePathsIn——带空格的路径才不会被截成前半段
 function driveRelative(value) {
   return /^[a-z]:(?![\\/])/i.test(value);
+}
+// 盘符相对的重定向不只在顶层语句：括号、子表达式、脚本块与 cmd 的引号执行体里也会长出重定向，
+// boundaryStatements 只收顶层语句的 redirects，这里按扫描视图里引号外的 > 位置直接取后随词。
+function redirectDriveRelative(scanned) {
+  const { syntax, unquoted, quotes } = scanned,
+    paths = [];
+  for (let i = 0; i < syntax.length; i++) {
+    if (syntax[i] !== ">" || unquoted[i] !== ">" || syntax[i - 1] === "<" || syntax[i - 1] === ">") continue;
+    let p = i + 1;
+    if (syntax[p] === ">" || syntax[p] === "|") p++;
+    if (syntax[p] === "&") continue;
+    while (p < syntax.length && /[^\S\r\n]/.test(syntax[p])) p++;
+    let q = p;
+    while (q < syntax.length && !/[\s;&|()<>{}]/.test(syntax[q])) {
+      if (quotes.has(q)) q = Math.min(quotes.get(q), syntax.length - 1) + 1;
+      else if (syntax[q] === '"' || syntax[q] === "'") break;
+      else q++;
+    }
+    if (q > p) {
+      const value = shellWord(scanned, p, q);
+      if (driveRelative(value)) paths.push(value);
+    }
+  }
+  return paths;
 }
 
 function innerPathWhy(paths, workdir, win, prefix) {

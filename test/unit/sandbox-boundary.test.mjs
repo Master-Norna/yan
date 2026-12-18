@@ -159,6 +159,30 @@ test("严档只按实际落点识别带盘符的相对写路径", () => {
   assert.equal(screenCommand("Get-Content 'D:report.txt'", root, opts), null);
 });
 
+test("嵌套语句与 cmd 引号体里的盘符相对重定向也拦；只读与普通写法放行", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  for (const command of [
+    "(echo hi > D:x.txt)",
+    "$(echo hi > D:x.txt)",
+    "{ echo hi > D:x.txt }",
+    '"$(echo hi > D:x.txt)"',
+    'cmd /c "echo hi>D:x.txt"',
+    'cmd /c "echo hi > D:x.txt"',
+    "if (1) { echo hi > D:out.txt }",
+    "echo hi >>D:x.txt",
+    "echo hi 2>D:x.txt"
+  ])
+    assert.match(screenCommand(command, root, opts), /盘符相对路径/, command);
+  for (const command of [
+    "echo hi > ./ok.txt",
+    'cmd /c "echo hi>ok.txt"',
+    'cmd /c echo "x > D:x.txt"',
+    "echo hi > ./ok.txt; Get-Content D:out.txt"
+  ])
+    assert.equal(screenCommand(command, root, opts), null, command);
+});
+
 test("只把直接交给 Set-Content 的单引号 here-string 正文当作数据", () => {
   const root = "E:/Projects/Work Tree";
   const opts = { platform: "win32" };
