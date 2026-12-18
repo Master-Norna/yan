@@ -1925,6 +1925,14 @@ var YAN_EN = {
   网页不在可预览范围内: "The web page is outside the preview scope",
   "文件超过 8 MB，不予读取": "Files larger than 8 MB can't be opened",
   "二进制文件，不予读取": "Binary files can't be opened",
+  "{0} 已存在": "{0} already exists",
+  目标不是目录: "The target is not a folder",
+  不可将整个磁盘作为工作目录: "A whole drive can't be the working folder",
+  "工作目录必须是完整的绝对路径：{0}": "The working folder must be a full absolute path: {0}",
+  "工作目录必须是完整的绝对路径（须带盘符，如 D:\\项目）：{0}":
+    "The working folder must be a full absolute path (with a drive letter, e.g. D:\\Project): {0}",
+  "工作目录已不存在，请重新发送以重建，或另起对话":
+    "The working folder no longer exists. Send the message again to recreate it, or start a new chat.",
   "单个文件不超过 {0} MB": "Each file must be at most {0} MB",
   不能动卷宗根本身: "The Files root itself can't be changed",
   "卷宗里没有这一项：{0}": "No such item in Files: {0}",
