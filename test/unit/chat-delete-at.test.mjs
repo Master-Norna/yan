@@ -107,3 +107,41 @@ test("删除记录写不成时，正文与行迹都保留", async () => {
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("删除记录坏了时读目录照常返回，坏记录另存为 .bad 后自愈；删除类接口仍拒绝", async () => {
+  const fs = createRequire(import.meta.url)("node:fs");
+  const home = mkdtempSync(path.join(tmpdir(), "yan-tombstone-load-"));
+  const { routes, deleted } = createChats({ chatsHome: () => home });
+  const server = http.createServer((req, res) => routes[`POST ${new URL(req.url, "http://x").pathname}`](req, res)).listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  const post = (route, body) =>
+    fetch(`http://127.0.0.1:${server.address().port}${route}`, {
+      method: "POST",
+      body: JSON.stringify({ root: home, ...body })
+    }).then(r => r.json());
+  try {
+    await post("/api/chats/save", { savedAt: Date.now(), conversation: conversation("c1", "完好") });
+    for (const bad of ["{", JSON.stringify({ 言: "删除记录", deleted: [] })]) {
+      fs.writeFileSync(path.join(home, "删除记录.json"), bad);
+      assert.throws(() => deleted("c1"), undefined, "删除记录坏着时 deleted() 照旧抛错");
+      assert.match((await post("/api/chats/delete", { id: "c1" })).error, /对话未能删除/, "删除接口照旧拒绝");
+      const loaded = await post("/api/chats/load", {});
+      assert.equal(loaded.error, undefined, JSON.stringify(loaded));
+      assert.deepEqual(loaded.deleted, {}, "坏记录按空记录继续");
+      assert.deepEqual(
+        loaded.items.map(item => item.id),
+        ["c1"],
+        "完好的对话照常读出"
+      );
+      const backups = readdirSync(home).filter(name => /^删除记录\.json\..+\.bad$/.test(name));
+      assert.equal(backups.length, 1, "坏记录另存了一份 .bad");
+      assert.equal(fs.readFileSync(path.join(home, backups[0]), "utf8"), bad);
+      assert.equal(fs.existsSync(path.join(home, "删除记录.json")), false, "原件已让开，下一回不再卡在同一份坏记录上");
+      fs.rmSync(path.join(home, backups[0]));
+    }
+    assert.equal((await post("/api/chats/load", {})).error, undefined, "自愈后读目录照旧");
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    rmSync(home, { recursive: true, force: true });
+  }
+});

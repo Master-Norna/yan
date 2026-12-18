@@ -68,6 +68,54 @@ test("同轮因上下文溢出重发：上次失败流报的数不能当成重�
   assert.equal(assistant.usage, null);
 });
 
+test("撮要前文一次没成不挡溢出重发：compactHead 再试一次成功后一答只压一回", async () => {
+  const f = load(["keepInWindow"]),
+    signal = new AbortController().signal,
+    history = [
+      { role: "user", content: "问" },
+      { role: "assistant", content: "答" }
+    ],
+    profile = { id: "p", contextWindow: 1 };
+  let calls = 0;
+  const overrides = {
+    head: 1,
+    compactHead: async () => {
+      calls += 1;
+      if (calls === 1) return false;
+      history.splice(0, overrides.head, { role: "user", content: "前文摘要" }, { role: "assistant", content: "好" });
+      overrides.head = 2;
+      return true;
+    }
+  };
+  assert.equal(await f.keepInWindow(profile, history, signal, overrides, {}), false, "首次撮要没成，本次请求照原样发");
+  assert.equal(await f.keepInWindow(profile, history, signal, overrides, { overflow: true }), true, "接口回说放不下时再试一次应能成");
+  assert.equal(calls, 2);
+  assert.equal(await f.keepInWindow(profile, history, signal, overrides, { overflow: true }), false, "压过之后再调用不再重撮");
+  assert.equal(calls, 2);
+});
+
+test("compactHead 抛错也不计作压过：下次仍可再试", async () => {
+  const f = load(["keepInWindow"]),
+    signal = new AbortController().signal,
+    history = [
+      { role: "user", content: "问" },
+      { role: "assistant", content: "答" }
+    ],
+    profile = { id: "p", contextWindow: 1 };
+  let calls = 0;
+  const overrides = {
+    head: 1,
+    compactHead: async () => {
+      calls += 1;
+      if (calls === 1) throw Error("瞬时失败");
+      return true;
+    }
+  };
+  await assert.rejects(f.keepInWindow(profile, history, signal, overrides, {}), /瞬时失败/);
+  assert.equal(await f.keepInWindow(profile, history, signal, overrides, { overflow: true }), true);
+  assert.equal(calls, 2);
+});
+
 const image = { type: "image_url", image_url: { url: "data:image/png;base64,AAA" } };
 const imageCount = history => history.flatMap(m => (Array.isArray(m.content) ? m.content : [])).filter(p => p.type === "image_url").length;
 

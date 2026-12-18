@@ -36,6 +36,9 @@ export function newLocks() {
           if (held.has(name)) return Promise.resolve(callback(null));
           held.set(name, page);
           return Promise.resolve(callback({ name }));
+        },
+        query() {
+          return Promise.resolve({ held: [...held.keys()].map(name => ({ name })), pending: [] });
         }
       };
     },

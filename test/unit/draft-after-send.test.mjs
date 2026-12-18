@@ -127,6 +127,7 @@ function draftContext(session = newSession(), { storage, events, locks } = {}) {
       "takeOldTail",
       "setPreparing: value => { sendPreparing = value; }",
       "claimTabId",
+      "adoptOrphanTails",
       "tabId: () => TAB_ID",
       "store",
       "useComposer: input => { const previous = document.querySelector; document.querySelector = () => input; renderAttachments = renderQuote = () => {}; return () => { document.querySelector = previous; }; }",
@@ -382,6 +383,86 @@ test("页面一结束锁自动放开（不靠离页事件）：刷新、重开�
   assert.equal(fresh.input.value, "A tail", "眼前仍是自己的续稿");
 });
 
+test("页签关掉后的孤儿续稿转成可取回的旧续稿：最新一格搬成 tail:<键>，不丢字", async t => {
+  const storage = newStorage(),
+    locks = newLocks();
+  const pageA = {};
+  const a = composerFixture(t, { storage, locks: locks.forPage(pageA) });
+  await a.f.claimTabId();
+  a.settle("A");
+  const deadAt = a.f.tailKey("A");
+  const shared = a.f.store.drafts;
+  // 同一对话键还有一格更早关掉的页签续稿：只搬最新的一格
+  shared["tail:deadOld:A"] = { text: "older orphan", attachments: [], quote: null, updatedAt: 1 };
+  shared[deadAt] = { ...shared[deadAt], updatedAt: 5 };
+  locks.end(pageA); // A 页关掉，锁放开
+  a.restore();
+  const pageB = {};
+  const b = draftContext(newSession(), { storage, locks: locks.forPage(pageB) });
+  const restoreB = b.f.useComposer(b.input);
+  t.after(restoreB);
+  await b.f.claimTabId();
+  b.f.store.drafts = shared;
+  assert.equal(await b.f.adoptOrphanTails(), 1, "只搬最新的一格");
+  assert.equal(shared[b.f.TAIL_DRAFT_PREFIX + "A"].text, "A tail", "最新那格成了旧续稿");
+  assert.equal(shared[deadAt], undefined, "死页签那格搬走了");
+  assert.equal(shared["tail:deadOld:A"].text, "older orphan", "更早的那格原样留着，不丢字");
+  b.f.open("A");
+  assert.equal(b.f.oldTailDraft("A").text, "A tail");
+  assert.equal(b.f.takeOldTail("A"), true);
+  assert.equal(b.input.value, "A tail", "关页后孤儿续稿能取回");
+});
+
+test("活页签的续稿不算孤儿：另一页不搬它，也不盖自己的", async t => {
+  const storage = newStorage(),
+    locks = newLocks();
+  const pageA = {};
+  const a = composerFixture(t, { storage, locks: locks.forPage(pageA) });
+  await a.f.claimTabId();
+  a.settle("A");
+  const tailAt = a.f.tailKey("A");
+  const shared = a.f.store.drafts;
+  a.restore();
+  const pageB = {};
+  const b = draftContext(newSession(), { storage, locks: locks.forPage(pageB) });
+  const restoreB = b.f.useComposer(b.input);
+  t.after(restoreB);
+  await b.f.claimTabId();
+  b.f.store.drafts = shared;
+  assert.equal(await b.f.adoptOrphanTails(), 0, "A 页还攥着锁，不算孤儿");
+  assert.equal(shared[tailAt].text, "A tail");
+  assert.equal(shared["tail:A"], undefined, "没有搬成旧续稿");
+  assert.equal(b.f.oldTailDraft("A"), undefined);
+});
+
+test("孤儿续稿不盖已有的旧续稿格；没有 Web Locks 时安全降级原样留着", async t => {
+  const locks = newLocks();
+  const deadAt = "tail:dead:A";
+  const shared = {
+    A: { text: "shared", attachments: [], quote: null, updatedAt: 1 },
+    [deadAt]: { text: "orphan", attachments: [], quote: null, updatedAt: 9 },
+    "tail:A": { text: "old tail", attachments: [], quote: null, updatedAt: 2 }
+  };
+  const fallback = draftContext();
+  const restoreFallback = fallback.f.useComposer(fallback.input);
+  try {
+    fallback.f.store.drafts = { [deadAt]: { text: "orphan", attachments: [], quote: null, updatedAt: 9 } };
+    assert.equal(await fallback.f.adoptOrphanTails(), 0, "没有 Web Locks 时不动");
+    assert.equal(fallback.f.store.drafts[deadAt].text, "orphan", "死格原样留着");
+  } finally {
+    restoreFallback();
+  }
+  const pageB = {};
+  const b = draftContext(newSession(), { locks: locks.forPage(pageB) });
+  const restoreB = b.f.useComposer(b.input);
+  t.after(restoreB);
+  await b.f.claimTabId();
+  b.f.store.drafts = shared;
+  assert.equal(await b.f.adoptOrphanTails(), 0, "已有旧续稿格就不搬");
+  assert.equal(shared["tail:A"].text, "old tail", "已有旧续稿格不被盖");
+  assert.equal(shared[deadAt].text, "orphan", "那格留着");
+});
+
 test("#626 的无页签旧续稿：不自动填框、不盖共享草稿，点了取回才搬成本页续稿、刷新仍在", t => {
   const ctx = draftContext();
   const { f, input } = ctx;
@@ -434,6 +515,104 @@ test("本页签已有自己的续稿：旧续稿不露头、取不回来，也�
   assert.equal(f.takeOldTail("A"), false, "取不回来");
   assert.equal(f.tailDraft("A").text, "new tail", "新续稿没被旧稿盖掉");
   assert.equal(f.store.drafts[oldAt].text, "old tail", "旧格原样留着");
+});
+
+test("清空本页续稿后「取回旧续稿」入口随之露出来", t => {
+  const input = { value: "", style: {} };
+  const oldEl = {
+    hidden: true,
+    disabled: false,
+    classList: {
+      toggle(name, on) {
+        if (name === "hidden") oldEl.hidden = on;
+      }
+    }
+  };
+  const f = load([
+    "persistDraft",
+    "oldTailDraft",
+    "tailDraft",
+    "tailKey",
+    "TAIL_DRAFT_PREFIX",
+    "store",
+    "open: id => { currentId = id; restoreDraft(); }",
+    `setup: (input, oldEl) => {
+      bootstrap.store = { root: "test" };
+      store.conversations = [{ id: "A", messages: [], forks: [], threads: [] }];
+      store.drafts = {
+        A: { text: "shared", attachments: [], quote: null, updatedAt: 1 },
+        [TAIL_DRAFT_PREFIX + "A"]: { text: "old tail", attachments: [], quote: null, updatedAt: 2 },
+        [tailKey("A")]: { text: "new tail", attachments: [], quote: null, updatedAt: 3 }
+      };
+      pendingAttachments = []; pendingQuote = null;
+      const previousOne = document.querySelector, previousAll = document.querySelectorAll;
+      document.querySelector = selector => (selector === "#chatInput" ? input : null);
+      document.querySelectorAll = selector => (selector === "[data-take-old-tail]" ? [oldEl] : []);
+      renderAttachments = renderQuote = grow = () => {};
+      saveStoreSoon = () => {};
+      return { restore: () => { document.querySelector = previousOne; document.querySelectorAll = previousAll; } };
+    }`
+  ]);
+  const { restore } = f.setup(input, oldEl);
+  t.after(restore);
+  f.open("A");
+  assert.equal(oldEl.hidden, true, "本页有续稿时旧稿入口藏着");
+  input.value = "";
+  f.persistDraft();
+  assert.equal(f.tailDraft("A"), undefined, "本页续稿删空了");
+  assert.equal(f.oldTailDraft("A").text, "old tail");
+  assert.equal(oldEl.hidden, false, "入口随清空露出来");
+});
+
+test("取回旧续稿写完输入框后发送印也刷新（作答中从「止」回到「寄」）", t => {
+  const input = { value: "", style: {} };
+  const button = {
+    dataset: {},
+    innerHTML: "",
+    title: "",
+    disabled: false,
+    classList: {
+      toggled: {},
+      toggle(name, on) {
+        this.toggled[name] = !!on;
+      }
+    },
+    setAttribute() {}
+  };
+  const f = load([
+    "takeOldTail",
+    "oldTailDraft",
+    "tailDraft",
+    "tailKey",
+    "TAIL_DRAFT_PREFIX",
+    "store",
+    `setup: (input, button) => {
+      bootstrap.store = { root: "test" };
+      store.conversations = [{ id: "A", messages: [], forks: [], threads: [] }];
+      store.drafts = {
+        A: { text: "shared", attachments: [], quote: null, updatedAt: 1 },
+        [TAIL_DRAFT_PREFIX + "A"]: { text: "old tail", attachments: [], quote: null, updatedAt: 2 }
+      };
+      currentId = "A";
+      pendingAttachments = []; pendingQuote = null;
+      const previousOne = document.querySelector, previousAll = document.querySelectorAll;
+      document.querySelector = selector => (selector === "#chatInput" ? input : null);
+      document.querySelectorAll = selector => (selector === ".send-trigger" ? [button] : []);
+      renderAttachments = renderQuote = grow = () => {};
+      conversationRunning = () => true;
+      runningElsewhere = () => false;
+      crewRunning = () => false;
+      conversationDry = () => false;
+      return { restore: () => { document.querySelector = previousOne; document.querySelectorAll = previousAll; } };
+    }`
+  ]);
+  const { restore } = f.setup(input, button);
+  t.after(restore);
+  assert.equal(f.takeOldTail(), true);
+  assert.equal(input.value, "old tail");
+  assert.equal(button.dataset.glyph, "寄", "有稿了印从「止」回到「寄」");
+  assert.equal(button.classList.toggled["empty"], false, "不再是空态");
+  assert.equal(button.classList.toggled["stop-btn"], false);
 });
 
 test("备寄期间取不回旧续稿：旧稿不会被当成等待里新打的字剪掉开头", t => {

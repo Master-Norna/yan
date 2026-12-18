@@ -353,7 +353,6 @@ async function keepInWindow(profile, history, signal, overrides, { overflow = fa
   // 没有新的工具往来可压（只剩上一份笔记，或放不下的是前面的对话本身）：压前文
   if (!region.some(m => m.role === "tool")) {
     if (!overrides.compactHead || overrides.headCompacted) return false;
-    overrides.headCompacted = true;
     // 已在做事的答才记进行迹；还没开工的不为它起一条行迹，问句之上那道摘要分隔就是它的痕迹
     const mark = target?.steps?.length ? foldMark(target, { head: true }) : null;
     overrides.onFold?.(true);
@@ -362,6 +361,8 @@ async function keepInWindow(profile, history, signal, overrides, { overflow = fa
         dropFoldMark(target, mark);
         return false;
       }
+      // 成了才算压过：撮要因瞬时原因没成（超时、网络抖）不占这一回，接口随后回说放不下时还能再试
+      overrides.headCompacted = true;
       if (mark) mark.status = "done";
       invalidateRequestSize(overrides, 0);
       overrides.folds = (overrides.folds || 0) + 1;

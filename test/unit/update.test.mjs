@@ -5,13 +5,24 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
+import dns from "node:dns";
+import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
 
-const { selectRelease, releaseName, programDirOf, sweepInstallers, sweepOldPrograms, sweepPartialPackages, sweepOldPackages, downloadTo } =
-  createRequire(import.meta.url)("../../server/update.js");
+const {
+  selectRelease,
+  releaseName,
+  programDirOf,
+  sweepInstallers,
+  sweepOldPrograms,
+  sweepPartialPackages,
+  sweepOldPackages,
+  downloadTo,
+  routes
+} = createRequire(import.meta.url)("../../server/update.js");
 const { extractZip, swap, restore, retireBackup, stopLaunched, gone, waitStarted, portFree, waitPortFree } = createRequire(import.meta.url)(
   "../../server/update-runner.js"
 );
@@ -565,6 +576,128 @@ test("核验更新缓存期间取消：不返回缓存命中，也不再下载",
   }
 });
 
+// 更新走 Node 默认的全局 agent：server.js 在 Node 24 上用 setGlobalProxyFromEnv 换过 http/https.globalAgent，
+// 开系统代理时只有默认 agent 那条路会照代理出网。原先的 pinnedFetch 传 agent:false + 固定 lookup，
+// 新建的 Agent 没带 proxyEnv、直接连 GitHub，直连不通时就超时。
+function mockHttps(t, respond) {
+  const calls = [],
+    original = https.request;
+  https.request = (url, options, callback) => {
+    calls.push({ url: String(url?.href ?? url), options });
+    const request = { on() {}, once() {}, end() {}, destroy() {} };
+    queueMicrotask(() => {
+      const { status = 200, headers = {}, body = "" } = respond(url, options),
+        bytes = Buffer.isBuffer(body) ? body : Buffer.from(String(body)),
+        incoming = Readable.from(bytes.length ? [bytes] : []);
+      incoming.statusCode = status;
+      incoming.headers = headers;
+      incoming.rawHeaders = Object.entries(headers).flatMap(([name, value]) => [name, String(value)]);
+      callback(incoming);
+    });
+    return request;
+  };
+  t.after(() => {
+    https.request = original;
+  });
+  return calls;
+}
+function mockDns(t) {
+  const original = dns.promises.lookup;
+  dns.promises.lookup = async () => [{ address: "140.82.112.6", family: 4 }];
+  t.after(() => {
+    dns.promises.lookup = original;
+  });
+}
+function fakeResponse() {
+  const res = {
+    status: 0,
+    text: "",
+    headersSent: false,
+    writableEnded: false,
+    destroyed: false,
+    on() {},
+    once() {},
+    removeListener() {},
+    setHeader() {},
+    writeHead(code) {
+      res.status = code;
+      res.headersSent = true;
+    },
+    end(chunk) {
+      res.text = String(chunk || "");
+      res.writableEnded = true;
+    }
+  };
+  return res;
+}
+
+test("检查更新走默认全局 agent：不传 agent:false 与固定 lookup", async t => {
+  mockDns(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-update-check-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const latest = {
+    tag_name: "v1.10.0",
+    draft: false,
+    prerelease: false,
+    assets: [
+      {
+        name: "yan-1.10.0-win-x64.zip",
+        state: "uploaded",
+        browser_download_url: "https://github.com/yan-systems/yan/releases/download/v1.10.0/yan-1.10.0-win-x64.zip"
+      }
+    ]
+  };
+  const calls = mockHttps(t, () => ({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify(latest) }));
+  const res = fakeResponse();
+  await routes({ version: "1.9.9", port: 0, storeRoot: () => dir, busy: () => "" }).openRoutes["POST /api/update/check"](
+    Readable.from([Buffer.from("{}")]),
+    res
+  );
+  assert.equal(res.status, 200, res.text);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.github.com/repos/yan-systems/yan/releases/latest");
+  assert.equal(calls[0].options.agent, undefined, "用默认 globalAgent，才带得上 setGlobalProxyFromEnv 设的代理");
+  assert.equal(calls[0].options.lookup, undefined, "不把代理主机钉到 GitHub 的 IP 上");
+  assert.equal(calls[0].options.headers.Accept, "application/vnd.github+json");
+});
+
+test("下载更新只跟 GitHub 的主机：重定向逐跳复核，跳到表外不跟", async t => {
+  mockDns(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-update-hosts-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const zip = makeZip({ "package.json": '{"version":"1.10.0"}' }),
+    digest = createHash("sha256").update(zip).digest("hex"),
+    name = "yan-1.10.0-win-x64.zip",
+    url = "https://github.com/yan-systems/yan/releases/download/v1.10.0/" + name,
+    cdn = "https://release-assets.githubusercontent.com/github-production-release-asset/1/abc",
+    badName = "yan-1.10.1-win-x64.zip",
+    badUrl = "https://github.com/yan-systems/yan/releases/download/v1.10.1/" + badName,
+    badCdn = "https://evil.example/yan.zip";
+  const calls = mockHttps(t, target => {
+    if (target.href === url) return { status: 302, headers: { location: cdn } };
+    if (target.href === badUrl) return { status: 302, headers: { location: badCdn } };
+    return { status: 200, headers: { "content-length": String(zip.length) }, body: zip };
+  });
+  const file = path.join(dir, name),
+    download = await downloadTo(url, file, AbortSignal.timeout(5000), digest);
+  assert.equal(download.bytes, zip.length);
+  assert.deepEqual(fs.readFileSync(file), zip);
+  assert.deepEqual(
+    calls.map(call => call.url),
+    [url, cdn],
+    "github.com 的发布包重定向到 GitHub 的 CDN 照常跟"
+  );
+  for (const call of calls) {
+    assert.equal(call.options.agent, undefined);
+    assert.equal(call.options.lookup, undefined);
+  }
+  const badFile = path.join(dir, badName),
+    before = calls.length;
+  await assert.rejects(downloadTo(badUrl, badFile, AbortSignal.timeout(5000), digest), /不允许访问 evil\.example/);
+  assert.equal(calls.length, before + 1, "只发出 github.com 那一跳，不连表外主机");
+  assert.equal(fs.existsSync(badFile), false);
+});
+
 test("执行器目录只回收跑完的，运行中与别的临时文件不动", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-sweep-"));
   try {
@@ -627,6 +760,29 @@ test("旧程序目录只收名字对得上、版本比当前低的", () => {
     assert.equal(sweepOldPrograms(path.join(parent, "没有这个目录", "言"), "1.4.18"), 0);
   } finally {
     if (path.dirname(fs.realpathSync(base)) !== parent || !path.basename(base).startsWith("yan-old-sweep-")) throw Error("测试清理越界");
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// 更新那一趟若从不同大小写拼写启动（Windows 的 process.execPath 保留启动拼写），执行器写进凭据的 programDir 是小写那一种；
+// 之后从正常拼写启动，比对也得认作同一处，否则约 200 MB 的 .old-* 备份连同凭据永远留着
+test("旧程序目录凭据里的程序路径大小写不同也认作同一处", { skip: process.platform !== "win32" && "大小写不敏感只在 Windows 上" }, () => {
+  const parent = fs.realpathSync(os.tmpdir()),
+    base = fs.mkdtempSync(path.join(parent, "yan-old-case-"));
+  try {
+    const program = path.join(base, "Yan"),
+      older = path.join(base, "Yan.old-1765000000000");
+    for (const dir of [program, older]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: dir === program ? "1.4.18" : "1.4.17" }));
+    }
+    const marker = `${older}.yan-retired`;
+    fs.writeFileSync(marker, JSON.stringify({ programDir: path.join(base, "yan"), version: "1.4.17" }));
+    assert.equal(sweepOldPrograms(program, "1.4.18"), 1);
+    assert.equal(fs.existsSync(older), false);
+    assert.equal(fs.existsSync(marker), false);
+  } finally {
+    if (path.dirname(fs.realpathSync(base)) !== parent || !path.basename(base).startsWith("yan-old-case-")) throw Error("测试清理越界");
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
@@ -722,10 +878,16 @@ test("更新目录里下了一半的残件：放过一天以上的收掉，新�
     const stale = [
         "yan-1.10.0-win-x64.zip.part-42-abc123-deadbe",
         "yan-1.10.0-mac-arm64.zip.part-42-abc123-i",
-        "yan-1.10.1-mac-arm64.zip.part-42-abc123-"
+        "yan-1.10.1-mac-arm64.zip.part-42-abc123-",
+        "yan-1.10.0-win-x64.zip.sha256.part-42"
       ],
-      fresh = "yan-1.11.0-win-x64.zip.part-43-def456-cafeba",
-      unrelated = ["yan-1.9.0-win-x64.zip", "手工备份.part-notes", "yan-1.10.0-win-x64.zip.part-42-abc123-backups"],
+      fresh = ["yan-1.11.0-win-x64.zip.part-43-def456-cafeba", "yan-1.11.0-win-x64.zip.sha256.part-43"],
+      unrelated = [
+        "yan-1.9.0-win-x64.zip",
+        "手工备份.part-notes",
+        "yan-1.10.0-win-x64.zip.part-42-abc123-backups",
+        "yan-1.10.0-win-x64.zip.sha256.part-abc"
+      ],
       dirName = "yan-1.10.0-win-x64.zip.part-42-abc123-abcdef",
       now = Date.now(),
       oldTime = new Date(now - 2 * 24 * 60 * 60 * 1000);
@@ -734,14 +896,14 @@ test("更新目录里下了一半的残件：放过一天以上的收掉，新�
       fs.writeFileSync(file, "x");
       fs.utimesSync(file, oldTime, oldTime);
     }
-    fs.writeFileSync(path.join(dir, fresh), "x");
+    for (const name of fresh) fs.writeFileSync(path.join(dir, name), "x");
     fs.mkdirSync(path.join(dir, dirName));
     fs.utimesSync(path.join(dir, dirName), oldTime, oldTime);
     // 目录读不出来时照旧返回 0，不抛
     assert.equal(sweepPartialPackages(path.join(dir, "没有这一层"), now), 0);
     assert.equal(sweepPartialPackages(dir, now), stale.length);
     for (const name of stale) assert.equal(fs.existsSync(path.join(dir, name)), false, name);
-    for (const name of [fresh, ...unrelated, dirName]) assert.equal(fs.existsSync(path.join(dir, name)), true, name);
+    for (const name of [...fresh, ...unrelated, dirName]) assert.equal(fs.existsSync(path.join(dir, name)), true, name);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

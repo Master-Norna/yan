@@ -8,6 +8,19 @@ const path = require("node:path");
 const { jsonRoute, writeAtomic, parseJsonText, errorText, uniqueStamp } = require("./http.js");
 
 const KINDS = ["main", "helper", "side", "review", "image"];
+const plainObject = (/** @type {any} */ value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+// 日用量归一：每天须是普通对象，各类记数须是有限数值；形状不对一律当坏文件，免得赋值抛错或数组属性静默丢掉。
+function cleanDays(/** @type {any} */ value) {
+  if (value === undefined) return {};
+  if (!plainObject(value)) return null;
+  const entries = [];
+  for (const [day, row] of Object.entries(value)) {
+    if (!plainObject(row)) return null;
+    for (const amount of Object.values(row)) if (typeof amount !== "number" || !Number.isFinite(amount)) return null;
+    entries.push([day, Object.fromEntries(Object.entries(row))]);
+  }
+  return Object.fromEntries(entries);
+}
 
 /** @param {{ file: () => string, route?: typeof jsonRoute }} options */
 module.exports = function createUsage({ file, route = jsonRoute }) {
@@ -22,11 +35,11 @@ module.exports = function createUsage({ file, route = jsonRoute }) {
       return { days: {}, batches: [] };
     }
     try {
-      const saved = parseJsonText(bytes) || {};
-      return {
-        days: saved.days && typeof saved.days === "object" ? saved.days : {},
-        batches: Array.isArray(saved.batches) ? saved.batches : []
-      };
+      const saved = parseJsonText(bytes);
+      if (!plainObject(saved)) throw SyntaxError("用量形状不对");
+      const days = cleanDays(saved.days);
+      if (!days || (saved.batches !== undefined && !Array.isArray(saved.batches))) throw SyntaxError("用量形状不对");
+      return { days, batches: Array.isArray(saved.batches) ? saved.batches : [] };
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
       return { days: {}, batches: [], corrupt: bytes };
