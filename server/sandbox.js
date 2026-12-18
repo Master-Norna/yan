@@ -2757,6 +2757,208 @@ function cmdQuotedRedirect(scanned, calls) {
   }
   return false;
 }
+// 被别的壳执行的脚本文本：cmd /c 的命令串、powershell / pwsh -c 的脚本、Start-Process 启动壳时的
+// -ArgumentList，以及先赋字面量再交给壳的 $var。到那层壳手里，这些引号串是另一条新命令行——
+// 按内层 Shell 重新扫一层（见 innerShellScripts），其中的写与重定向由 scanWrites 并回外层。
+// PowerShell 数组参数（Start-Process -ArgumentList "/c","echo …"）：按引号与逗号拆成各项。
+// 原文取自扫描文本，引号里的逗号不拆；单引号内 '' 是一个单引号，双引号内反引号转义下一个字符。
+function psArrayItems(raw) {
+  const items = [];
+  for (let i = 0; i < raw.length; ) {
+    const ch = raw[i];
+    if (/[\s]/.test(ch) || ch === ",") {
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      let value = "";
+      i++;
+      while (i < raw.length) {
+        if (raw[i] === ch) {
+          if (ch === "'" && raw[i + 1] === "'") {
+            value += "'";
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        if (ch === '"' && raw[i] === "`" && i + 1 < raw.length) {
+          value += raw[i + 1];
+          i += 2;
+          continue;
+        }
+        value += raw[i++];
+      }
+      items.push(value);
+      continue;
+    }
+    let word = "";
+    while (i < raw.length && !/[\s,]/.test(raw[i])) word += raw[i++];
+    if (word) items.push(word);
+  }
+  return items;
+}
+// 这一层里赋过字符串字面量的变量：$c = "…" / $c = '…'。双引号里有插值或转义的不知道值，不算。
+function literalVars(scanned) {
+  const vars = new Map();
+  for (const match of scanned.text.matchAll(/\$(?:\{([\w:]+)\}|([\w:]+))[^\S\r\n]*=[^\S\r\n]*/g)) {
+    const at = match.index;
+    if (scanned.syntax[at] !== "$" || scanned.unquoted[at] !== "$") continue;
+    const qAt = at + match[0].length,
+      quote = scanned.text[qAt],
+      close = quote === '"' || quote === "'" ? scanned.quotes.get(qAt) : undefined;
+    if (close === undefined) continue;
+    const raw = scanned.text.slice(qAt + 1, close);
+    if (quote === '"' && /[$`]/.test(raw)) continue;
+    const key = (match[1] || match[2]).toLowerCase(),
+      list = vars.get(key) || [];
+    list.push({ at, value: raw });
+    vars.set(key, list);
+  }
+  return vars;
+}
+// Start-Process 的 ArgumentList 原文（它启动的壳随后要执行的那串参数）。认 -ArgumentList / 缩写与位置参数；
+// PowerShell 的数组项可能挤在一个词里（"/c","echo …"），也可能逗号后带空格拆成几个词，一并收齐。
+function startProcessArgumentRaw(scan, call) {
+  const pieces = (from, first) => {
+    const parts = [];
+    if (first !== undefined) parts.push(first);
+    else if (call.args[from]) parts.push(scan.text.slice(call.args[from].start, call.args[from].end));
+    else return null;
+    for (let i = from + 1; i < call.args.length; i++) {
+      const raw = scan.text.slice(call.args[i].start, call.args[i].end);
+      if (/^--?[A-Za-z]/.test(raw)) break;
+      parts.push(raw);
+    }
+    return parts.join(" ");
+  };
+  let positional = 0;
+  for (let i = 0; i < call.args.length; i++) {
+    const value = call.args[i].value;
+    if (!value) continue;
+    const bound = /^-([A-Za-z][A-Za-z0-9]*):([\s\S]*)$/s.exec(value);
+    if (bound) {
+      if (startProcessParam(bound[1])?.name === "argumentlist") return pieces(i, bound[2]);
+      continue;
+    }
+    const flag = /^-([A-Za-z][A-Za-z0-9]*)$/.exec(value);
+    if (flag) {
+      const param = startProcessParam(flag[1]);
+      if (!param) continue;
+      if (param.name === "argumentlist") return pieces(i + 1);
+      if (param.value) {
+        i++;
+        if (param.name === "filepath") positional = Math.max(positional, 1);
+      }
+      continue;
+    }
+    if (value.startsWith("/")) continue;
+    // 位置参数：第 0 位 FilePath、第 1 位 ArgumentList，再往后判不准
+    if (positional === 0) positional = 1;
+    else if (positional === 1) return pieces(i);
+    else positional++;
+  }
+  return null;
+}
+const PS_COMMAND_ARG = /^[-/](?:command|comman|comma|comm|com|co|c)$/i;
+// 内层脚本不按原文预筛：引号拼接与转义能把写动词、-o 藏出字面匹配，经 $var 与 Start-Process 转交的
+// 工具输出参数（cmake -B、pip --target 之类）也只在内层解析里认得。重扫后同一脚本由 seen 去重。
+// 这一层扫描里确实交给别的壳执行的脚本文本（普通引号参数不算）：
+//   cmd /c "整段命令"  → 剥外层引号按 cmd 重扫；cmd /c echo "x > …" → 原样取 /c 后的命令串（保留内部引号）
+//   powershell / pwsh -c "脚本" → 取 -c / -Command 后的脚本
+//   Start-Process cmd|powershell -ArgumentList … → 目标壳与参数按数组项拼成脚本
+//   脚本位置是个 $var → 用这一层先赋的字符串字面量
+function innerShellScripts(scanned, calls) {
+  const scripts = [],
+    seen = new Set(),
+    varCache = new WeakMap();
+  const add = (script, shell) => {
+    const text = String(script || "").trim();
+    if (!text) return;
+    const key = `${shell}\u0000${text}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    scripts.push({ script: text, shell });
+  };
+  const literalOf = (scan, value, at) => {
+    const match = /^\$(?:\{([\w:]+)\}|([\w:]+))$/.exec(String(value || "").trim());
+    if (!match) return null;
+    let vars = varCache.get(scan);
+    if (!vars) varCache.set(scan, (vars = literalVars(scan)));
+    let found = null;
+    for (const item of vars.get((match[1] || match[2]).toLowerCase()) || []) if (item.at < at) found = item;
+    return found ? found.value : null;
+  };
+  for (const call of calls) {
+    if (!/^(?:cmd|powershell|pwsh|start-process|saps|start)$/i.test(call.name || "")) continue;
+    const scan = invocationWordScan(scanned, call),
+      name = shellWord(scan, call.nameStart, call.nameEnd)
+        .split(/[\\/]/)
+        .pop()
+        .replace(/\.exe$/i, ""),
+      args = call.args;
+    if (/^cmd$/i.test(name)) {
+      const at = args.findIndex(arg => /^[-/][ck]$/i.test(arg.value));
+      const first = at < 0 ? null : args[at + 1];
+      if (!first) continue;
+      const raw = scan.text.slice(first.start, first.end),
+        close = scan.quotes.get(first.start);
+      if ((raw[0] === '"' || raw[0] === "'") && close === first.end - 1 && args.length === at + 2)
+        // 整条命令就是一个引号串：cmd /c "echo hi > …"、& "cmd" /c "echo hi > …"
+        add(shellWord(scan, first.start, first.end), "cmd");
+      else {
+        const rest = scan.text.slice(first.start, call.argEnd ?? scan.text.length);
+        add(literalOf(scan, rest, first.start) ?? rest, "cmd");
+      }
+      continue;
+    }
+    if (/^(?:powershell|pwsh)$/i.test(name)) {
+      const at = args.findIndex(arg => PS_COMMAND_ARG.test(arg.value));
+      if (at < 0) continue;
+      const script = args
+        .slice(at + 1)
+        .map(arg => shellWord(scan, arg.start, arg.end))
+        .join(" ");
+      add(literalOf(scan, script, args[at].start) ?? script, "powershell");
+      continue;
+    }
+    if (/^(?:start-process|saps)$/i.test(name) || (/^start$/i.test(name) && call.shell === "powershell")) {
+      const launched = startProcessTarget(call);
+      if (!launched) continue;
+      const target = launched
+        .split(/[\\/]/)
+        .pop()
+        .replace(/\.exe$/i, "")
+        .toLowerCase();
+      if (target !== "cmd" && target !== "powershell" && target !== "pwsh") continue;
+      const raw = startProcessArgumentRaw(scan, call),
+        items = raw ? psArrayItems(raw) : [];
+      if (!items.length) continue;
+      const shell = target === "cmd" ? "cmd" : "powershell";
+      let script = "";
+      if (shell === "cmd") {
+        const inline = /^[-/][ck]\s+([\s\S]*)$/i.exec(items[0]);
+        if (inline) script = [inline[1], ...items.slice(1)].join(" ");
+        else if (/^[-/][ck]$/i.test(items[0])) script = items.slice(1).join(" ");
+        else continue; // 没有 /c 或 /k，cmd 不会去执行后面的命令串
+      } else {
+        let rest = null;
+        for (let i = 0; i < items.length; i++) {
+          const inline = /^[-/](?:command|comman|comma|comm|com|co|c)\s+([\s\S]*)$/i.exec(items[i]);
+          if (inline) rest = [inline[1], ...items.slice(i + 1)];
+          else if (PS_COMMAND_ARG.test(items[i])) rest = items.slice(i + 1);
+          else if (!/^[-/]/.test(items[i])) rest = items.slice(i);
+          if (rest) break;
+        }
+        if (!rest) continue;
+        script = rest.join(" ");
+      }
+      add(literalOf(scan, script, call.nameStart) ?? script, shell);
+    }
+  }
+  return scripts;
+}
 // 写文件的 PowerShell 命令：单引号 here-string 直接管道送给它时，左边那一段是数据。
 const LITERAL_SINK = /^(?:Set-Content|Out-File|Add-Content|sc|ac)$/i;
 // 单引号 here-string 若直接作管道左端送入 Set-Content / Out-File / Add-Content，正文是数据：
@@ -2809,7 +3011,7 @@ function blankInterpreterCode(scanned, calls, chars) {
 }
 // 同一份扫描同时给出写标记与路径文本；-o 的实际参数只拆一次，不因写动词表或参数引号而漏过。
 /** @param {ReturnType<typeof shellText>} scanned */
-function scanWrites(scanned, strictWin = false) {
+function scanWrites(scanned, strictWin = false, depth = 0) {
   const innerPaths = [];
   // 枚举是线性的，不做原文预筛：引号拼接与转义能把 g'c'c、-''o 藏出字面匹配
   const calls = commandInvocations(scanned);
@@ -2902,7 +3104,18 @@ function scanWrites(scanned, strictWin = false) {
     }
   if (!redirect) redirect = cmdQuotedRedirect(scanned, calls);
   if (strictWin && redirect) innerPaths.push(...redirectDriveRelative(scanned));
-  const writing = DIRECT_FILE_MUTATION.test(scanned.syntax) || redirect || toolWrite || innerPaths.length > 0;
+  let writing = DIRECT_FILE_MUTATION.test(scanned.syntax) || redirect || toolWrite || innerPaths.length > 0;
+  // 被别的壳执行的脚本串按内层 Shell 再扫一层；其中认出的写与重定向并回这一层
+  let nested = "";
+  if (depth < 4)
+    for (const { script, shell } of innerShellScripts(scanned, calls)) {
+      const innerScan = shellText(script, shell),
+        inner = scanWrites(innerScan, strictWin, depth + 1);
+      if (!inner.writing) continue;
+      writing = true;
+      nested += `\n${inner.text}`;
+      innerPaths.push(...(inner.paths || []));
+    }
   if (!writing) return { writing, text: "" };
   const chars = stripReadSources(scanned).split("");
   blankLiteralHereString(scanned, chars);
@@ -2910,7 +3123,7 @@ function scanWrites(scanned, strictWin = false) {
   for (const arg of toolReads) for (let i = arg.start; i < arg.end; i++) chars[i] = " ";
   // 内层紧贴式输出路径不占外层坐标：作为完整路径值返回，由调用方逐条做目录
   // 边界校验——拼回文本会被按空白截断，带空格的路径会只验到前半段
-  return { writing, text: chars.join(""), paths: innerPaths };
+  return { writing, text: chars.join("") + nested, paths: innerPaths };
 }
 /**
  * 会改动东西的指令，它碰的路径必须都在工作目录之内。判定从严：一条指令里只要出现写、删、搬或重定向，
