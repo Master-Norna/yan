@@ -605,6 +605,18 @@ test(".gitignore：取反、只管目录、带 / 的从所在层算起、**", ()
   assert.equal(ignored(nested, "only.txt", false), false);
 });
 
+test("忽略规则在 Windows / macOS 默认口径下不区分大小写", { skip: !["win32", "darwin"].includes(process.platform) }, () => {
+  const dirRules = [ignoreRule("Build/", "")];
+  assert.equal(ignored(dirRules, "build", true), true);
+  assert.equal(ignored(dirRules, "build", false), false, "末尾 / 仍只管目录");
+  const fileRules = [ignoreRule("*.TMP", ""), ignoreRule("/Dist/*.JS", "")];
+  assert.equal(ignored(fileRules, "a.tmp", false), true);
+  assert.equal(ignored(fileRules, "b.TMP", false), true);
+  assert.equal(ignored(fileRules, "dist/x.js", false), true);
+  assert.equal(ignored(fileRules, "other/x.js", false), false);
+  assert.equal(ignored([ignoreRule("*.TMP", "", true)], "a.tmp", false), true, "旧册同样按平台大小写口径");
+});
+
 test("忽略规则的字符类按 Git 通配语法匹配", () => {
   for (const [pattern, match, noMatch] of [
     ["[z-a]", "z", "a"],
@@ -671,6 +683,35 @@ test("检查点拍摄、对照、退回都不碰被字符类规则忽略的文�
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test(
+  "大小写不同的忽略路径在 Windows / macOS 上不进快照、也不被退回改动",
+  { skip: !["win32", "darwin"].includes(process.platform) },
+  async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-ignorecase-")),
+      root = path.join(base, "work"),
+      { post, close } = await serve(path.join(base, "检查点")),
+      key = { root, conversation: "c1", answer: "m1" };
+    try {
+      write(root, ".gitignore", "Build/\n*.TMP\n");
+      write(root, "build/x.txt", "产物");
+      write(root, "a.tmp", "临时");
+      assert.equal((await post("/api/checkpoint/take", key)).files, 1, "只拍 .gitignore 本身");
+      write(root, "build/x.txt", "产物改过");
+      write(root, "a.tmp", "临时改过");
+      write(root, "later/b.tmp", "新建产物");
+      assert.deepEqual((await post("/api/checkpoint/diff", key)).changes, []);
+      const done = await restore(post, key);
+      assert.deepEqual([done.restored, done.removed, done.failed], [0, 0, []]);
+      assert.equal(fs.readFileSync(path.join(root, "build/x.txt"), "utf8"), "产物改过");
+      assert.equal(fs.readFileSync(path.join(root, "a.tmp"), "utf8"), "临时改过");
+      assert.equal(fs.readFileSync(path.join(root, "later/b.tmp"), "utf8"), "新建产物");
+    } finally {
+      await close();
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  }
+);
 
 test("同大小且 mtime 被恢复的编辑仍应被检查点发现", async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "yan-point-")),
