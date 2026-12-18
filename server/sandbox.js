@@ -1247,6 +1247,30 @@ function shellText(text, shell, dotComments = false) {
       frame.at += 2;
       continue;
     }
+    if (
+      shell === "powershell" &&
+      !dotComments &&
+      text[i] === "<" &&
+      text[i + 1] === "#" &&
+      (i === 0 || /[\s;&|(){},]/.test(text[i - 1]) || ((text[i - 1] === '"' || text[i - 1] === "'") && syntax[at - 1] === text[i - 1]))
+    ) {
+      // PowerShell 块注释 <# … #>（可跨行）整段遮成空格、换行留着；不然闭合处 #> 的 # 会被当成行注释起点，
+      // 把同一行后面的指令遮掉。得真站在词首（空白、分隔符、逗号或未被转义的收尾引号之后）才算：
+      // a<#x; Stop-Computer #> 的 <# 在字面词里，那个分号真会分隔语句。
+      const close = text.indexOf("#>", i + 2),
+        end = close < 0 || close >= to ? to : close + 2;
+      for (; frame.at < end; frame.at++) {
+        const at = offset + frame.at;
+        if (text[frame.at] === "\n" || text[frame.at] === "\r") {
+          if (text[frame.at] === "\n") {
+            if (frame.parenDepth === 0 && frame.braceDepth === 0) frame.stmtStart = frame.at + 1;
+            frame.start = frame.at + 1;
+            frame.checked = false;
+          }
+        } else chars[at] = syntax[at] = unquoted[at] = " ";
+      }
+      continue;
+    }
     if (commentAt(text, i, shell)) {
       while (frame.at < to && text[frame.at] !== "\n" && text[frame.at] !== "\r") {
         const at = offset + frame.at++;
