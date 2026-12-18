@@ -23,7 +23,7 @@ const createIdleTracker = require("./server/lifecycle.js");
 const { openUrl, systemProxy } = require("./server/platform.js");
 const { hideFromTaskbar } = require("./server/taskbar.js");
 // 出网跟代理走：环境变量里设了就用它，没设再看系统代理；只交给 Node 的 fetch 与 http 全局代理，不写进 process.env——
-// 模型跑的 pip、npm 照旧各凭各的。联网翻页（web.js）自带地址门禁、另起连接，不经这里。Node 24 起才有这个口子，旧版照旧直连
+// 模型跑的 pip、npm 照旧各凭各的。联网翻页（web.js）自带地址门禁、另起连接，不经这里；更新只认 GitHub 的固定主机，随这里走全局代理。Node 24 起才有这个口子，旧版照旧直连
 const PROXY = (() => {
   const env = process.env,
     https = env.HTTPS_PROXY || env.https_proxy,

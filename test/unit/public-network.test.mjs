@@ -6,7 +6,7 @@ import dns from "node:dns";
 import { gzipSync } from "node:zlib";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const { fetchPublicResponse, readLimitedBytes, assertPublicUrl } = require("../../server/web.js");
+const { fetchPublicResponse, fetchAllowedHostResponse, readLimitedBytes, assertPublicUrl } = require("../../server/web.js");
 const { jsonRoute } = require("../../server/http.js");
 const createPublicProxy = require("../../server/headless-proxy.js");
 const listen = async server => {
@@ -44,6 +44,17 @@ test("HTTP 重定向：同源保留认证，跨源不交出 Authorization 或自
     await close(first);
     await close(other);
   }
+});
+
+test("固定主机通道只认表里的 https 主机", async () => {
+  await assert.rejects(
+    fetchAllowedHostResponse("http://api.github.com/repos/yan-systems/yan/releases", ["api.github.com"]),
+    /只支持 https/
+  );
+  await assert.rejects(
+    fetchAllowedHostResponse("https://evil.example/yan.zip", ["api.github.com", "github.com"]),
+    /不允许访问 evil\.example/
+  );
 });
 
 test("DNS 只解析一次，真实连接保留原 Host，压缩响应与 HEAD 正常", async () => {
