@@ -631,6 +631,29 @@ test("旧程序目录只收名字对得上、版本比当前低的", () => {
   }
 });
 
+// 更新那一趟若从不同大小写拼写启动（Windows 的 process.execPath 保留启动拼写），执行器写进凭据的 programDir 是小写那一种；
+// 之后从正常拼写启动，比对也得认作同一处，否则约 200 MB 的 .old-* 备份连同凭据永远留着
+test("旧程序目录凭据里的程序路径大小写不同也认作同一处", { skip: process.platform !== "win32" && "大小写不敏感只在 Windows 上" }, () => {
+  const parent = fs.realpathSync(os.tmpdir()),
+    base = fs.mkdtempSync(path.join(parent, "yan-old-case-"));
+  try {
+    const program = path.join(base, "Yan"),
+      older = path.join(base, "Yan.old-1765000000000");
+    for (const dir of [program, older]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: dir === program ? "1.4.18" : "1.4.17" }));
+    }
+    const marker = `${older}.yan-retired`;
+    fs.writeFileSync(marker, JSON.stringify({ programDir: path.join(base, "yan"), version: "1.4.17" }));
+    assert.equal(sweepOldPrograms(program, "1.4.18"), 1);
+    assert.equal(fs.existsSync(older), false);
+    assert.equal(fs.existsSync(marker), false);
+  } finally {
+    if (path.dirname(fs.realpathSync(base)) !== parent || !path.basename(base).startsWith("yan-old-case-")) throw Error("测试清理越界");
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("旧程序目录这一回仍删不掉就跳过，下次启动再试", () => {
   const parent = fs.realpathSync(os.tmpdir()),
     base = fs.mkdtempSync(path.join(parent, "yan-old-busy-")),
