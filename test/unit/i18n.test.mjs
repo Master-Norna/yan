@@ -239,3 +239,80 @@ test("英文界面：工作区打开、保存与预览的桥接原因", () => {
     delete globalThis.YAN_EN;
   }
 });
+
+test("英文界面：更新面板的下载与安装失败也经 tr", async () => {
+  globalThis.YAN_EN = EN;
+  try {
+    const makeEl = (extra = {}) => ({
+      textContent: "",
+      innerHTML: "",
+      title: "",
+      disabled: false,
+      dataset: {},
+      classList: { add() {}, remove() {}, toggle() {} },
+      addEventListener(type, fn) {
+        this[type] = fn;
+      },
+      querySelector: () => null,
+      append() {},
+      ...extra
+    });
+    const label = makeEl(),
+      status = makeEl(),
+      version = makeEl(),
+      nav = makeEl();
+    const button = makeEl({ querySelector: selector => (selector === "span" ? label : null) });
+    const dom = {
+      createElement: () => makeEl(),
+      querySelector: selector =>
+        ({
+          ".settings-nav": nav,
+          "#releaseFooter": null,
+          "#releaseCheck": button,
+          "#releaseStatus": status,
+          "#releaseVersion": version
+        })[selector] || null
+    };
+    const f = load([
+      "renderReleaseFooter",
+      `setup: (dom, request) => {
+        document = dom;
+        bridge = request;
+        bootstrap.store = "S1";
+        bootstrap.version = "1.4.23";
+      }`
+    ]);
+    const tick = () => new Promise(resolve => setImmediate(resolve));
+    const run = async failAt => {
+      const calls = [];
+      f.setup(dom, async route => {
+        calls.push(route);
+        if (route === "/api/update/check") return { status: "available", version: "2.0.0", url: "https://example.com/a.zip" };
+        if (route === "/api/update/download") {
+          if (failAt === "download") throw Error("正在安装更新，请稍候");
+          return { version: "2.0.0" };
+        }
+        if (route === "/api/update/install") throw Error("正在安装更新，请稍候");
+        throw Error("unexpected " + route);
+      });
+      status.textContent = "";
+      f.renderReleaseFooter();
+      button.click();
+      await tick();
+      button.click();
+      await tick();
+      if (failAt === "install") {
+        button.click();
+        await tick();
+      }
+      return { status: status.textContent, calls };
+    };
+    for (const failAt of ["download", "install"]) {
+      const { status: shown } = await run(failAt);
+      assert.equal(shown, "An update is already being installed. Please wait.");
+      assert.doesNotMatch(shown, /[一-鿿]/);
+    }
+  } finally {
+    delete globalThis.YAN_EN;
+  }
+});

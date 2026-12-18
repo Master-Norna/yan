@@ -2620,7 +2620,7 @@ async function workRunCommand(command) {
   } catch (error) {
     if (work.command !== state) return;
     if (state.job) void bridge("/api/work/check", { ...state.job, stop: true }, AbortSignal.timeout(8000)).catch(() => {});
-    workTerminalAppend((state.stopping ? t("停止请求已发出，结果未知") : String(error.message || error)) + "\n");
+    workTerminalAppend((state.stopping ? t("停止请求已发出，结果未知") : errorDetail(error, 200)) + "\n");
   } finally {
     if (work.command === state) {
       work.command = null;

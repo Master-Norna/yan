@@ -140,7 +140,7 @@ function renderReleaseFooter() {
         downloaded = receipt;
         show(t`已下载 v${downloaded.version}，可安装`, true);
       } catch (error) {
-        if (releaseOpCurrent(op)) show(error.message || t("下载更新失败"));
+        if (releaseOpCurrent(op)) show(error.message ? friendlyError(error.message) : t("下载更新失败"));
       } finally {
         // 这一块的状态只在还没有更新的操作时归位；被后一趟压着时，交给那一趟收尾
         if (op.seq === releaseOpSeq) {
@@ -163,7 +163,7 @@ function renderReleaseFooter() {
         return; // 桥接要退出了，按钮不再恢复
       } catch (error) {
         if (!releaseOpCurrent(op)) return;
-        show(error.message || t("安装失败"));
+        show(error.message ? friendlyError(error.message) : t("安装失败"));
       }
       phase = "idle";
       settle();
