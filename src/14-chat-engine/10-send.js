@@ -261,6 +261,21 @@ function sendSupplementNow() {
 // 补言到了不是立刻停——像人插话也等对方一句说完，且不设时限：正在思考就等思考写完（正文起笔），想多久都等；
 // 正在拟工具调用就不停，等结果交回时递；正在写正文就等到句尾或段落尾、且不在代码围栏里（围栏等它闭合）。
 // 每 120ms 看一眼；流自己先到头了就不停（回合边界或收尾处理）
+// 句尾标点：换行、中文句末、省略号；英文句号另判——小数点与编号（3.14、1.）不算
+const SENTENCE_END_MARKS = "\n。！？!?…";
+// 句末标点后可紧跟的收尾引号、括号："Hi."、(done.)、好。”
+const SENTENCE_CLOSERS = `"'”’」』）)］]｝}】》〉`;
+function isSentenceEndMark(text, at) {
+  const ch = text[at];
+  return SENTENCE_END_MARKS.includes(ch) || (ch === "." && !/\d/.test(text[at - 1] || ""));
+}
+// 这段写到此刻是否正好停在句尾（末尾可带空白与收尾引号、括号）
+function atSentenceEnd(text) {
+  let at = text.length;
+  while (at > 0 && /\s/.test(text[at - 1])) at--;
+  while (at > 0 && SENTENCE_CLOSERS.includes(text[at - 1])) at--;
+  return at > 0 && isSentenceEndMark(text, at - 1);
+}
 /** @param {Message} assistant */
 function watchSteer(job, assistant) {
   if (job.steerTimer) return;
@@ -273,15 +288,20 @@ function watchSteer(job, assistant) {
     if (assistant.toolCalls?.length) return; // 正在拟调用：等它拟完，结果交回时递
     const said = assistant.content.slice(job.roundStart || 0);
     if (!said.trim()) return; // 还在想（或还没开口）：等
-    if (inOpenFence(said) || !/[\n。！？!?]\s*$/.test(said)) return;
+    if (inOpenFence(said) || !atSentenceEnd(said)) return;
     stop();
     job.round.abort();
   }, 120);
 }
-// 停的位置若略过了句尾，把多出的那几个字退回去，落点干净
+// 停的位置若略过了句尾，把多出的那几个字退回去，落点干净（标点后紧跟的收尾引号、括号算在落点里）
 function trimToBoundary(text) {
-  const match = text.match(/^([\s\S]*[\n。！？!?])[^\n。！？!?]*$/);
-  return match && text.length - match[1].length < 120 ? match[1] : text;
+  for (let at = text.length - 1; at >= 0; at--) {
+    if (!isSentenceEndMark(text, at)) continue;
+    let end = at + 1;
+    while (end < text.length && SENTENCE_CLOSERS.includes(text[end])) end++;
+    return text.length - end < 120 ? text.slice(0, end) : text;
+  }
+  return text;
 }
 // 回合边界：把收件口里排着的递给模型（历史里接在工具结果之后，或接在被掐断的半截话之后）——补言的那一步打勾；
 // 帮手的回报原样作一条消息递上（它那一步在帮手做完时已收尾）；主模型递给帮手的话（note）同回报一样递，那一步打勾。
