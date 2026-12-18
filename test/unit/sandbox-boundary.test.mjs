@@ -165,7 +165,13 @@ test("壳执行的引号串按内层脚本再扫：目录外写入仍算写，�
     '& "cmd" /c "echo hi > ..\\out\\t7.txt"',
     '& "powershell" -c "echo hi > ..\\out\\t15.txt"',
     'cmd /c "echo hi>..\\out\\t1.txt"',
-    'cmd /c "echo hi > ..\\out\\t2.txt"'
+    'cmd /c "echo hi > ..\\out\\t2.txt"',
+    // 内层不按原文预筛：经 $var 与 Start-Process 转交的工具输出参数也认
+    '$c = "cmake -B ..\\out ."; cmd /c $c',
+    'Start-Process cmd -ArgumentList "/c","cmake -B ..\\out ." -Wait',
+    '$c = "pip install --target ..\\out pkg"; cmd /c $c',
+    '$c = "npm install --prefix ..\\out pkg"; cmd /c $c',
+    '$c = "gcc -o ..\\out\\a.exe x.c"; cmd /c $c'
   ])
     assert.match(screenCommand(command, root, opts) || "", /上溯|越出了工作目录/, command);
   for (const command of [

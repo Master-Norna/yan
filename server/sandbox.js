@@ -2838,10 +2838,8 @@ function startProcessArgumentRaw(scan, call) {
   return null;
 }
 const PS_COMMAND_ARG = /^[-/](?:command|comman|comma|comm|com|co|c)$/i;
-// 内层脚本的快速预筛：既没有重定向符、也不像写动词或输出参数的，scanWrites 不会判写，省一次重扫
-function mayWriteScript(script) {
-  return script.includes(">") || DIRECT_FILE_MUTATION.test(script) || /-[A-Za-z]*[oO]/.test(script);
-}
+// 内层脚本不按原文预筛：引号拼接与转义能把写动词、-o 藏出字面匹配，经 $var 与 Start-Process 转交的
+// 工具输出参数（cmake -B、pip --target 之类）也只在内层解析里认得。重扫后同一脚本由 seen 去重。
 // 这一层扫描里确实交给别的壳执行的脚本文本（普通引号参数不算）：
 //   cmd /c "整段命令"  → 剥外层引号按 cmd 重扫；cmd /c echo "x > …" → 原样取 /c 后的命令串（保留内部引号）
 //   powershell / pwsh -c "脚本" → 取 -c / -Command 后的脚本
@@ -3049,7 +3047,6 @@ function scanWrites(scanned, strictWin = false, depth = 0) {
   let nested = "";
   if (depth < 4)
     for (const { script, shell } of innerShellScripts(scanned, calls)) {
-      if (!mayWriteScript(script)) continue;
       const innerScan = shellText(script, shell),
         inner = scanWrites(innerScan, strictWin, depth + 1);
       if (!inner.writing) continue;
