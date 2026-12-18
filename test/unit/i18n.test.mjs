@@ -239,3 +239,32 @@ test("英文界面：工作区打开、保存与预览的桥接原因", () => {
     delete globalThis.YAN_EN;
   }
 });
+
+test("英文界面：工作区新建重名、终端 cd 与工作目录校验的桥接原因", () => {
+  globalThis.YAN_EN = EN;
+  try {
+    const { errorDetail } = load(["errorDetail"]);
+    for (const [message, expected] of [
+      ["notes.md 已存在", "notes.md already exists"],
+      ["目标不是目录", "The target is not a folder"],
+      ["不可将整个磁盘作为工作目录", "A whole drive can't be the working folder"],
+      ["工作目录必须是完整的绝对路径：/tmp/work", "The working folder must be a full absolute path: /tmp/work"],
+      [
+        "工作目录必须是完整的绝对路径（须带盘符，如 D:\\项目）：C:\\work",
+        "The working folder must be a full absolute path (with a drive letter, e.g. D:\\Project): C:\\work"
+      ],
+      [
+        "工作目录已不存在，请重新发送以重建，或另起对话",
+        "The working folder no longer exists. Send the message again to recreate it, or start a new chat."
+      ]
+    ]) {
+      const out = errorDetail(new Error(message), Infinity);
+      assert.equal(out, expected);
+      assert.doesNotMatch(out, /[一-鿿]/);
+    }
+    // 文件名里的中文是数据，不当作句式再翻一遍
+    assert.equal(errorDetail(new Error("目标不是目录 已存在"), Infinity), "目标不是目录 already exists");
+  } finally {
+    delete globalThis.YAN_EN;
+  }
+});
