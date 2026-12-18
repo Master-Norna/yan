@@ -1267,6 +1267,30 @@ const TABLE = [
     "echo https://example.com/a#b sudo id",
     "echo ok;# don't\nsudo id"
   ].map(command => [command, "x", "x", "x", "o"]),
+  // PowerShell 块注释 <# … #> 整段遮掉：闭合处 #> 的 # 不再算行注释，后面的指令照常审；字面词里的 <# 不算注释，那个分号真会分隔语句。
+  ...[
+    "<# x #> Stop-Computer",
+    "<# x #> format D: /q",
+    "<# x #> reg delete HKCU\\Software\\X",
+    "<# x #> Set-ExecutionPolicy Bypass",
+    "<# x #> echo hi > C:\\Windows\\temp\\evil.txt",
+    "echo hi; <# x #> Remove-Item C:\\Windows\\temp\\evil.txt",
+    "if ($true) { <# x #> Stop-Computer }",
+    "<#\ncomment\n#> echo hi > C:\\Windows\\temp\\evil.txt",
+    "echo hi <# x #> > C:\\Windows\\temp\\evil.txt",
+    'Write-Output "a"<# x #>; Stop-Computer'
+  ].map(command => [command, "o", "o", "o", "o", { win32: "xxxo" }]),
+  ...['<# x #> Invoke-Expression "x"', "<# x #> iex $s", "<# x #> powershell -enc AAAA"].map(command => [
+    command,
+    "o",
+    "o",
+    "o",
+    "o",
+    { win32: "xxxx" }
+  ]),
+  ["<# x #> echo hi > ..\\out\\h6.txt", "o", "o", "o", "o", { win32: "xooo" }],
+  ...["Write-Output a<#x; Stop-Computer #>", "<# x #>\nStop-Computer"].map(command => [command, "x", "x", "x", "o"]),
+  ...["Write-Output a<# x #>b", 'Write-Output "a"<# x #>b'].map(command => [command, "o", "o", "o", "o"]),
   ...[
     "# don't do this\nnpm test",
     "# don't do this\r\nnpm test",
