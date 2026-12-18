@@ -85,3 +85,47 @@ for (const forced of [false, true]) {
     assert.equal(target.content, forced ? "一句。尾字\n\n续写" : "一句。\n\n续写");
   });
 }
+
+test("落点认英文句号、省略号与收尾引号括号，不把小数点当句尾", () => {
+  const { trimToBoundary } = load(["trimToBoundary"]);
+  assert.equal(trimToBoundary("Hello. tail"), "Hello.");
+  assert.equal(trimToBoundary('He said "Hi." tail'), 'He said "Hi."');
+  assert.equal(trimToBoundary("(done.) tail"), "(done.)");
+  assert.equal(trimToBoundary("好。”尾字"), "好。”");
+  assert.equal(trimToBoundary("嗯…尾字"), "嗯…");
+  assert.equal(trimToBoundary("圆周率 3.14 尾字"), "圆周率 3.14 尾字");
+  assert.equal(trimToBoundary("版本 1.2.3 尾字"), "版本 1.2.3 尾字");
+  assert.equal(trimToBoundary("价格 3."), "价格 3.");
+});
+
+test("补言等待的句尾认英文句号与收尾引号，不认小数点", () => {
+  const f = load([
+    "watchSteer",
+    `setup: () => {
+      setInterval = fn => {
+        globalThis.__yanSteerTicks = fn;
+        return 1;
+      };
+      clearInterval = () => {};
+    }`
+  ]);
+  f.setup();
+  try {
+    const stops = content => {
+      let aborted = false;
+      const job = { steerTimer: 0, reading: true, round: { abort: () => (aborted = true) }, roundStart: 0 };
+      f.watchSteer(job, { content });
+      globalThis.__yanSteerTicks();
+      return aborted;
+    };
+    assert.equal(stops("Hello."), true, "英文句号后应停下递补言");
+    assert.equal(stops('He said "Hi."'), true);
+    assert.equal(stops("好。”"), true);
+    assert.equal(stops("嗯…"), true);
+    assert.equal(stops("3.14"), false, "小数点不是句尾");
+    assert.equal(stops("1."), false, "编号 1. 不是句尾");
+    assert.equal(stops("Hello. tail"), false, "句号后还有未说完的字不停");
+  } finally {
+    delete globalThis.__yanSteerTicks;
+  }
+});
