@@ -1247,6 +1247,30 @@ function shellText(text, shell, dotComments = false) {
       frame.at += 2;
       continue;
     }
+    if (
+      shell === "powershell" &&
+      !dotComments &&
+      text[i] === "<" &&
+      text[i + 1] === "#" &&
+      (i === 0 || /[\s;&|(){},]/.test(text[i - 1]) || ((text[i - 1] === '"' || text[i - 1] === "'") && syntax[at - 1] === text[i - 1]))
+    ) {
+      // PowerShell 块注释 <# … #>（可跨行）整段遮成空格、换行留着；不然闭合处 #> 的 # 会被当成行注释起点，
+      // 把同一行后面的指令遮掉。得真站在词首（空白、分隔符、逗号或未被转义的收尾引号之后）才算：
+      // a<#x; Stop-Computer #> 的 <# 在字面词里，那个分号真会分隔语句。
+      const close = text.indexOf("#>", i + 2),
+        end = close < 0 || close >= to ? to : close + 2;
+      for (; frame.at < end; frame.at++) {
+        const at = offset + frame.at;
+        if (text[frame.at] === "\n" || text[frame.at] === "\r") {
+          if (text[frame.at] === "\n") {
+            if (frame.parenDepth === 0 && frame.braceDepth === 0) frame.stmtStart = frame.at + 1;
+            frame.start = frame.at + 1;
+            frame.checked = false;
+          }
+        } else chars[at] = syntax[at] = unquoted[at] = " ";
+      }
+      continue;
+    }
     if (commentAt(text, i, shell)) {
       while (frame.at < to && text[frame.at] !== "\n" && text[frame.at] !== "\r") {
         const at = offset + frame.at++;
@@ -2935,17 +2959,55 @@ function innerShellScripts(scanned, calls) {
   }
   return scripts;
 }
-// 单引号 here-string 若只是直接送给 Set-Content，正文是数据：与只读来源同一层留白，
-// 此后按这份 text 判用户目录、系统目录、盘符相对与越界时都不把正文当作路径。
-// 只认解析器认出的、单独这一条字面管道；其他命令、可插值正文和解释器参数仍照原样审查。
+// 写文件的 PowerShell 命令：单引号 here-string 直接管道送给它时，左边那一段是数据。
+const LITERAL_SINK = /^(?:Set-Content|Out-File|Add-Content|sc|ac)$/i;
+// 单引号 here-string 若直接作管道左端送入 Set-Content / Out-File / Add-Content，正文是数据：
+// 与只读来源同一层留白，此后按这份 text 判用户目录、系统目录、盘符相对与越界时都不把正文当作路径。
+// 右端的参数写法不限（目标可以是变量或相对字面量，-Encoding 等参数顺序随意），目标本身仍留在 text 里受检；
+// 其他命令、可插值正文与不是直接送入写文件命令的管道仍照原样审查。
 function blankLiteralHereString(scanned, chars) {
   if (scanned.shell !== "powershell") return;
-  const start = scanned.source.search(/\S/);
-  if (start < 0 || !scanned.source.startsWith("@'", start)) return;
-  const end = scanned.quotes.get(start);
-  if (end === undefined) return;
-  if (!/^\s*\|\s*Set-Content\s+(?:-(?:Literal)?Path\s+)?\.([\\/])[a-z0-9_./\\-]+\s*$/i.test(scanned.source.slice(end))) return;
-  for (let i = start; i < end; i++) chars[i] = " ";
+  const source = scanned.source;
+  for (const [start, end] of scanned.quotes) {
+    if (!source.startsWith("@'", start)) continue;
+    const sink = /^\s*\|\s*(?:&\s*)?(?:[\w.-]+[\\/])?([A-Za-z][\w-]*)/.exec(source.slice(end));
+    if (!sink || !LITERAL_SINK.test(sink[1])) continue;
+    for (let i = start; i < end; i++) chars[i] = " ";
+  }
+}
+// 解释器 -c / -e 后面的参数是脚本正文，不是路径：静态筛查本就不追脚本内部（见 docs/sandbox.md），
+// 同一条指令里另有写入时，也不把正文里的 e:\n、../x 当成它的写路径。
+// PowerShell / sh 的 -c 与 cmd /c 仍照常审查；只认下列解释器自己的取码开关。
+/** @type {[RegExp, string[]][]} */
+const SCRIPT_CODE_FLAGS = [
+  [/^(?:py|python(?:\d+(?:\.\d+)*)?)$/i, ["-c"]],
+  [/^(?:node|nodejs)$/i, ["-e", "--eval", "-p", "--print"]],
+  [/^perl$/i, ["-e", "-E"]],
+  [/^ruby$/i, ["-e"]],
+  [/^php$/i, ["-r"]]
+];
+// 先用 call.name 粗筛一遍，免得为普通命令再走 shellWord
+const INTERPRETER_NAME = /^(?:py|python[\d.]*|node|nodejs|perl|ruby|php)(?:\.exe)?$/i;
+function blankInterpreterCode(scanned, calls, chars) {
+  for (const call of calls) {
+    if (call.scan || !INTERPRETER_NAME.test(call.name || "")) continue;
+    const scan = invocationWordScan(scanned, call),
+      name = shellWord(scan, call.nameStart, call.nameEnd)
+        .split(/[\\/]/)
+        .pop()
+        .replace(/\.exe$/i, ""),
+      flags = SCRIPT_CODE_FLAGS.find(([pattern]) => pattern.test(name))?.[1];
+    if (!flags) continue;
+    for (let i = 0; i < call.args.length; i++) {
+      const raw = scan.text.slice(call.args[i].start, call.args[i].end),
+        value = shellWord(scan, call.args[i].start, call.args[i].end),
+        glued = flags.find(flag => raw.startsWith(flag) && /^[="']/.test(raw.slice(flag.length)));
+      if (!flags.includes(value) && !glued) continue;
+      const code = glued ? call.args[i] : call.args[i + 1];
+      if (code) for (let j = code.start; j < code.end; j++) chars[j] = " ";
+      break;
+    }
+  }
 }
 // 同一份扫描同时给出写标记与路径文本；-o 的实际参数只拆一次，不因写动词表或参数引号而漏过。
 /** @param {ReturnType<typeof shellText>} scanned */
@@ -3041,7 +3103,7 @@ function scanWrites(scanned, strictWin = false, depth = 0) {
       break;
     }
   if (!redirect) redirect = cmdQuotedRedirect(scanned, calls);
-  if (strictWin && redirect) for (const { redirects } of boundaryStatements(scanned)) innerPaths.push(...redirects.filter(driveRelative));
+  if (strictWin && redirect) innerPaths.push(...redirectDriveRelative(scanned));
   let writing = DIRECT_FILE_MUTATION.test(scanned.syntax) || redirect || toolWrite || innerPaths.length > 0;
   // 被别的壳执行的脚本串按内层 Shell 再扫一层；其中认出的写与重定向并回这一层
   let nested = "";
@@ -3053,13 +3115,11 @@ function scanWrites(scanned, strictWin = false, depth = 0) {
       writing = true;
       nested += `\n${inner.text}`;
       innerPaths.push(...(inner.paths || []));
-      // 紧贴 > 的 .. 上溯前导正则认不出（> 不在字符集里），内层重定向目标单独取出来交给路径校验
-      if (strictWin)
-        for (const { redirects } of boundaryStatements(innerScan)) innerPaths.push(...redirects.filter(raw => /^\.\.([\\/]|$)/.test(raw)));
     }
   if (!writing) return { writing, text: "" };
   const chars = stripReadSources(scanned).split("");
   blankLiteralHereString(scanned, chars);
+  blankInterpreterCode(scanned, calls, chars);
   for (const arg of toolReads) for (let i = arg.start; i < arg.end; i++) chars[i] = " ";
   // 内层紧贴式输出路径不占外层坐标：作为完整路径值返回，由调用方逐条做目录
   // 边界校验——拼回文本会被按空白截断，带空格的路径会只验到前半段
@@ -3075,8 +3135,9 @@ function scanWrites(scanned, strictWin = false, depth = 0) {
 function screenWritePaths(writeText, workdir, win, prefix, scanned) {
   // 用户目录与系统目录：只是读的来源可以（把 ~/x.txt 拷进来），写进去不行
   if (HOME_SYSTEM_PATH.test(writeText)) return `${prefix}：不往用户目录或系统目录里写，改动一律落在工作目录之内`;
-  // .. 上溯：起点在工作目录，往上一级就出去了；深处的 cd .. 静态看不出来，一律不许，改用相对工作目录的路径
-  if (/(^|[\s"'=(\\/:])\.\.([\\/]|$|["'\s;|&)])/.test(writeText)) return `${prefix}：改动的路径不用 .. 上溯，一律相对工作目录写`;
+  // .. 上溯：起点在工作目录，往上一级就出去了；深处的 cd .. 静态看不出来，一律不许，改用相对工作目录的路径。
+  // 前导边界含 >：重定向目标紧贴在 > 后（>..\out）也得认，隔空格本来就在空白一类里
+  if (/(^|[\s"'=>(\\/:])\.\.([\\/]|$|["'\s;|&)])/.test(writeText)) return `${prefix}：改动的路径不用 .. 上溯，一律相对工作目录写`;
   // 判据按指令要跑的那个系统的规矩来（win），不按跑这份代码的宿主机：在 macOS 上验一条 Windows 指令
   // （单测、sandbox-replay --platform）时宿主的 path 不认盘符，会把工作目录之内判成越界，反过来也一样
   const P = win ? path.win32 : path.posix,
@@ -3095,6 +3156,30 @@ function screenWritePaths(writeText, workdir, win, prefix, scanned) {
 // 不走按空白切词的 absolutePathsIn——带空格的路径才不会被截成前半段
 function driveRelative(value) {
   return /^[a-z]:(?![\\/])/i.test(value);
+}
+// 盘符相对的重定向不只在顶层语句：括号、子表达式、脚本块与 cmd 的引号执行体里也会长出重定向，
+// boundaryStatements 只收顶层语句的 redirects，这里按扫描视图里引号外的 > 位置直接取后随词。
+function redirectDriveRelative(scanned) {
+  const { syntax, unquoted, quotes } = scanned,
+    paths = [];
+  for (let i = 0; i < syntax.length; i++) {
+    if (syntax[i] !== ">" || unquoted[i] !== ">" || syntax[i - 1] === "<" || syntax[i - 1] === ">") continue;
+    let p = i + 1;
+    if (syntax[p] === ">" || syntax[p] === "|") p++;
+    if (syntax[p] === "&") continue;
+    while (p < syntax.length && /[^\S\r\n]/.test(syntax[p])) p++;
+    let q = p;
+    while (q < syntax.length && !/[\s;&|()<>{}]/.test(syntax[q])) {
+      if (quotes.has(q)) q = Math.min(quotes.get(q), syntax.length - 1) + 1;
+      else if (syntax[q] === '"' || syntax[q] === "'") break;
+      else q++;
+    }
+    if (q > p) {
+      const value = shellWord(scanned, p, q);
+      if (driveRelative(value)) paths.push(value);
+    }
+  }
+  return paths;
 }
 
 function innerPathWhy(paths, workdir, win, prefix) {

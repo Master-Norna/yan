@@ -285,6 +285,16 @@ class ApiRetryTests(unittest.TestCase):
         sleep.assert_called_once_with(feed.SECONDARY_WAIT)
         self.assertIn("secondary rate limit", log)
 
+    def test_waits_out_a_bare_429_secondary_limit(self):
+        # GitHub's secondary limits answer with 403 or 429; a bare 429 has
+        # neither retry-after nor a spent budget header either.
+        for body in ('{"message": "You have exceeded a secondary rate limit."}', ""):
+            outcome, calls, sleep, log = self.call_api(
+                http_error(429, body), '{"total_count": 1, "items": []}')
+            self.assertEqual(outcome, {"total_count": 1, "items": []})
+            self.assertEqual(len(calls), 2)
+            sleep.assert_called_once_with(feed.SECONDARY_WAIT)
+
     def test_retries_upstream_errors_with_backoff(self):
         outcome, calls, sleep, log = self.call_api(
             http_error(502, "Bad Gateway"),

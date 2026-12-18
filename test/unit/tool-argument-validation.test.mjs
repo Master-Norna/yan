@@ -14,6 +14,24 @@ test("理顺后仍不合的顶层类型不给工具或缓存", () => {
   assert.deepEqual(good.args, { page: 2, params: { x: 1 }, enabled: true });
 });
 
+test("外部工具别名归位后删掉原键：MCP 服务不再收到重复字段", () => {
+  const f = load(["normalizeArguments"]);
+  const schema = { properties: { path: { type: "string" }, limit: { type: "integer" } } };
+  const out = f.normalizeArguments(schema, { file_path: "C:/x", limit: 5 }, true);
+  assert.deepEqual(out.problems, []);
+  assert.deepEqual(out.args, { path: "C:/x", limit: 5 });
+  assert.equal("file_path" in out.args, false);
+  // 正名已在参数里：别名不归位，原键也不动
+  const both = f.normalizeArguments(schema, { path: "C:/y", file_path: "C:/x" }, true);
+  assert.equal(both.args.path, "C:/y");
+  assert.equal(both.args.file_path, "C:/x");
+  // 别名本身就在 schema 属性里：不归位，也不删
+  const aliasSchema = { properties: { path: { type: "string" }, file_path: { type: "string" } } };
+  const kept = f.normalizeArguments(aliasSchema, { file_path: "C:/x" }, true);
+  assert.equal(kept.args.file_path, "C:/x");
+  assert.equal(kept.args.path, undefined);
+});
+
 test("外部工具的枚举、数值约束经规范化后检查，内置工具保留自己的容错约定", () => {
   const f = load(["normalizeArguments"]);
   const schema = { properties: { mode: { type: "string", enum: ["a", "b"] }, n: { type: "number", minimum: 0, maximum: 5 } } };

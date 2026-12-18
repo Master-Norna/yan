@@ -154,7 +154,11 @@ function normalizeArguments(spec, raw, external = false) {
   for (const [key, aliases] of Object.entries(TOOL_ARG_ALIASES)) {
     if (!known.has(key) || args[key] !== undefined) continue;
     const alias = aliases.find(item => !known.has(item) && args[item] !== undefined);
-    if (alias) args[key] = args[alias];
+    if (alias) {
+      args[key] = args[alias];
+      // 换了名就把原来那个别名的键删掉：外部 MCP 服务会收整份 args，留着就是同一个值的两份字段，严格校验的还会拒收
+      delete args[alias];
+    }
   }
   // 必填的数组只给了一项、还把那一项的字段摊在顶层（ask_user 常见：{"question":…,"options":…}）：包成一项
   for (const key of spec.required || []) {

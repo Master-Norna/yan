@@ -139,6 +139,21 @@ test("引号里的大于号是文字，真正的重定向仍是写入", () => {
   assert.match(screenCommand('Write-Output "2 > 1" > "E:/Projects/report.txt"', root, opts), /越出了工作目录/);
 });
 
+test("重定向目标紧贴在 > 后时，.. 上溯照样拦；正常相对写不误伤", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  for (const command of [
+    "echo hi >..\\out\\t19.txt",
+    "echo hi >../out/t20.txt",
+    "cmd /c echo hi>..\\out\\t21.txt",
+    'cmd /c "echo hi>..\\out\\t22.txt"',
+    "echo hi > ..\\out\\t24.txt"
+  ])
+    assert.match(screenCommand(command, root, opts), /上溯/, command);
+  for (const command of ["echo hi >> out\\x.txt", "echo hi > out\\x.txt", "echo hi > ./sub/t27.txt", 'echo hi >"out\\x.txt"'])
+    assert.equal(screenCommand(command, root, opts), null, command);
+});
+
 test("cmd 收到的实参不含空白时不带引号，引号里的大于号仍是重定向", () => {
   const root = "E:/Projects/Work Tree";
   const opts = { platform: "win32" };
@@ -202,6 +217,30 @@ test("严档只按实际落点识别带盘符的相对写路径", () => {
   assert.equal(screenCommand("Get-Content 'D:report.txt'", root, opts), null);
 });
 
+test("嵌套语句与 cmd 引号体里的盘符相对重定向也拦；只读与普通写法放行", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  for (const command of [
+    "(echo hi > D:x.txt)",
+    "$(echo hi > D:x.txt)",
+    "{ echo hi > D:x.txt }",
+    '"$(echo hi > D:x.txt)"',
+    'cmd /c "echo hi>D:x.txt"',
+    'cmd /c "echo hi > D:x.txt"',
+    "if (1) { echo hi > D:out.txt }",
+    "echo hi >>D:x.txt",
+    "echo hi 2>D:x.txt"
+  ])
+    assert.match(screenCommand(command, root, opts), /盘符相对路径/, command);
+  for (const command of [
+    "echo hi > ./ok.txt",
+    'cmd /c "echo hi>ok.txt"',
+    'cmd /c echo "x > D:x.txt"',
+    "echo hi > ./ok.txt; Get-Content D:out.txt"
+  ])
+    assert.equal(screenCommand(command, root, opts), null, command);
+});
+
 test("只把直接交给 Set-Content 的单引号 here-string 正文当作数据", () => {
   const root = "E:/Projects/Work Tree";
   const opts = { platform: "win32" };
@@ -217,6 +256,43 @@ test("here-string 正文里像用户目录、系统目录的路径不提前拦�
   assert.equal(screenCommand(command, root, opts), null);
   assert.equal(screenLoose(command, opts), null);
   assert.equal(screenAutoReview(command, { ...opts, workdir: root }), null);
+});
+
+test("单引号 here-string 直接管道送入 Set-Content / Out-File 的常见写法：正文留白，目标仍受检", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  const body = "@'\nimport x from \"../test/unit/harness.mjs\"\n'@";
+  for (const command of [
+    "$p = '.\\probe.mjs'; " + body + " | Set-Content -Path $p",
+    body + " | Set-Content report.mjs",
+    body + " | Set-Content ./report.mjs -Encoding UTF8",
+    body + " | Out-File ./report.mjs",
+    "@'\nsee C:/Windows/System32/x\n'@ | Set-Content -Path $p",
+    "@'\nsee C:/Windows/System32/x\n'@ | Out-File -FilePath ./note.txt -Encoding utf8",
+    body + " | Add-Content -Path ./report.mjs",
+    body + " | Set-Content -Encoding UTF8 -Path .\\report.mjs"
+  ])
+    assert.equal(screenCommand(command, root, opts), null, command);
+  for (const [command, why] of [
+    [body + " | Set-Content ../report.mjs", /上溯/],
+    [body + " | Set-Content C:\\Windows\\temp\\x.txt", /越出了工作目录/],
+    [body + " | Out-File ..\\report.mjs", /上溯/]
+  ])
+    assert.match(screenCommand(command, root, opts) || "", why, command);
+});
+
+test("解释器 -c / -e 后面的脚本正文当数据，不当路径", () => {
+  const root = "E:/Projects/Work Tree";
+  const opts = { platform: "win32" };
+  for (const command of [
+    'python -c "try:\\n  pass\\nexcept Exception as e:\\n  pass" | Set-Content .\\dump.py',
+    'python -c "try:\\n  pass\\nexcept Exception as e:\\n  pass" | Set-Content $p',
+    "python -c \"print('../x')\" | Set-Content ./o.txt",
+    "node -e \"console.log('..')\" > out.txt"
+  ])
+    assert.equal(screenCommand(command, root, opts), null, command);
+  // 普通命令的引号参数不是解释器正文，仍照旧受检
+  assert.match(screenCommand('Set-Content .\\a "see C:\\Windows\\temp\\x"', root, opts) || "", /越出了工作目录/);
 });
 
 test("许多 cmd 调用与引号：判引号里的重定向不按调用数乘引号数扫", () => {

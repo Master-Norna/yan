@@ -11,11 +11,16 @@ const { addAbortListener } = require("node:events");
 const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { jsonRoute, requestSignal, onResponseSettled } = require("./http.js");
-const { fetchPublicResponse } = require("./web.js");
+const { fetchAllowedHostResponse } = require("./web.js");
 
 const RELEASES = "https://github.com/yan-systems/yan/releases";
 const API = "https://api.github.com/repos/yan-systems/yan/releases";
 const LATEST = `${API}/latest`;
+// 更新只跟 GitHub 的这几处说话：发布信息在 api.github.com / github.com，下载由 github.com 重定向到发布包的 CDN。
+// 重定向每一跳也都只许落在这张表里；地址都是写死的常量，不接用户给的网址，不必走带地址门禁的固定 IP 连接，
+// 走 Node 默认的全局 agent（server.js 在 Node 24 上设了 setGlobalProxyFromEnv），开着系统代理或设了 HTTPS_PROXY 时能出网
+const UPDATE_HOSTS = ["api.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
+const fetchUpdateResponse = (url, options) => fetchAllowedHostResponse(url, UPDATE_HOSTS, options);
 const MAX_ZIP = 300 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT = 15 * 60 * 1000;
 const ZIP_HEAD = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
@@ -102,13 +107,13 @@ function takeLaunchToken(dir = "") {
   } catch {}
   return typeof data?.token === "string" ? data.token : "";
 }
-// 包含判定按平台语义，不拿 resolve 后的字符串逐字比：Windows 大小写不敏感（C:\Apps\言 与 C:\apps\言 是同一处），
-// 逐字比会把同一个根判成「在外」，更新时就敢把含存储根的旧程序目录整个移走。POSIX 仍逐字。
+// 路径比较按平台语义：Windows 大小写不敏感（C:\Apps\言 与 C:\apps\言 是同一处），POSIX 仍逐字。
+const pathKey = value => (process.platform === "win32" ? value.toLowerCase() : value);
+// 包含判定按平台语义，不拿 resolve 后的字符串逐字比：逐字比会把同一个根判成「在外」，更新时就敢把含存储根的旧程序目录整个移走。
 const inside = (child, parent) => {
   const from = realPathTail(parent),
     to = realPathTail(child),
-    key = value => (process.platform === "win32" ? value.toLowerCase() : value),
-    rel = path.relative(key(from), key(to));
+    rel = path.relative(pathKey(from), pathKey(to));
   return !rel || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 };
 // 发布信息（Release 的 JSON）有大小上限，过了一律不认
@@ -136,7 +141,7 @@ async function readReleaseJson(response) {
 // 要装的那一版里这个包应有的 SHA-256：GitHub 给每个上传的资产算好了 digest，与发布信息同一条 TLS 回来。
 // 只从服务端取，不认页面回传的——页面说这份包是什么，是它自己的事
 async function releaseDigest(version, name, url, signal) {
-  const { response } = await fetchPublicResponse(`${API}/tags/v${version}`, {
+  const { response } = await fetchUpdateResponse(`${API}/tags/v${version}`, {
     headers: { Accept: "application/vnd.github+json" },
     signal
   });
@@ -232,7 +237,7 @@ async function verifyInstalledPackage(file, { refetch } = {}) {
 // 不各自写同一个 .part——先落定的把它改名走了，另一路核验时就 ENOENT，报一句「下载失败」
 /** @type {Map<string, Promise<any>>} */
 const packageQueues = new Map();
-async function downloadTo(url, file, signal, digest = "", fetchImpl = fetchPublicResponse) {
+async function downloadTo(url, file, signal, digest = "", fetchImpl = fetchUpdateResponse) {
   signal?.throwIfAborted();
   const previous = packageQueues.get(file);
   let stopWaiting;
@@ -391,8 +396,10 @@ const PART_ALIVE_MS = 24 * 60 * 60 * 1000;
 // 与 releaseName 和 downloadOne 一致。随机数转 36 进制后截取至多六位，也可能不足六位（值为 0 时为空）。
 const PART_PACKAGE =
   /^yan-(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-(?:win-x64|mac-arm64)\.zip\.part-[1-9]\d*-[0-9a-z]+-[0-9a-z]{0,6}$/;
+// rememberDigest 写摘要也先写临时名 `${file}.sha256.part-<pid>` 再改名；恰在两步之间被强杀同样会留下它
+const PART_DIGEST = /^yan-(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-(?:win-x64|mac-arm64)\.zip\.sha256\.part-[1-9]\d*$/;
 function sweepPartialPackages(dir, now = Date.now()) {
-  return sweepPackageFiles(dir, (name, stat) => PART_PACKAGE.test(name) && now - stat.mtimeMs >= PART_ALIVE_MS);
+  return sweepPackageFiles(dir, (name, stat) => (PART_PACKAGE.test(name) || PART_DIGEST.test(name)) && now - stat.mtimeMs >= PART_ALIVE_MS);
 }
 // 旧版下载包只在启动时收，留当天的包给可能还打开的另一份便携版。
 const RETIRED_PACKAGE = /^yan-([0-9]+\.[0-9]+\.[0-9]+)-(?:win-x64|mac-arm64)\.zip(?:\.sha256)?$/;
@@ -455,7 +462,13 @@ function sweepOldPrograms(programDir, version) {
       const info = fs.lstatSync(marker);
       if (!info.isFile() || info.size > 8192) continue;
       const retired = JSON.parse(fs.readFileSync(marker, "utf8"));
-      if (retired?.programDir !== path.resolve(programDir) || !olderVersion(retired.version, version)) continue;
+      // 凭据里的程序目录可能是从另一种大小写拼写启动时写下的（process.execPath 保留启动拼写），按平台口径比
+      if (
+        typeof retired?.programDir !== "string" ||
+        pathKey(retired.programDir) !== pathKey(path.resolve(programDir)) ||
+        !olderVersion(retired.version, version)
+      )
+        continue;
     } catch {
       continue;
     }
@@ -492,7 +505,7 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
   return {
     openRoutes: {
       "POST /api/update/check": jsonRoute(async (_body, _req, res) => {
-        const { response } = await fetchPublicResponse(LATEST, {
+        const { response } = await fetchUpdateResponse(LATEST, {
           headers: { Accept: "application/vnd.github+json" },
           signal: requestSignal(res)
         });
