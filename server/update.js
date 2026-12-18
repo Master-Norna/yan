@@ -107,13 +107,13 @@ function takeLaunchToken(dir = "") {
   } catch {}
   return typeof data?.token === "string" ? data.token : "";
 }
-// 包含判定按平台语义，不拿 resolve 后的字符串逐字比：Windows 大小写不敏感（C:\Apps\言 与 C:\apps\言 是同一处），
-// 逐字比会把同一个根判成「在外」，更新时就敢把含存储根的旧程序目录整个移走。POSIX 仍逐字。
+// 路径比较按平台语义：Windows 大小写不敏感（C:\Apps\言 与 C:\apps\言 是同一处），POSIX 仍逐字。
+const pathKey = value => (process.platform === "win32" ? value.toLowerCase() : value);
+// 包含判定按平台语义，不拿 resolve 后的字符串逐字比：逐字比会把同一个根判成「在外」，更新时就敢把含存储根的旧程序目录整个移走。
 const inside = (child, parent) => {
   const from = realPathTail(parent),
     to = realPathTail(child),
-    key = value => (process.platform === "win32" ? value.toLowerCase() : value),
-    rel = path.relative(key(from), key(to));
+    rel = path.relative(pathKey(from), pathKey(to));
   return !rel || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 };
 // 发布信息（Release 的 JSON）有大小上限，过了一律不认
@@ -462,7 +462,13 @@ function sweepOldPrograms(programDir, version) {
       const info = fs.lstatSync(marker);
       if (!info.isFile() || info.size > 8192) continue;
       const retired = JSON.parse(fs.readFileSync(marker, "utf8"));
-      if (retired?.programDir !== path.resolve(programDir) || !olderVersion(retired.version, version)) continue;
+      // 凭据里的程序目录可能是从另一种大小写拼写启动时写下的（process.execPath 保留启动拼写），按平台口径比
+      if (
+        typeof retired?.programDir !== "string" ||
+        pathKey(retired.programDir) !== pathKey(path.resolve(programDir)) ||
+        !olderVersion(retired.version, version)
+      )
+        continue;
     } catch {
       continue;
     }
