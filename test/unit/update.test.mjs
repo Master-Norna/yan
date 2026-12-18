@@ -722,10 +722,16 @@ test("更新目录里下了一半的残件：放过一天以上的收掉，新�
     const stale = [
         "yan-1.10.0-win-x64.zip.part-42-abc123-deadbe",
         "yan-1.10.0-mac-arm64.zip.part-42-abc123-i",
-        "yan-1.10.1-mac-arm64.zip.part-42-abc123-"
+        "yan-1.10.1-mac-arm64.zip.part-42-abc123-",
+        "yan-1.10.0-win-x64.zip.sha256.part-42"
       ],
-      fresh = "yan-1.11.0-win-x64.zip.part-43-def456-cafeba",
-      unrelated = ["yan-1.9.0-win-x64.zip", "手工备份.part-notes", "yan-1.10.0-win-x64.zip.part-42-abc123-backups"],
+      fresh = ["yan-1.11.0-win-x64.zip.part-43-def456-cafeba", "yan-1.11.0-win-x64.zip.sha256.part-43"],
+      unrelated = [
+        "yan-1.9.0-win-x64.zip",
+        "手工备份.part-notes",
+        "yan-1.10.0-win-x64.zip.part-42-abc123-backups",
+        "yan-1.10.0-win-x64.zip.sha256.part-abc"
+      ],
       dirName = "yan-1.10.0-win-x64.zip.part-42-abc123-abcdef",
       now = Date.now(),
       oldTime = new Date(now - 2 * 24 * 60 * 60 * 1000);
@@ -734,14 +740,14 @@ test("更新目录里下了一半的残件：放过一天以上的收掉，新�
       fs.writeFileSync(file, "x");
       fs.utimesSync(file, oldTime, oldTime);
     }
-    fs.writeFileSync(path.join(dir, fresh), "x");
+    for (const name of fresh) fs.writeFileSync(path.join(dir, name), "x");
     fs.mkdirSync(path.join(dir, dirName));
     fs.utimesSync(path.join(dir, dirName), oldTime, oldTime);
     // 目录读不出来时照旧返回 0，不抛
     assert.equal(sweepPartialPackages(path.join(dir, "没有这一层"), now), 0);
     assert.equal(sweepPartialPackages(dir, now), stale.length);
     for (const name of stale) assert.equal(fs.existsSync(path.join(dir, name)), false, name);
-    for (const name of [fresh, ...unrelated, dirName]) assert.equal(fs.existsSync(path.join(dir, name)), true, name);
+    for (const name of [...fresh, ...unrelated, dirName]) assert.equal(fs.existsSync(path.join(dir, name)), true, name);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

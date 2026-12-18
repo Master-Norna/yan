@@ -391,8 +391,10 @@ const PART_ALIVE_MS = 24 * 60 * 60 * 1000;
 // 与 releaseName 和 downloadOne 一致。随机数转 36 进制后截取至多六位，也可能不足六位（值为 0 时为空）。
 const PART_PACKAGE =
   /^yan-(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-(?:win-x64|mac-arm64)\.zip\.part-[1-9]\d*-[0-9a-z]+-[0-9a-z]{0,6}$/;
+// rememberDigest 写摘要也先写临时名 `${file}.sha256.part-<pid>` 再改名；恰在两步之间被强杀同样会留下它
+const PART_DIGEST = /^yan-(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-(?:win-x64|mac-arm64)\.zip\.sha256\.part-[1-9]\d*$/;
 function sweepPartialPackages(dir, now = Date.now()) {
-  return sweepPackageFiles(dir, (name, stat) => PART_PACKAGE.test(name) && now - stat.mtimeMs >= PART_ALIVE_MS);
+  return sweepPackageFiles(dir, (name, stat) => (PART_PACKAGE.test(name) || PART_DIGEST.test(name)) && now - stat.mtimeMs >= PART_ALIVE_MS);
 }
 // 旧版下载包只在启动时收，留当天的包给可能还打开的另一份便携版。
 const RETIRED_PACKAGE = /^yan-([0-9]+\.[0-9]+\.[0-9]+)-(?:win-x64|mac-arm64)\.zip(?:\.sha256)?$/;
