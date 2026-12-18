@@ -81,7 +81,7 @@ function load(t) {
     [
       "./web.js",
       {
-        async fetchPublicResponse(_url, { signal }) {
+        async fetchAllowedHostResponse(_url, _hosts, { signal }) {
           hooks.release();
           signal.throwIfAborted();
           return { response: new Response(JSON.stringify({ assets: [asset] })) };

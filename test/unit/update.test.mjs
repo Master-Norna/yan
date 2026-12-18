@@ -5,13 +5,24 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
+import dns from "node:dns";
+import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
 
-const { selectRelease, releaseName, programDirOf, sweepInstallers, sweepOldPrograms, sweepPartialPackages, sweepOldPackages, downloadTo } =
-  createRequire(import.meta.url)("../../server/update.js");
+const {
+  selectRelease,
+  releaseName,
+  programDirOf,
+  sweepInstallers,
+  sweepOldPrograms,
+  sweepPartialPackages,
+  sweepOldPackages,
+  downloadTo,
+  routes
+} = createRequire(import.meta.url)("../../server/update.js");
 const { extractZip, swap, restore, retireBackup, stopLaunched, gone, waitStarted, portFree, waitPortFree } = createRequire(import.meta.url)(
   "../../server/update-runner.js"
 );
@@ -563,6 +574,128 @@ test("核验更新缓存期间取消：不返回缓存命中，也不再下载",
     await Promise.allSettled([download]);
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// 更新走 Node 默认的全局 agent：server.js 在 Node 24 上用 setGlobalProxyFromEnv 换过 http/https.globalAgent，
+// 开系统代理时只有默认 agent 那条路会照代理出网。原先的 pinnedFetch 传 agent:false + 固定 lookup，
+// 新建的 Agent 没带 proxyEnv、直接连 GitHub，直连不通时就超时。
+function mockHttps(t, respond) {
+  const calls = [],
+    original = https.request;
+  https.request = (url, options, callback) => {
+    calls.push({ url: String(url?.href ?? url), options });
+    const request = { on() {}, once() {}, end() {}, destroy() {} };
+    queueMicrotask(() => {
+      const { status = 200, headers = {}, body = "" } = respond(url, options),
+        bytes = Buffer.isBuffer(body) ? body : Buffer.from(String(body)),
+        incoming = Readable.from(bytes.length ? [bytes] : []);
+      incoming.statusCode = status;
+      incoming.headers = headers;
+      incoming.rawHeaders = Object.entries(headers).flatMap(([name, value]) => [name, String(value)]);
+      callback(incoming);
+    });
+    return request;
+  };
+  t.after(() => {
+    https.request = original;
+  });
+  return calls;
+}
+function mockDns(t) {
+  const original = dns.promises.lookup;
+  dns.promises.lookup = async () => [{ address: "140.82.112.6", family: 4 }];
+  t.after(() => {
+    dns.promises.lookup = original;
+  });
+}
+function fakeResponse() {
+  const res = {
+    status: 0,
+    text: "",
+    headersSent: false,
+    writableEnded: false,
+    destroyed: false,
+    on() {},
+    once() {},
+    removeListener() {},
+    setHeader() {},
+    writeHead(code) {
+      res.status = code;
+      res.headersSent = true;
+    },
+    end(chunk) {
+      res.text = String(chunk || "");
+      res.writableEnded = true;
+    }
+  };
+  return res;
+}
+
+test("检查更新走默认全局 agent：不传 agent:false 与固定 lookup", async t => {
+  mockDns(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-update-check-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const latest = {
+    tag_name: "v1.10.0",
+    draft: false,
+    prerelease: false,
+    assets: [
+      {
+        name: "yan-1.10.0-win-x64.zip",
+        state: "uploaded",
+        browser_download_url: "https://github.com/yan-systems/yan/releases/download/v1.10.0/yan-1.10.0-win-x64.zip"
+      }
+    ]
+  };
+  const calls = mockHttps(t, () => ({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify(latest) }));
+  const res = fakeResponse();
+  await routes({ version: "1.9.9", port: 0, storeRoot: () => dir, busy: () => "" }).openRoutes["POST /api/update/check"](
+    Readable.from([Buffer.from("{}")]),
+    res
+  );
+  assert.equal(res.status, 200, res.text);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.github.com/repos/yan-systems/yan/releases/latest");
+  assert.equal(calls[0].options.agent, undefined, "用默认 globalAgent，才带得上 setGlobalProxyFromEnv 设的代理");
+  assert.equal(calls[0].options.lookup, undefined, "不把代理主机钉到 GitHub 的 IP 上");
+  assert.equal(calls[0].options.headers.Accept, "application/vnd.github+json");
+});
+
+test("下载更新只跟 GitHub 的主机：重定向逐跳复核，跳到表外不跟", async t => {
+  mockDns(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yan-update-hosts-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const zip = makeZip({ "package.json": '{"version":"1.10.0"}' }),
+    digest = createHash("sha256").update(zip).digest("hex"),
+    name = "yan-1.10.0-win-x64.zip",
+    url = "https://github.com/yan-systems/yan/releases/download/v1.10.0/" + name,
+    cdn = "https://release-assets.githubusercontent.com/github-production-release-asset/1/abc",
+    badName = "yan-1.10.1-win-x64.zip",
+    badUrl = "https://github.com/yan-systems/yan/releases/download/v1.10.1/" + badName,
+    badCdn = "https://evil.example/yan.zip";
+  const calls = mockHttps(t, target => {
+    if (target.href === url) return { status: 302, headers: { location: cdn } };
+    if (target.href === badUrl) return { status: 302, headers: { location: badCdn } };
+    return { status: 200, headers: { "content-length": String(zip.length) }, body: zip };
+  });
+  const file = path.join(dir, name),
+    download = await downloadTo(url, file, AbortSignal.timeout(5000), digest);
+  assert.equal(download.bytes, zip.length);
+  assert.deepEqual(fs.readFileSync(file), zip);
+  assert.deepEqual(
+    calls.map(call => call.url),
+    [url, cdn],
+    "github.com 的发布包重定向到 GitHub 的 CDN 照常跟"
+  );
+  for (const call of calls) {
+    assert.equal(call.options.agent, undefined);
+    assert.equal(call.options.lookup, undefined);
+  }
+  const badFile = path.join(dir, badName),
+    before = calls.length;
+  await assert.rejects(downloadTo(badUrl, badFile, AbortSignal.timeout(5000), digest), /不允许访问 evil\.example/);
+  assert.equal(calls.length, before + 1, "只发出 github.com 那一跳，不连表外主机");
+  assert.equal(fs.existsSync(badFile), false);
 });
 
 test("执行器目录只回收跑完的，运行中与别的临时文件不动", () => {

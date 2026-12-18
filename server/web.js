@@ -183,12 +183,17 @@ const pinnedLookup = addresses => (_host, options, done) => {
   if (options.all) done(null, list);
   else done(null, list[0].address, list[0].family);
 };
-function pinnedFetch(url, options, addresses) {
+// 发一条 HTTP(S) 请求并包成 Response（压缩解码、HEAD/204 的空正文都在这里）。
+// 给了 addresses 是地址门禁那一路：连接只走刚验过的 IP、另起一个不带代理的 Agent（agent: false）。
+// 不给则走 Node 默认的全局 agent：server.js 在 Node 24 上用 http.setGlobalProxyFromEnv 换过 http/https.globalAgent，
+// 开着系统代理或设了 HTTPS_PROXY 时会照代理出网。全局代理这一路不能同时传 agent: false 与固定 lookup——
+// 那样新建的 Agent 没带 proxyEnv，等于直连，代理主机还会被钉到目标域名的 IP 上。
+function requestResponse(url, options, addresses) {
   if (url.username || url.password) return Promise.reject(Error("请用请求头提供认证，不在网址里放凭据"));
   return new Promise((resolve, reject) => {
     const request = (url.protocol === "https:" ? https : http).request(
       url,
-      { ...options, lookup: pinnedLookup(addresses), agent: false },
+      addresses ? { ...options, lookup: pinnedLookup(addresses), agent: false } : options,
       incoming => {
         const headers = new Headers();
         for (let i = 0; i < incoming.rawHeaders.length; i += 2) headers.append(incoming.rawHeaders[i], incoming.rawHeaders[i + 1]);
@@ -218,33 +223,15 @@ function pinnedFetch(url, options, addresses) {
 // 走受管转发的请求带这个头；桥接收到带它的 /api/ 请求一律拒绝。http_request / download_file 能打本机，
 // 不设这一道，模型就能借它们调桥接自己的执事接口，绕过请示与沙箱在沙箱外跑指令（无 Origin、Host 也对得上）
 const OUTBOUND_MARK = "x-yan-outbound";
-// 带方法与请求体的公网请求（http_request / download_file 用）：同样的地址门禁，跳转逐跳再查；返回的是 Response，正文由调用者按需读
-async function fetchPublicResponse(
-  url,
-  {
-    method = "GET",
-    headers = {},
-    body = null,
-    timeout = 30000,
-    allowLoopback = false,
-    allowPrivate = false,
-    allowPrivateFirstHop = false,
-    signal = null
-  } = {}
-) {
+// 逐跳发请求并跟随重定向（最多 5 跳）：open(url, options, redirects) 决定这一跳怎么连、也由它复核地址；
+// 跨来源不替调用方转交自定义头与请求正文
+async function followResponse(url, { method = "GET", headers = {}, body = null, timeout = 30000, signal = null }, open) {
   let current = new URL(url);
   // 调用方的中止（页面走了、这一问停了）与超时一并算数；没传即照旧只有超时
   const deadline = AbortSignal.timeout(timeout),
     stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
   for (let redirects = 0; redirects <= 5; redirects++) {
-    // 审查许可只给首跳，不能让对端借重定向把许可转交别的内网服务；径行仍可逐跳访问。
-    // 第二跳起（redirects > 0）此前已经发出过请求：撞到内网时页面不能重放，要连目标地址一并回
-    const addresses = await assertPublicUrl(current, {
-      allowLoopback: allowLoopback && (!allowPrivateFirstHop || redirects === 0),
-      allowPrivate: allowPrivate || (allowPrivateFirstHop && redirects === 0),
-      afterRedirect: redirects > 0
-    });
-    const response = await pinnedFetch(
+    const response = await open(
       current,
       {
         method,
@@ -252,7 +239,7 @@ async function fetchPublicResponse(
         body: body && !["GET", "HEAD"].includes(method) ? body : undefined,
         signal: stop
       },
-      addresses
+      redirects
     );
     if (response.status >= 300 && response.status < 400 && response.headers.get("location")) {
       await response.body?.cancel().catch(() => {});
@@ -280,6 +267,41 @@ async function fetchPublicResponse(
     return { response, url: current.href };
   }
   throw Error("跳转次数过多");
+}
+// 带方法与请求体的公网请求（http_request / download_file 用）：同样的地址门禁，跳转逐跳再查；返回的是 Response，正文由调用者按需读
+async function fetchPublicResponse(
+  url,
+  {
+    method = "GET",
+    headers = {},
+    body = null,
+    timeout = 30000,
+    allowLoopback = false,
+    allowPrivate = false,
+    allowPrivateFirstHop = false,
+    signal = null
+  } = {}
+) {
+  return followResponse(url, { method, headers, body, timeout, signal }, async (current, options, redirects) => {
+    // 审查许可只给首跳，不能让对端借重定向把许可转交别的内网服务；径行仍可逐跳访问。
+    // 第二跳起（redirects > 0）此前已经发出过请求：撞到内网时页面不能重放，要连目标地址一并回
+    const addresses = await assertPublicUrl(current, {
+      allowLoopback: allowLoopback && (!allowPrivateFirstHop || redirects === 0),
+      allowPrivate: allowPrivate || (allowPrivateFirstHop && redirects === 0),
+      afterRedirect: redirects > 0
+    });
+    return requestResponse(current, options, addresses);
+  });
+}
+// 只认给定几处主机的公网请求（更新用：主机表写死在调用方，不接用户给的网址）：每跳都须是表里的 https 主机，
+// 走 Node 默认全局 agent 以便随全局代理出网（见 requestResponse），重定向的逐跳复核与跨来源规矩同 fetchPublicResponse
+async function fetchAllowedHostResponse(url, hosts, { method = "GET", headers = {}, body = null, timeout = 30000, signal = null } = {}) {
+  const listed = new Set([...hosts].map(host => String(host).toLowerCase()));
+  return followResponse(url, { method, headers, body, timeout, signal }, async (current, options) => {
+    if (current.protocol !== "https:") throw Error("只支持 https 地址");
+    if (!listed.has(current.hostname.toLowerCase())) throw Error(`不允许访问 ${current.hostname}`);
+    return requestResponse(current, options, null);
+  });
 }
 // 协议层报错正文的预算：报错只用得上开头那几句话（status、一条 message），整份读进来没有用处；
 // 网关或中转回一份没完的正文时，整份收进内存一样能把桥接撑死。读满这个数还没完就停下、掐掉正文，
@@ -505,6 +527,7 @@ module.exports = {
   assertPublicUrl,
   pinnedLookup,
   fetchPublicResponse,
+  fetchAllowedHostResponse,
   readLimitedBytes,
   ERROR_BODY_LIMIT
 };

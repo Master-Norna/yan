@@ -11,11 +11,16 @@ const { addAbortListener } = require("node:events");
 const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { jsonRoute, requestSignal, onResponseSettled } = require("./http.js");
-const { fetchPublicResponse } = require("./web.js");
+const { fetchAllowedHostResponse } = require("./web.js");
 
 const RELEASES = "https://github.com/yan-systems/yan/releases";
 const API = "https://api.github.com/repos/yan-systems/yan/releases";
 const LATEST = `${API}/latest`;
+// 更新只跟 GitHub 的这几处说话：发布信息在 api.github.com / github.com，下载由 github.com 重定向到发布包的 CDN。
+// 重定向每一跳也都只许落在这张表里；地址都是写死的常量，不接用户给的网址，不必走带地址门禁的固定 IP 连接，
+// 走 Node 默认的全局 agent（server.js 在 Node 24 上设了 setGlobalProxyFromEnv），开着系统代理或设了 HTTPS_PROXY 时能出网
+const UPDATE_HOSTS = ["api.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
+const fetchUpdateResponse = (url, options) => fetchAllowedHostResponse(url, UPDATE_HOSTS, options);
 const MAX_ZIP = 300 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT = 15 * 60 * 1000;
 const ZIP_HEAD = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
@@ -136,7 +141,7 @@ async function readReleaseJson(response) {
 // 要装的那一版里这个包应有的 SHA-256：GitHub 给每个上传的资产算好了 digest，与发布信息同一条 TLS 回来。
 // 只从服务端取，不认页面回传的——页面说这份包是什么，是它自己的事
 async function releaseDigest(version, name, url, signal) {
-  const { response } = await fetchPublicResponse(`${API}/tags/v${version}`, {
+  const { response } = await fetchUpdateResponse(`${API}/tags/v${version}`, {
     headers: { Accept: "application/vnd.github+json" },
     signal
   });
@@ -232,7 +237,7 @@ async function verifyInstalledPackage(file, { refetch } = {}) {
 // 不各自写同一个 .part——先落定的把它改名走了，另一路核验时就 ENOENT，报一句「下载失败」
 /** @type {Map<string, Promise<any>>} */
 const packageQueues = new Map();
-async function downloadTo(url, file, signal, digest = "", fetchImpl = fetchPublicResponse) {
+async function downloadTo(url, file, signal, digest = "", fetchImpl = fetchUpdateResponse) {
   signal?.throwIfAborted();
   const previous = packageQueues.get(file);
   let stopWaiting;
@@ -492,7 +497,7 @@ function routes({ version, port, storeRoot, busy, findProgramDir = programDirOf 
   return {
     openRoutes: {
       "POST /api/update/check": jsonRoute(async (_body, _req, res) => {
-        const { response } = await fetchPublicResponse(LATEST, {
+        const { response } = await fetchUpdateResponse(LATEST, {
           headers: { Accept: "application/vnd.github+json" },
           signal: requestSignal(res)
         });
