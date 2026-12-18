@@ -184,6 +184,51 @@ function dropTailDrafts(key) {
     }
   if (any) saveStoreSoon();
 }
+// 关掉的页签留下 tail:<页签>:<键> 续稿：页签已结束（Web Lock「yan-tab:<号>」已放开），本页读不到、也永远看不见。
+// 把它收成无页签旧续稿 tail:<键>，走同一道「取回旧续稿」入口，不静默删掉用户打的字。
+// 同一键有几格死页签续稿时取最新的一格（其余原样留着，不丢字）；该键已有旧续稿格时不盖。
+// 列不出活页签（没有 Web Locks，或查询失败）时整件事不做：分不清哪格是死页签，宁可原样留着。
+async function adoptOrphanTails() {
+  const locks = typeof navigator === "undefined" ? null : navigator.locks;
+  if (typeof locks?.query !== "function" || !store.drafts) return 0;
+  let held;
+  try {
+    held = (await locks.query())?.held || [];
+  } catch {
+    return 0;
+  }
+  const live = new Set([TAB_ID]);
+  for (const lock of held) {
+    const name = String(lock?.name || "");
+    if (name.startsWith(TAB_LOCK_PREFIX)) live.add(name.slice(TAB_LOCK_PREFIX.length));
+  }
+  const newest = new Map();
+  for (const [at, value] of Object.entries(store.drafts)) {
+    if (!at.startsWith(TAIL_DRAFT_PREFIX)) continue;
+    const rest = at.slice(TAIL_DRAFT_PREFIX.length),
+      cut = rest.indexOf(":");
+    if (cut < 0) continue;
+    const tab = rest.slice(0, cut),
+      key = rest.slice(cut + 1);
+    if (!key || key.includes(":") || live.has(tab)) continue;
+    const draft = normalizeDraft(value);
+    if (!draft.text && !draft.attachments.length && !draft.quote) continue;
+    const prev = newest.get(key);
+    if (!prev || Number(draft.updatedAt || 0) > Number(prev.draft.updatedAt || 0)) newest.set(key, { at, draft });
+  }
+  let adopted = 0;
+  for (const [key, { at, draft }] of newest) {
+    const oldAt = TAIL_DRAFT_PREFIX + key;
+    if (store.drafts[oldAt]) continue;
+    store.drafts[oldAt] = { ...draft, updatedAt: draft.updatedAt || now() };
+    delete store.drafts[at];
+    adopted++;
+  }
+  if (!adopted) return 0;
+  saveStoreSoon();
+  renderOldTail();
+  return adopted;
+}
 // #626 留下的旧续稿：键是 tail:<键>（没有页签，新的带页签是 tail:<页签>:<键>）。升级之后本页签读不到它——
 // 那头是往日的页签名号——也不该自动塞进输入框（会盖了正在打的字、或挡下别页的共享草稿），按需由「取回旧续稿」搬成本页签的续稿。
 // 本页签已经有自己的续稿（后来打的、更新的一份）时不算可取：旧稿不许盖掉新稿
