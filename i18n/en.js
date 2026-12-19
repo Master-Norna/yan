@@ -475,8 +475,8 @@ var YAN_EN = {
   "操作结果未知，请先核实": "Operation outcome unknown; verify before retrying",
 
   // ---- 记忆 ----
-  "每一问带上最新的整份记忆，模型自行决定记入、更新与忘记。记忆一类一份，要记便把那一类整份改过，行迹里写作「记入」。":
-    "Every question includes the latest full memory. The main model decides what to remember, update, or forget. Memory is kept as one text per category; the model rewrites that category, shown as “Remember” under Steps.",
+  "每一问带上最新的记忆，模型自行决定记入、更新与忘记。记忆一类一份，带进对话时短条带全文，长条只带标题与开头，要看全文用 `recall` 按类翻阅；要记便把那一类整份改过，行迹里写作「记入」。":
+    "Each question carries the latest memory, and the main model decides what to remember, update or forget. Memory is kept as one text per category; in chats, short entries come in full while long ones show only the title and opening, with `recall` to read the whole entry by category. To record something, the model rewrites that category in full, shown as “Remember” under Steps.",
   "设置 → 记忆左列各类，右边是选中那一类的全文，点「修改」编辑，改空即删去这一类；分类名亦可改，改作已有之名即并为一类。关掉「带进对话」，便不带也不记，记忆仍在。":
     "Settings → Memory lists categories on the left and the selected text on the right. Choose Modify to edit; empty text deletes the category. Renaming a category to an existing name merges them. Turning off Include in chats stops including and recording memory while keeping it saved.",
   "查旧对话、读旧对话两件常给，与记忆开不开无关。": "Searching and reading past chats are always available, whether memory is on or off.",
@@ -2001,14 +2001,14 @@ var YAN_EN = {
     "If the page says the bridge isn't connected, the bridge has most likely exited (the start.cmd window was closed, or the bridge started by 言.exe hit an error). Start it again and the page reconnects on the next send.",
   "右下角「上下文」在作答中显示本答这一轮请求送出多少 token（接口每回一轮报的用量；一答之内撮要之后先按折叠后的估算更新，下一轮再校正），空闲时估下一问约送出多少，点之可撮要前文：此前的问答由模型撮要成一份（目标、事实、决定、改过的文件、待办），此后每一问只带这份撮要与其后的消息，页面上的记录仍在，只是折起。模型设置里填了上下文窗口，过七成半便自动撮要；没填则等接口回说放不下时再撮，想早些撮、省些墨，填小一点即可。":
     "“Context” at the bottom right shows how many tokens this answer's current request sends while a reply is streaming (as reported by the API each round; after the model folds earlier rounds it updates at once from the folded estimate, then corrects itself on the next round), and otherwise estimates how many the next message will send. Click it to summarize what came before. The model condenses the earlier exchange into one summary (goals, facts, decisions, changed files, to-dos), and from then on each message carries only that summary and what follows. The record on the page stays, just folded. If the model's context window is set, this happens automatically past 75%; if not, it waits until the API says the context won't fit. To summarize earlier and spend fewer tokens, set a smaller window.",
-  "首问之后模型自动拟题，略耗额度；手改过的标题不再覆盖。设置 → 通用可关。":
-    "After the first question the model writes a title, which costs a little quota; a title you've edited by hand is never overwritten. Turn this off in Settings → General.",
+  "首问之后模型自动拟题，略耗额度；手改过的标题不再覆盖。设置 → 专司可关。":
+    "After the first question the model writes a title, which costs a little quota; a title you've edited by hand is never overwritten. Turn this off in Settings → Roles.",
   "接口、余墨与思考": "APIs, token limits and thinking",
   "一个模型一张卡，接口、用量上限、思考档位与高级配置各自记着；输入框旁的模型菜单随时可换。":
     "Each model gets its own card that remembers its API, usage limit, thinking level and advanced settings; switch models any time from the menu beside the input box.",
-  三种接口: "Three API types",
-  "**OpenAI 兼容**：多数服务与中转站，走 chat/completions。**Anthropic**：走 Messages API。**ChatGPT 订阅**：点「登录」，在浏览器里以 ChatGPT 账号授权，不填 Key，用量记在订阅上，可在 ChatGPT 的设置中查看、设限。":
-    "**OpenAI-compatible**: most services and relays, via chat/completions. **Anthropic**: via the Messages API. **ChatGPT subscription**: click “Sign in” and authorize with your ChatGPT account in the browser. No key needed; usage counts against the subscription and can be viewed and capped in ChatGPT's settings.",
+  四种接口: "Four API types",
+  "**硅基流动**：地址已填好，填上自己的 API Key 即可。**OpenAI 兼容**：多数服务与中转站，走 chat/completions。**Anthropic**：走 Messages API。**ChatGPT 订阅**：点「登录」，在浏览器里以 ChatGPT 账号授权，不填 Key，用量记在订阅上，可在 ChatGPT 的设置中查看、设限。":
+    "**SiliconFlow**: the base URL is prefilled; just add your own API key. **OpenAI-compatible**: most services and relays, via chat/completions. **Anthropic**: via the Messages API. **ChatGPT subscription**: click “Sign in” and authorize with your ChatGPT account in the browser. No key needed; usage counts against the subscription and can be viewed and capped in ChatGPT's settings.",
   "「用量上限」留空即不限，顶栏只记所耗；设了便是余墨，随用随减，耗尽即止。调高上限或换一个模型，便可在原处续写。":
     "Leave “Usage limit” empty for no limit, and the top bar only counts what's spent. Set it and it becomes tokens left, shrinking as you go and stopping when it runs out. Raise the limit or switch models to continue where you left off.",
   "点顶栏那一笔墨，模型一栏顶上是一年的用量：一日一点，墨越浓、点越大，那天用得越多；今天圈一道朱，指上一点见当日主答、帮手、旁注、审查、生图各多少。拟题与整理前文算在主答里，生图记张数。点下面一类只看那一类，再点回到总量。":
@@ -2038,8 +2038,8 @@ var YAN_EN = {
   "指令在你的机器上、以你的权限执行，逐条可见。何时须经你首肯，由三档权限而定；沙箱在桥接一侧守护系统。":
     "Commands run on your machine with your permissions, and each one is visible. Which ones need your approval depends on the permission level; the sandbox guards the system from the bridge side.",
   三档权限: "Three permission levels",
-  "**问而后行**：明确只读的指令径行，其余逐条请示。**审而后行**：由桥接代审，寻常改动放行，只拦伤及系统、难以恢复者。**径行**：不再审查。输入框旁随时可换。":
-    "**Ask first**: recognized read-only commands run without asking; other commands require individual approval. **Auto-review**: the bridge reviews them, letting routine changes through and stopping only what would harm the system or be hard to undo. **Full auto**: no review. Switch any time beside the input box.",
+  "**问而后行**：明确只读的指令径行，其余逐条请示。**审而后行**：由桥接代审，寻常改动放行，只拦伤及系统、难以恢复者；设置 → 专司里开了审查，规则标疑的一步交另配的审查模型照你的原话再判，准了照做，驳了把理由交回主模型换路，不弹请示。**径行**：不再审查。输入框旁随时可换。":
+    "**Ask first**: recognized read-only commands run without asking; other commands require individual approval. **Auto-review**: the bridge reviews them, letting routine changes through and stopping only what would harm the system or be hard to undo; with review on under Settings → Roles, steps the rules flag go to a separate review model, judged against your own words: approved, they run; rejected, the reason goes back to the main model to try another way, with no prompt. **Full auto**: no review. Switch any time beside the input box.",
   "问而后行下从严：改动不出工作目录，机密文件不碰，动系统或直接外联的指令拦下，转请你定夺；机密的环境变量也不交给指令。审而后行与径行只守系统本身。总开关在设置 → 工具。":
     "Ask first is strict: changes stay inside the working folder, secret files are off limits, and commands that touch the system or connect out directly are stopped and passed to you; secret environment variables aren't given to commands either. Auto-review and Full auto only protect the system itself. The master switch is in Settings → Tools.",
   "指令规则是静态筛查。macOS 的问而后行在沙箱开启、系统支持时另限写盘；MCP 服务不受这层指令沙箱约束。":
@@ -2048,6 +2048,21 @@ var YAN_EN = {
     "**Anywhere** lets file tools use absolute paths outside their folder. **Folder only** limits them to the working folder or Files. With the sandbox on, Ask first always uses Folder only; otherwise the saved selection applies. This setting does not limit commands.",
   "作答时寄出键化为「止」：停下生成，桥接收束前台指令的进程树。已经挂上的后台指令与定时候照常。":
     "While the model answers, the send button becomes Stop. It stops generation and the bridge cleans up foreground command process trees. Already queued background commands and timers continue.",
+  "主答之外，各司一事的几位": "The few besides the main reply, each with a job",
+  "拟题、审查、生图这几件事，可各配一位专司；各自一份接口与 Key，不借模型栏里的那几份。":
+    "Titles, review and images can each have their own role, with its own API and key rather than borrowing the ones under Models.",
+  三张卡: "Three cards",
+  "设置 → 专司：拟题、审查、生图各一张卡；收起时一行只写职名与模型名（未配的不写），最右一粒朱点是开或已配、空圈是关或未配。点开先是开关，开了才铺开接口、地址、Key 与模型。":
+    "Settings → Roles: one card each for Titles, Review and Images. Collapsed, a card shows just the role name and model (none if unset), with a mark at the far right: a dot means on or configured, an empty ring means off or unset. Open it and the first row is the on/off switch; only when on do the API, base URL, key and model open up.",
+  "随这段对话的模型，只有开关。开着时，首问发出后模型自动拟题，略耗额度；手改过的标题不再覆盖。":
+    "Uses this conversation's own model; it has only a switch. When on, the model writes a title after the first question, costing a little quota; a title you've edited by hand is never overwritten.",
+  "审而后行里，规则标疑的一步交它照你的原话再判：只看你说过的话、图里的目标与守、将要做的那一步，不看工具输出与主模型的话。两步判：先给准或疑，疑了再写理由。准了照做；驳了把理由交回主模型叫它换路，不弹请示；一答里连驳三回或共二十回，停这一答。可另填接口、地址、Key 与模型，也可走 ChatGPT 订阅的登录账号。未开审查时照规则；审查不可用时，已送审的标疑一步不执行（只因越界的照原规则）。":
+    "Under Auto-review, steps the rules flag are judged by this role against your own words: it sees only what you've said, the goals and keeps in the intent, and the step about to happen — not tool output or the main model's words. It answers in two steps: first a plain pass or doubt, and on doubt a reason. Approved, the step runs; rejected, the reason goes back to the main model to try another way, with no prompt; three rejections in a row or twenty in all stop that reply. It can use its own API, base URL, key and model, or the signed-in ChatGPT account. With review off, the rules apply; when review is unavailable, a flagged step already sent to it doesn't run (a step flagged only for leaving the folder falls back to the original rules).",
+  "专司各自记一份接口与 Key，不与模型栏共用：同一份发，会挤掉主答的提示缓存，也给本机模型多添一路并发。":
+    "Each role keeps its own API and key, apart from Models: sending with the same profile would crowd out the main reply's prompt cache and add another concurrent stream to a local model.",
+  "接口可选硅基流动或 OpenAI 兼容（/images/generations），填好地址、Key 并选定模型。配好了，主模型才拿得到生图工具：画好的图存进卷宗（行里是工作目录），挂在那一步上，正文引它的文件名就地画出。":
+    "Pick SiliconFlow or an OpenAI-compatible API (/images/generations), fill in the base URL and key, and pick a model. Only then does the main model get the image tool: finished images go into Files (the working folder for an agent), attached to that step, and a filename cited in the reply draws the image in place.",
+  "只生图，不改图，也不作视频。": "Draws images only — no editing, image-to-image or video.",
   卷宗附件: "Files and attachments",
   "附件的来路，成品的归处": "Where attachments come from, where outputs go",
   "附件随一问送出；卷宗是跨对话的书架，常用文件收存于此。":
@@ -2103,13 +2118,16 @@ var YAN_EN = {
   "一项拆开还有许多步，便是模块，细项归在它里面，至多两层。里面都立住了，模块才算立住。卡片上的图只画一层，模块带「里面已立几项 ›」，点开钻入。手上的一步不挂在任何一项之下、孤悬于全局的，模型写不进去，须归入它所服务的模块。":
     "An item that breaks down into many steps is a module, with its details inside, at most two levels deep. A module is settled only when everything inside it is. The card's graph shows one level at a time; a module shows how many items inside are settled, with a › to drill in. The model can't add a loose step that hangs under nothing at the top level; it has to go into the module it serves.",
   凭据与待复核: "Evidence and rechecks",
-  "一项标成立时，记下它所凭的：文件、目录（`dir:`），或一条指令的输出（`cmd:`，如部署状态、依赖版本）。此后凭据变了——无论这一答改的、别的对话改的，还是你亲手改的——它便转为待复核，往上牵连的几项一并显出。同一项一答之内来回被打回三次，模型会收到一句「相持」。":
-    "When an item is marked settled, what backs it is recorded: files, folders (`dir:`), or a command's output (`cmd:`, such as a deployment status or dependency version). If that evidence later changes, whether by this reply, another conversation or your own hand, the item turns to needs recheck, and the items above it that depend on it show it too. If the same item is knocked back three times within one reply, the model is told it's at a stalemate.",
+  "一项标成立时，记下它所凭的：文件、目录（`dir:`）、探针（`cmd:`，一条指令的输出，如部署状态、依赖版本），或测试（`test:`，一条指令过没过，只看退出码）。此后凭据变了——无论这一答改的、别的对话改的，还是你亲手改的——它便转为待复核，往上牵连的几项一并显出。同一项一答之内来回被打回三次，模型会收到一句「相持」。":
+    "When an item is marked settled, what backs it is recorded: files, folders (`dir:`), probes (`cmd:`, a command's output such as a deployment status or dependency version), or tests (`test:`, whether a command passes, judged only by its exit code). If that evidence later changes, whether by this reply, another conversation or your own hand, the item turns to needs recheck, and the items above it that depend on it show it too. If the same item is knocked back three times within one reply, the model is told it's at a stalemate.",
   "问而后行里，指令凭据只自动跑明确只读的；其余不跑，也不据它判。":
     "Under Ask first, only clearly read-only command evidence runs automatically; the rest isn't run and isn't used to judge.",
   "假定、弃与根": "Assumptions, drops and roots",
   "做不到、或借外部结论的一项可标「假定」，写明出处，算作已立，卡片上记着借了几条。走过不通的路标「弃」，留作记号，免得再走一遍；方案改了、写错了的，模型整项撤去，只留一笔痕。根立起时记下你那一问的原话，即「原问」；要改根的说法，直接告诉模型；改了留痕，你那句话也随原问一起附着。":
     "An item that can't be done, or that borrows an outside conclusion, can be marked assumed, with its source written down; it counts as settled, and the card notes how many are borrowed. A path that proved a dead end is marked dropped and kept as a marker so it isn't tried again; an item from a changed plan or written by mistake is removed outright, leaving only a trace in the history. When a root is set, your question is recorded word for word as the original question. To reword a root, just tell the model; the change is logged and your words are kept alongside the original question.",
+  "守（钩子）": "Keeps (hooks)",
+  "按任务设、一直要守的条件（「改完收尾前测试要过」「对外接口不改」），可在图里标作「守」：不上图、不计进度，立时记下你那一问的原话。限某类动作的，在守上写 `on`——一条正则，比将要做的一步：指令原文、文件路径、网址或工具名。挂了 `test:` 的先跑这条测试，不过就不做；没挂的即禁令，对上就不做；标了 `ask` 的还要请你批，不论档位。只限结果的，凭据挂 `test:`：哪一答动过手，收尾前重跑，不过就拦一次，让模型接着改。拦下的记「守拦下 · 名字」；要撤，让模型撤了它。":
+    "Conditions that must hold for the whole task (“tests pass before you finish”, “the public API doesn't change”) can be marked as keeps in the intent: off the graph, not counted in progress, recording your words from the question that set them. For a limit on a kind of action, write `on` on the keep — a regex matched against the step about to happen: the command text, file path, URL or tool name. With `test:`, that test runs first and a failure stops the step; without one it is a ban that stops matching steps; marked `ask`, it also asks you first, whatever the permission level. For a limit on the result, attach `test:` as evidence: in any reply that touched anything, the test reruns before finishing and a failure holds the reply once so the model keeps working. Blocked steps show “守拦下 · name”; to lift a keep, tell the model to remove it.",
   收尾前对照: "Checking before finishing",
   "这一答动过图，模型说完要收尾时会被拦一次：摆出此刻的图、这一答里转待复核过的几项、改了而无凭据罩着的文件，请它对照原问自判能否收尾。只拦一次，拦完即放。":
     "If a reply touched the intent, the model is held once when it tries to finish: it's shown the current intent, the items that turned to needs recheck during this reply, and changed files no evidence covers, and asked to judge against the original question whether it can finish. It's held only once, then let go.",
@@ -2141,8 +2159,8 @@ var YAN_EN = {
   "设置 → 预设 → 新添：命名，再写一段提示词——所任何职、所司何事、答以何种风格。提示词列于系统提示之首。":
     "Settings → Presets → New: give it a name, then write a prompt: the role it plays, what it handles, the style it answers in. The prompt goes at the top of the system prompt.",
   择工具: "Choosing tools",
-  "工具按组勾选：联网、计算、指令与文件、翻文档、请示、记忆与旧谈、差遣；已接入 MCP 的，再择定所用服务。全数勾选即为「全给」，日后新添者亦随之给出。":
-    "Tools are ticked by group: web, compute, commands and files, documents, asking you, memory and past chats, subagents; with MCP connected, also pick which servers to use. Ticking everything means all tools, including ones added later.",
+  "工具按组勾选：联网、计算、生图、指令与文件、翻文档、请示、记忆与旧谈、差遣；已接入 MCP 的，再择定所用服务。全数勾选即为「全给」，日后新添者亦随之给出。":
+    "Tools are ticked by group: web, compute, images, commands and files, documents, asking you, memory and past chats, subagents; with MCP connected, also pick which servers to use. Ticking everything means all tools, including ones added later.",
   "工具愈少，每一问所负的定义愈轻；只作对谈的预设，工具可一概不选。":
     "The fewer the tools, the lighter the definitions each message carries; a preset just for chatting can have no tools at all.",
   "输入框旁的模型菜单中多出「预设」一栏，指上即浮出，点选即换上，模型按钮上标其名。预设若带模型或权限，一并换上。不选即为本色。":
@@ -2265,7 +2283,7 @@ var YAN_EN = {
   "以下开源库随项目本地分发，不加载任何在线资源；许可全文见 vendor 目录。":
     "These open-source libraries ship with the project and nothing is loaded online; full licenses are in the vendor folder.",
   开源库: "Open-source libraries",
-  "只需 Node.js 22 或更高版本，无需安装依赖。": "Needs only Node.js 22 or later; no dependencies to install.",
+  "只需 Node.js 22.2 或更高版本，无需安装依赖。": "Needs only Node.js 22.2 or later; no dependencies to install.",
   // ---- 欢迎页（问候另写在 src/06-mode-welcome/10-welcome.js；推荐语里留给人填的写在方括号里） ----
   "以目录为案，言起而事行": "Work in a folder: plan, edit, run",
   "这一问将归入「{0}」": 'This message goes into "{0}"',
