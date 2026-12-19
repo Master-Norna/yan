@@ -740,7 +740,7 @@ function normalizeContent(content) {
 // 报错的原话（中文）：存进消息、步骤的用它，显示时再 tr；直接显示的用 friendlyError
 function bridgeErrorText(message) {
   if (/Failed to fetch|NetworkError|Load failed/i.test(message))
-    return "本机桥接已停止或无法访问。请重新运行 start.cmd 或 VS Code 任务「言：启动模型桥接」，并保持终端窗口开启。";
+    return "本机桥接已停止或无法访问。请重新启动本机桥接（运行 start.cmd，macOS 用 start.command），或运行 VS Code 任务「言：启动模型桥接」，并保持终端窗口开启。";
   return String(message).slice(0, 500);
 }
 function friendlyError(message) {

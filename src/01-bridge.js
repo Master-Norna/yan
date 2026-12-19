@@ -20,7 +20,7 @@ async function connectBridge() {
     const next = await response.json();
     bootstrap = next;
     if (!bootBundle && typeof next.bundle === "string") bootBundle = next.bundle;
-    if (next.stale) toast(t("本机桥接已更新，请关闭桥接窗口后重新运行 start.cmd"), 8000);
+    if (next.stale) toast(t("本机桥接已更新，请关闭桥接窗口后重新启动本机桥接"), 8000);
     return true;
   } catch {
     return false;
@@ -34,12 +34,12 @@ async function checkBridgeReconnect() {
     const response = await fetch("/api/bootstrap", { signal: AbortSignal.timeout(servedByBridge() ? 8000 : 1400) });
     if (!response.ok || !(response.headers.get("content-type") || "").includes("application/json")) return;
     const next = await response.json();
-    if (next.stale) toast(t("本机桥接已更新，请关闭桥接窗口后重新运行 start.cmd"), 8000);
+    if (next.stale) toast(t("本机桥接已更新，请关闭桥接窗口后重新启动本机桥接"), 8000);
     else if (bootBundle && typeof next.bundle === "string" && next.bundle && next.bundle !== bootBundle)
       toast(t("页面脚本已更新，请刷新页面"), 8000);
   } catch {}
 }
-// 言离不开本机桥接（模型转发、存储、工具都在它那头）：接上了才开张。接不上就只挂一句「请先运行 start.cmd」，每隔几秒再探。
+// 言离不开本机桥接（模型转发、存储、工具都在它那头）：接上了才开张。接不上就只挂一句「请先启动本机桥接」，每隔几秒再探。
 // 桥接开的页面就在桥接自己的地址上，换了 YAN_PORT 也写得对；别处打开的不知道端口，留 index.html 里写的默认地址
 async function awaitBridge() {
   while (!(await connectBridge())) {
