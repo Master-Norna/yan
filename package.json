@@ -1,6 +1,6 @@
 {
   "name": "yan-local-chat",
-  "version": "1.4.23",
+  "version": "1.4.24",
   "private": true,
   "license": "Apache-2.0",
   "description": "面向长程协作的个人智能体：清简纸墨的本地界面，接硅基流动、OpenAI 兼容、Anthropic 与 ChatGPT 订阅，绑上目录即可读写文件、执行指令、推进长活",
