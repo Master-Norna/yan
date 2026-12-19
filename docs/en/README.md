@@ -20,4 +20,5 @@ The details of Yan live here, one topic per page. In-app usage notes are under *
 | [Browser panel](stage.md) | The model's browser, docked in a panel on the right: setup, usage, how it works |
 | [Sandbox environment](env.md) | Managed toolchains and mirrors on Windows, system tool detection on macOS |
 | [Memory](memory.md) | How memory is brought into chats, recorded and edited, and how folder memory differs |
+| [Research design](research.md) | Research questions for long-running collaboration and self-improvement, the core mechanisms (Intent and evidence regression, keeps, independent review, waits and subagents), trade-offs and how to verify them |
 | [Code structure and development](development.md) | How the code is split, concatenation, tests, formatting and type checks |
