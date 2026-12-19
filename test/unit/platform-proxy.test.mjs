@@ -14,8 +14,21 @@ test("parseWindowsProxy：协议键不区分大小写，关闭或为空返回 nu
   ].join("\r\n");
   assert.deepEqual(parseWindowsProxy(upper), {
     HTTPS_PROXY: proxyUrl("127.0.0.1:7890"),
-    HTTP_PROXY: proxyUrl("127.0.0.1:7890"),
+    HTTP_PROXY: proxyUrl("127.0.0.1:7891"),
     NO_PROXY: "localhost,127.0.0.1,::1,.local,corp.internal"
+  });
+  // 只配了一种协议或整串只有一个地址时，另一个变量回落到它
+  const plain = "    ProxyEnable    REG_DWORD    0x1\r\n    ProxyServer    REG_SZ    127.0.0.1:7890\r\n";
+  assert.deepEqual(parseWindowsProxy(plain), {
+    HTTPS_PROXY: proxyUrl("127.0.0.1:7890"),
+    HTTP_PROXY: proxyUrl("127.0.0.1:7890"),
+    NO_PROXY: "localhost,127.0.0.1,::1"
+  });
+  const httpOnly = "    ProxyEnable    REG_DWORD    0x1\r\n    ProxyServer    REG_SZ    http=127.0.0.1:7891;socks=127.0.0.1:7892\r\n";
+  assert.deepEqual(parseWindowsProxy(httpOnly), {
+    HTTPS_PROXY: proxyUrl("127.0.0.1:7891"),
+    HTTP_PROXY: proxyUrl("127.0.0.1:7891"),
+    NO_PROXY: "localhost,127.0.0.1,::1"
   });
   const disabled = "    ProxyEnable    REG_DWORD    0x0\r\n    ProxyServer    REG_SZ    127.0.0.1:7890\r\n";
   assert.equal(parseWindowsProxy(disabled), null);
@@ -39,7 +52,7 @@ test("parseMacProxy：解析 scutil --proxy 的 HTTPS/HTTP 代理与例外列表
   ].join("\n");
   assert.deepEqual(parseMacProxy(both), {
     HTTPS_PROXY: proxyUrl("127.0.0.1:7890"),
-    HTTP_PROXY: proxyUrl("127.0.0.1:7890"),
+    HTTP_PROXY: proxyUrl("127.0.0.1:7891"),
     NO_PROXY: "localhost,127.0.0.1,::1,.local,corp.internal"
   });
 

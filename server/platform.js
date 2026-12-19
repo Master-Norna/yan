@@ -124,15 +124,21 @@ function parseWindowsProxy(text) {
         })
         .filter(([, addr]) => addr)
     );
-  const address = parts.https || parts[""] || parts.http;
-  if (!address) return null;
-  const proxy = /^\w+:\/\//.test(address) ? address : `http://${address}`;
+  // 两个变量各取本协议的地址，缺了才回落另一协议：只配了一种代理时两边都走它
+  const httpsAddress = parts.https || parts[""] || parts.http,
+    httpAddress = parts.http || parts[""] || parts.https;
+  if (!httpsAddress && !httpAddress) return null;
+  const proxy = address => (/^\w+:\/\//.test(address) ? address : `http://${address}`);
   // 例外：照写的主机名与「*.域名」留下；「192.168.*」这类网段、<local> Node 的 NO_PROXY 认不了，交给代理软件自己的直连规则
   const bypass = value("ProxyOverride")
     .split(";")
     .map(entry => entry.trim().replace(/^\*\./, "."))
     .filter(entry => entry && !entry.includes("*") && !entry.includes("<"));
-  return { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, NO_PROXY: [...new Set(["localhost", "127.0.0.1", "::1", ...bypass])].join(",") };
+  return {
+    HTTPS_PROXY: proxy(httpsAddress || httpAddress),
+    HTTP_PROXY: proxy(httpAddress || httpsAddress),
+    NO_PROXY: [...new Set(["localhost", "127.0.0.1", "::1", ...bypass])].join(",")
+  };
 }
 function parseMacProxy(text) {
   const body = String(text || ""),
@@ -146,13 +152,19 @@ function parseMacProxy(text) {
       const addr = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
       return port && /^\d+$/.test(port) ? `http://${addr}:${port}` : `http://${addr}`;
     };
-  const proxy = endpoint("HTTPSEnable", "HTTPSProxy", "HTTPSPort") || endpoint("HTTPEnable", "HTTPProxy", "HTTPPort");
-  if (!proxy) return null;
+  const httpsProxy = endpoint("HTTPSEnable", "HTTPSProxy", "HTTPSPort"),
+    httpProxy = endpoint("HTTPEnable", "HTTPProxy", "HTTPPort");
+  if (!httpsProxy && !httpProxy) return null;
   const block = body.match(/ExceptionsList\s*:\s*<array>\s*\{([\s\S]*?)\}/)?.[1] || "",
     bypass = [...block.matchAll(/^\s*\d+\s*:\s*(.+)$/gm)]
       .map(match => match[1].trim().replace(/^\*\./, "."))
       .filter(entry => entry && !entry.includes("*") && !entry.includes("<") && !entry.includes("/"));
-  return { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, NO_PROXY: [...new Set(["localhost", "127.0.0.1", "::1", ...bypass])].join(",") };
+  // 两个变量各取本协议的地址，缺了才回落另一协议
+  return {
+    HTTPS_PROXY: httpsProxy || httpProxy,
+    HTTP_PROXY: httpProxy || httpsProxy,
+    NO_PROXY: [...new Set(["localhost", "127.0.0.1", "::1", ...bypass])].join(",")
+  };
 }
 function systemProxy() {
   if (WIN) {
