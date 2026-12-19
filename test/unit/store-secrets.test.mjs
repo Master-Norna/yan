@@ -53,14 +53,15 @@ test("screenStorePath：根下这几样（含备份目录里的）拦下，卷�
     assert.equal(screenStorePath(p, R), null, p);
 });
 
-test(
-  "screenStorePath：别的平台上存储根带冒号也认得出（冒号是路径的一部分，不当数据流剥）",
-  { skip: process.platform === "win32" && "只在非 Windows 上成立" },
-  () => {
-    const colon = "/tmp/user:data/.yan";
-    assert.ok(screenStorePath(`${colon}/配置.json`, colon));
-  }
-);
+test("screenStorePath：跨平台按目标根形状判冒号与数据流（POSIX 冒号保留，Windows ADS 剥离）", () => {
+  const colon = "/tmp/user:data/.yan";
+  assert.ok(screenStorePath(`${colon}/配置.json`, colon));
+  assert.equal(screenStorePath(`${colon}/卷宗/配置.json`, colon), null);
+  const winRoot = "E:\\聊天记录\\.yan";
+  assert.ok(screenStorePath("e:\\聊天记录\\.YAN\\配置.JSON::$DATA", winRoot));
+  assert.ok(screenStorePath("e:\\聊天记录\\.YAN\\ChatGPT 登录.json:stream", winRoot));
+  assert.ok(screenStoreCommand('Get-Content "e:\\聊天记录\\.YAN\\配置.JSON::$DATA"', winRoot, "D:\\x"));
+});
 
 const root = path.resolve("test/.tmp/store-secrets"),
   archive = path.join(root, "卷宗");

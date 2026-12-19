@@ -2132,9 +2132,9 @@ const SECRET_PATH_IN_COMMAND =
 // 「.env::$DATA」若原样去比，就绕过了机密文件这一道。比之前把每段里冒号起往后截掉；盘符段「C:」的冒号后是
 // 分隔符，开头的单个字母是盘符，都不截。只用于单条路径：混着别的话的文本（指令）不能这么截。
 // 别的平台上冒号就是文件名的一部分（keys/service:prod.pem、/tmp/user:data/.yan），不动
-function withoutDataStream(value) {
+function withoutDataStream(value, win = process.platform === "win32") {
   const text = String(value || "");
-  return process.platform === "win32" ? text.replace(/(^|[\\/])([^\\/]*?)(?<!^[A-Za-z]):(?![\\/])[^\\/]*/g, "$1$2") : text;
+  return win ? text.replace(/(^|[\\/])([^\\/]*?)(?<!^[A-Za-z]):(?![\\/])[^\\/]*/g, "$1$2") : text;
 }
 // `.git` 要由 git 自己维护；显式读可以，直接用 shell 写、删、搬则拒绝。脚本内部仍不在静态筛查能力之内。
 const GIT_INTERNAL_PATH = /(^|[\s"'=;|&(])[^\s"'`;|&<>()]*\.git[\\/][^\s"'`;|&<>()]*/i;
@@ -4334,9 +4334,11 @@ function withoutExtendedPrefix(value) {
 /** 一个绝对路径是不是落在存储根的这几样上（或就是存储根里它们之下）。是则返回原因 @param {string} full @param {string} root */
 function screenStorePath(full, root) {
   if (!root) return null;
-  const base = normalizeLower(path.resolve(withoutExtendedPrefix(root))),
-    target = normalizeLower(path.resolve(withoutExtendedPrefix(withoutDataStream(full))));
-  return STORE_SECRETS.some(name => pathIsInside(normalizeLower(path.join(base, name)), target)) ? `拒绝：${STORE_WHY}` : null;
+  const P = pathFor(root),
+    win = P === path.win32,
+    base = normalizeLower(P.resolve(withoutExtendedPrefix(root)), P),
+    target = normalizeLower(P.resolve(withoutExtendedPrefix(withoutDataStream(full, win))), P);
+  return STORE_SECRETS.some(name => insideUnder(P, normalizeLower(P.join(base, name), P), target)) ? `拒绝：${STORE_WHY}` : null;
 }
 // 整棵存储根：删掉或搬走 .yan 本身——乃至它的某一层上级——配置、对话、备份、卷宗就一起没了。
 // 与上面三样不同，这一道守的是「根本身」；根里面的正常删改（卷宗、工作目录里的东西）不动，那是日常。
@@ -4349,7 +4351,7 @@ function screenStoreRoot(full, root, workdir = "") {
   if (!root) return null;
   const P = pathFor(root),
     base = normalizeLower(P.resolve(withoutExtendedPrefix(root)), P),
-    value = withoutDataStream(String(full || "")).trim(),
+    value = withoutDataStream(String(full || ""), P === path.win32).trim(),
     cwd = String(workdir || "").trim();
   if (!value || dynamicPath(value)) return null;
   // 盘符样的 `C:foo`、`http:` 之类不是要解析的路径（与 outsideWorkWriteWhy 同一口径）
@@ -4377,12 +4379,12 @@ function globCovers(pattern, name) {
  * @param {string} raw @param {string} rootPath @param {string} workdir
  */
 function storeSecretHit(raw, rootPath, workdir) {
-  const clean = withoutDataStream(String(raw || ""));
-  if (!clean) return false;
   // 按存储根的形状选 path 实现：这一道在 macOS 上也要认得出 Windows 写法，反过来也一样
   const P = pathFor(rootPath),
     win = P === path.win32,
-    shape = value => String(value).replace(/[\\/]/g, win ? "\\" : "/"),
+    clean = withoutDataStream(String(raw || ""), win);
+  if (!clean) return false;
+  const shape = value => String(value).replace(/[\\/]/g, win ? "\\" : "/"),
     resolved = normalizeLower(P.resolve(shape(workdir || ""), shape(clean)), P),
     dir = P.dirname(resolved),
     base = P.basename(resolved);
