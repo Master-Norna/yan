@@ -108,6 +108,23 @@ test("英文表：界面上用到的话都有译文（印章即单个汉字，�
   assert.deepEqual([...new Set(missing)], []);
 });
 
+test("英文表：对话引擎拼进历史的方括号注记是给模型看的话，不进表", () => {
+  // 压缩包、过大文件的注记随历史发给模型，不是界面文字；英文表里出现即说明被误包了译文
+  const root = fileURLToPath(new URL("../../src/14-chat-engine/", import.meta.url)),
+    notes = new Set();
+  for (const rel of readdirSync(root, { recursive: true })) {
+    const file = String(rel).replace(/\\/g, "/");
+    if (!file.endsWith(".js")) continue;
+    for (const key of sourceKeys(readFileSync(root + file, "utf8"))) if (key.startsWith("\n\n[")) notes.add(key);
+  }
+  assert.ok(notes.size > 0, "没扫到 14-chat-engine 的方括号注记");
+  assert.deepEqual(
+    [...notes].filter(key => EN[key]),
+    [],
+    "给模型看的话不该收进英文表"
+  );
+});
+
 test("英文界面：整句、带变量的句子、单复数、桥接的报错", () => {
   globalThis.YAN_EN = EN;
   try {

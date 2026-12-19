@@ -62,12 +62,6 @@ var YAN_EN = {
   "未记录此操作的文本差异。": "No text diff was recorded for this operation.",
   调整目录栏宽度: "Resize explorer",
   选择文件以查看: "Select a file to view",
-  "\n\n[压缩包：{0}；本机原件路径：{1}。用 run_command 将原件复制到工作目录，再解压到独立的临时子目录并读取；不要修改原件。]":
-    "\n\n[Archive: {0}; local original path: {1}. Use run_command to copy it into the working directory, then extract it into a separate temporary subdirectory and read the contents. Keep the original unchanged.]",
-  "\n\n[压缩包 {0} 的本机原件暂不可用：{1}]": "\n\n[The local original of archive {0} is currently unavailable: {1}]",
-  "\n\n[文件：{0}，{1}，过大未随消息附上；本机原件路径：{2}。需要时用工具读取，不要修改原件。]":
-    "\n\n[File: {0}, {1}, too large to attach; local original path: {2}. Read it with tools when needed. Keep the original unchanged.]",
-  "\n\n[文件 {0} 的本机原件暂不可用：{1}]": "\n\n[The local original of file {0} is currently unavailable: {1}]",
   情形: "Condition",
   "带自定义认证请求头的请求不能跨来源跳转，请直接请求目标地址":
     "Requests with custom authentication headers cannot redirect to another origin. Request the destination directly",
