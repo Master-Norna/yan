@@ -203,6 +203,7 @@ async function adoptOrphanTails() {
     if (name.startsWith(TAB_LOCK_PREFIX)) live.add(name.slice(TAB_LOCK_PREFIX.length));
   }
   const newest = new Map();
+  let pruned = 0;
   for (const [at, value] of Object.entries(store.drafts)) {
     if (!at.startsWith(TAIL_DRAFT_PREFIX)) continue;
     const rest = at.slice(TAIL_DRAFT_PREFIX.length),
@@ -212,7 +213,11 @@ async function adoptOrphanTails() {
       key = rest.slice(cut + 1);
     if (!key || key.includes(":") || live.has(tab)) continue;
     const draft = normalizeDraft(value);
-    if (!draft.text && !draft.attachments.length && !draft.quote) continue;
+    if (!draft.text && !draft.attachments.length && !draft.quote) {
+      delete store.drafts[at];
+      pruned++;
+      continue;
+    }
     const prev = newest.get(key);
     if (!prev || Number(draft.updatedAt || 0) > Number(prev.draft.updatedAt || 0)) newest.set(key, { at, draft });
   }
@@ -224,9 +229,9 @@ async function adoptOrphanTails() {
     delete store.drafts[at];
     adopted++;
   }
-  if (!adopted) return 0;
+  if (!adopted && !pruned) return 0;
   saveStoreSoon();
-  renderOldTail();
+  if (adopted) renderOldTail();
   return adopted;
 }
 // #626 留下的旧续稿：键是 tail:<键>（没有页签，新的带页签是 tail:<页签>:<键>）。升级之后本页签读不到它——

@@ -463,6 +463,28 @@ test("孤儿续稿不盖已有的旧续稿格；没有 Web Locks 时安全降级
   assert.equal(shared[deadAt].text, "orphan", "那格留着");
 });
 
+test("死页签留下的空续稿格顺手清掉，活页签的空续稿不动", async t => {
+  const locks = newLocks();
+  const livePage = {};
+  const liveCtx = draftContext(newSession(), { locks: locks.forPage(livePage) });
+  const restoreLive = liveCtx.f.useComposer(liveCtx.input);
+  await liveCtx.f.claimTabId();
+  const liveAt = liveCtx.f.tailKey("A");
+  restoreLive();
+  const pageB = {};
+  const b = draftContext(newSession(), { locks: locks.forPage(pageB) });
+  const restoreB = b.f.useComposer(b.input);
+  t.after(restoreB);
+  await b.f.claimTabId();
+  b.f.store.drafts = {
+    "tail:deadEmpty:A": { text: "", attachments: [], quote: null, updatedAt: 1 },
+    [liveAt]: { text: "", attachments: [], quote: null, updatedAt: 2 }
+  };
+  assert.equal(await b.f.adoptOrphanTails(), 0, "空续稿不计入收编数");
+  assert.equal("tail:deadEmpty:A" in b.f.store.drafts, false, "死页签的空续稿已清掉");
+  assert.equal(liveAt in b.f.store.drafts, true, "活页签的格不动");
+});
+
 test("#626 的无页签旧续稿：不自动填框、不盖共享草稿，点了取回才搬成本页续稿、刷新仍在", t => {
   const ctx = draftContext();
   const { f, input } = ctx;
