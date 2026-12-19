@@ -126,7 +126,7 @@ function coerceToolValue(value, rule) {
   if (type === "boolean") {
     if (typeof value === "boolean") return value;
     const text = String(value).trim().toLowerCase();
-    return ["true", "yes", "1", t("是")].includes(text) ? true : ["false", "no", "0", t("否"), ""].includes(text) ? false : value;
+    return ["true", "yes", "1", "是"].includes(text) ? true : ["false", "no", "0", "否", ""].includes(text) ? false : value;
   }
   if (type === "array" || type === "object") {
     let parsed = value;
@@ -167,7 +167,11 @@ function normalizeArguments(spec, raw, external = false) {
     const itemKeys = Object.keys(rule.items.properties);
     if (itemKeys.some(item => args[item] !== undefined)) {
       const one = {};
-      for (const item of itemKeys) if (args[item] !== undefined) one[item] = args[item];
+      for (const item of itemKeys)
+        if (args[item] !== undefined) {
+          one[item] = args[item];
+          if (!known.has(item)) delete args[item];
+        }
       args[key] = [one];
     }
   }
