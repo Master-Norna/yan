@@ -78,7 +78,7 @@ var YAN_EN = {
   "沙箱拒绝：不往 Windows、Program Files、/usr、/System 这类系统目录里写":
     "Sandbox blocked: writing to system folders such as Windows, Program Files, /usr or /System is not allowed",
   // ---- 桥接与存储 ----
-  "本机桥接已更新，请关闭桥接窗口后重新运行 start.cmd": "The local bridge was updated. Close the bridge window and run start.cmd again",
+  "本机桥接已更新，请关闭桥接窗口后重新启动本机桥接": "The local bridge was updated. Close the bridge window and restart it",
   "页面脚本已更新，请刷新页面": "Page scripts have updated. Please reload the page",
   "请求失败（{0}）": "Request failed ({0})",
   访客: "Guest",
@@ -662,8 +662,8 @@ var YAN_EN = {
   "接口静默超过五分钟，连接已中断": "The API was silent for over five minutes; connection closed",
   "接口未发送结束标志，连接已中断": "The API didn't send an end marker; connection closed",
   接口在作答途中返回了错误: "The API returned an error mid-reply",
-  "本机桥接已停止或无法访问。请重新运行 start.cmd 或 VS Code 任务「言：启动模型桥接」，并保持终端窗口开启。":
-    'The local bridge stopped or can\'t be reached. Run start.cmd (or the VS Code task "言：启动模型桥接") again and keep its terminal window open.',
+  "本机桥接已停止或无法访问。请重新启动本机桥接（运行 start.cmd，macOS 用 start.command），或运行 VS Code 任务「言：启动模型桥接」，并保持终端窗口开启。":
+    'The local bridge stopped or can\'t be reached. Restart the local bridge (run start.cmd, or start.command on macOS), or run the VS Code task "言：启动模型桥接", and keep its terminal window open.',
 
   // ---- 设置 · 各栏导语（英文不用古句，写一句这一栏做什么） ----
   "凡事豫则立，不豫则废。": "Profile, storage and data.",
@@ -1315,7 +1315,7 @@ var YAN_EN = {
 
   // ---- index.html 里写死的字 ----
   等候本机桥接: "Waiting for the local bridge",
-  "运行 start.cmd，言会在": "Run start.cmd and Yan opens at",
+  "运行 start.cmd（macOS 用 start.command），言会在": "Run start.cmd (start.command on macOS) and Yan opens at",
   打开: "Open",
   翻页: "New chat",
   对话历史: "History",
@@ -1997,8 +1997,8 @@ var YAN_EN = {
   识顶栏: "The top bar",
   "右上一笔墨是用量：未设上限记所耗，设了便是余墨，随用随减，近前方浮出数目。其左一笔半染的圆相，点之明暗互换。接了游目，自页顶垂下一幅立轴；正放着曲子，垂下一缕墨线坠一小圆相，是听音。作答途中网络不稳而重试、上下文将满而整理时，输入框上方的工作条会说一声。":
     "The ink stroke at the top right is usage: with no limit it counts what's been spent; with a limit it shows tokens left, shrinking as you go, and hovering shows the number. The half-shaded circle to its left switches light and dark. With the browser on, a hanging scroll drops from the top of the page; while music plays, an ink thread with a small circle hangs down: that's Listen. When the network is shaky and a request is retried, or the context is nearly full and gets tidied, the status bar above the input box says so.",
-  "页面提示桥接未接通，多是桥接已退出（start.cmd 的窗口关了，或言.exe 起的桥接出错退了）。重新打开，下一回寄出时页面自会接上。":
-    "If the page says the bridge isn't connected, the bridge has most likely exited (the start.cmd window was closed, or the bridge started by 言.exe hit an error). Start it again and the page reconnects on the next send.",
+  "页面提示桥接未接通，多是桥接已退出（关掉了桥接窗口，或言.exe 起的桥接出错退了）。重新打开，下一回寄出时页面自会接上。":
+    "If the page says the bridge isn't connected, the bridge has most likely exited (its window was closed, or the bridge started by 言.exe hit an error). Start it again and the page reconnects on the next send.",
   "右下角「上下文」在作答中显示本答这一轮请求送出多少 token（接口每回一轮报的用量；一答之内撮要之后先按折叠后的估算更新，下一轮再校正），空闲时估下一问约送出多少，点之可撮要前文：此前的问答由模型撮要成一份（目标、事实、决定、改过的文件、待办），此后每一问只带这份撮要与其后的消息，页面上的记录仍在，只是折起。模型设置里填了上下文窗口，过七成半便自动撮要；没填则等接口回说放不下时再撮，想早些撮、省些墨，填小一点即可。":
     "“Context” at the bottom right shows how many tokens this answer's current request sends while a reply is streaming (as reported by the API each round; after the model folds earlier rounds it updates at once from the folded estimate, then corrects itself on the next round), and otherwise estimates how many the next message will send. Click it to summarize what came before. The model condenses the earlier exchange into one summary (goals, facts, decisions, changed files, to-dos), and from then on each message carries only that summary and what follows. The record on the page stays, just folded. If the model's context window is set, this happens automatically past 75%; if not, it waits until the API says the context won't fit. To summarize earlier and spend fewer tokens, set a smaller window.",
   "首问之后模型自动拟题，略耗额度；手改过的标题不再覆盖。设置 → 通用可关。":
@@ -2127,13 +2127,13 @@ var YAN_EN = {
   "开发服务器、长时间的构建与训练，执事挂到后台（编号 bg1、bg2…），先看几秒输出便可收尾；目录不因此锁住，别的指令照常执行。":
     "Dev servers, long builds and training runs: the agent puts them in the background (numbered bg1, bg2…), watches a few seconds of output, then can finish. The folder isn't locked, and other commands run as usual.",
   约个时刻: "Setting a time",
-  "「明早九点看 PR 有没有回复」「每天清早理一遍 issue」：执事用 set_timer 约下时刻（编号 t1、t2…），到点叫醒自己；时刻记在桥接，不占进程，重启 start.cmd 后照旧，错过的补叫并注明迟了多久。":
-    "“Check for PR replies at 9 tomorrow morning”, “Go through the issues every morning”: the agent sets a time with set_timer (numbered t1, t2…) and is woken when it arrives. Times are kept by the bridge without a process of their own, survive restarting start.cmd, and missed ones fire late with a note of how late.",
+  "「明早九点看 PR 有没有回复」「每天清早理一遍 issue」：执事用 set_timer 约下时刻（编号 t1、t2…），到点叫醒自己；时刻记在桥接，不占进程，重启桥接后照旧，错过的补叫并注明迟了多久。":
+    "“Check for PR replies at 9 tomorrow morning”, “Go through the issues every morning”: the agent sets a time with set_timer (numbered t1, t2…) and is woken when it arrives. Times are kept by the bridge without a process of their own, survive a bridge restart, and missed ones fire late with a note of how late.",
   事毕叫醒: "Woken when done",
   "指令结束、时刻到了，即报给这段对话：只剩等它，便另起一答，细线上写「后台「起服务」已结束」「候「看 PR 回复」到点」——引号里是执事起它时那句白话；执事尚在忙别的，则于回合之间递上，行迹里落一小步「回报」。书眉的漏列着所有在等的：后台写已跑多久，定时写几时到。":
     "When a command ends or a time arrives, the conversation is told. If it was only waiting for that, a new reply starts with a thin line such as “Background “start server” finished” or “Timer “check PR replies” is due”, quoting the plain words the agent used when it started it. If the agent is busy with something else, it's handed over between rounds as a small “reported” step under Steps. The hourglass in the header lists everything waiting: background jobs show how long they've run, timers when they're due.",
-  "页面关着时到的，待页面再开便报到。桥接退出（关掉 start.cmd、关机）后台指令随之结束，执事会被叫醒、自行定夺要不要重开；按「止」只停生成，后台照跑、约好的时刻照旧；要撤，跟执事说一声。":
-    "Anything that arrives while the page is closed is reported when it opens again. When the bridge exits (start.cmd closed, the machine shut down), background commands end with it; the agent is woken and decides whether to restart them. Stop only halts generation: background jobs keep running and timers stay set. To cancel them, tell the agent.",
+  "页面关着时到的，待页面再开便报到。桥接退出（关掉桥接窗口、关机）后台指令随之结束，执事会被叫醒、自行定夺要不要重开；按「止」只停生成，后台照跑、约好的时刻照旧；要撤，跟执事说一声。":
+    "Anything that arrives while the page is closed is reported when it opens again. When the bridge exits (its window closed, the machine shut down), background commands end with it; the agent is woken and decides whether to restart them. Stop only halts generation: background jobs keep running and timers stay set. To cancel them, tell the agent.",
   为专事定一套做法: "A setup for a particular job",
   "将提示词、工具、MCP 服务、模型与权限合为一套，选用即全部换上。":
     "Bundle a prompt, tools, MCP servers, a model and a permission level into one preset; picking it switches all of them at once.",
@@ -2232,8 +2232,8 @@ var YAN_EN = {
   "默认为 `~/.yan/`：`对话/` 一段一个文件，`卷宗/` 收成品与存入的文件，`附件/` 存附件原件，`配置.json` 记设置、模型（含 API Key）、记忆与草稿。数个浏览器共用这一份。":
     "By default `~/.yan/`: `对话/` holds one file per conversation, `卷宗/` holds outputs and files you saved, `附件/` holds original attachments, and `配置.json` holds settings, models (including API Keys), memory and drafts. Several browsers share this one copy.",
   桥接: "Bridge",
-  "start.cmd 起的是本机桥接，只监听 127.0.0.1：转发模型请求，代行指令与文件，守着后台指令。联网检索与读取网页时，拒绝访问本机与内网地址。":
-    "start.cmd starts the local bridge, which listens only on 127.0.0.1: it forwards model requests, runs commands and file operations, and looks after background commands. Web search and page reading refuse local and private network addresses.",
+  "本机桥接只监听 127.0.0.1：转发模型请求，代行指令与文件，守着后台指令。联网检索与读取网页时，拒绝访问本机与内网地址。":
+    "The local bridge listens only on 127.0.0.1: it forwards model requests, runs commands and file operations, and looks after background commands. Web search and page reading refuse local and private network addresses.",
   迁移: "Moving",
   "设置 → 通用 → 存储位置，填一目录，整份拷至其下，旧处原样保留；那里已有言的数据则直接用它。":
     "Settings → General → Storage location: enter a folder and everything is copied there, leaving the old location as it was; if the folder already has Yan data, that data is used.",
