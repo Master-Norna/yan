@@ -549,11 +549,12 @@ http
           ]);
         // 折后接着读两回：折后的实测有地方落下来，用例才读得到回落。折后第一轮缓一秒半，
         // 好让用例在本轮还没有回包时就读到计数——那时若已回落，只能是撮要后立即按估算更新的（onSize），不是接口报的
-        if (toolResults.length < 5)
+        if (toolResults.length < 5) {
           return slow(
             [delta({ tool_calls: [call(0, "read_file", { path: `big${toolResults.length}.txt` })] }), delta({}, { usage })],
-            noted && toolResults.length === 3 ? 1500 : 500
+            noted && toolResults.length === 1 ? 1500 : 500
           );
+        }
         const said = msgs.map(m => String(m.content || "")).join("\n");
         return slow([
           delta({
