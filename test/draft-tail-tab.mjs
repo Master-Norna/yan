@@ -61,6 +61,10 @@ async function until(fn, timeout = 20000) {
   }
   throw Error("timeout");
 }
+// /json/new 带网址新开的页可能先落在 about:blank：只看 readyState 会在空白页上就通过，紧接着读 sessionStorage 报 SecurityError。
+// 等它确已落在 preview.html 上（同源、可写存储）再动它。
+const previewReady = t =>
+  until(() => t.evalJs(`location.href === ${JSON.stringify(PAGE + "preview.html")} && document.readyState === "complete"`));
 const { send, evalJs, waitFor, close } = await connect();
 await send("Page.navigate", { url: PAGE + "preview.html" });
 await sleep(500);
@@ -95,7 +99,7 @@ check(
 );
 // 复制标签页：同一份 yan-tab 被带到新页，localStorage 同源共享，原页还活着
 const b = await openTarget(PAGE + "preview.html");
-await until(() => b.evalJs(`document.readyState === "complete"`));
+await previewReady(b);
 await b.evalJs(`sessionStorage.setItem("yan-tab", ${JSON.stringify(tabA)}); true`);
 await b.send("Page.navigate", { url: PAGE });
 await until(() => booted(b.evalJs));
@@ -176,7 +180,7 @@ await b.evalJs(
   `(() => { __yanState().drafts["tail:" + ${JSON.stringify(crasher)} + ":tail-1"] = { text: "崩溃前的续稿", attachments: [], quote: null, updatedAt: Date.now() }; __yanSave(); return true; })()`
 );
 const c = await openTarget(PAGE + "preview.html");
-await until(() => c.evalJs(`document.readyState === "complete"`));
+await previewReady(c);
 await c.evalJs(`sessionStorage.setItem("yan-tab", ${JSON.stringify(crasher)}); true`);
 await c.send("Page.navigate", { url: PAGE });
 await until(() => booted(c.evalJs));
@@ -190,7 +194,7 @@ await until(
   30000
 );
 const d = await openTarget(PAGE + "preview.html");
-await until(() => d.evalJs(`document.readyState === "complete"`));
+await previewReady(d);
 await d.evalJs(`sessionStorage.setItem("yan-tab", ${JSON.stringify(crasher)}); true`);
 await d.send("Page.navigate", { url: PAGE });
 await until(() => booted(d.evalJs));
