@@ -111,12 +111,12 @@ const selfAnswered = run("LONGSELF 读几个文件，读完一段自己撮要", 
   await evalJs(`(() => { const c = ${selfConv}; c.profileId = "p1"; return true; })()`);
 }
 // 撮要刚落成、下一轮还没回包的当口：计数应当已经按折叠后的估算回落，而不是等接口报数。
-// 计数由作答中的一只 600ms 的钟刷新（见 20-stream.js），等过一拍再读
+// 等「fold 落定」（foldByModel 填上 step.fold，同一段里 onSize 已把估算交给计数），不是那一步工具本身的 done：
+// 同批另有步骤要走（走桥接读文件、凑最短显示时长），那一段里计数还挂着上一轮的实测，等早了读到的是旧数
 await waitFor(
-  `(() => { const c = __yanState().conversations.find(c => c.messages[0]?.content.startsWith("LONGSELF")); return !!c?.messages.at(-1)?.steps?.some(s => s.name === "fold" && s.status === "done"); })()`,
+  `(() => { const c = __yanState().conversations.find(c => c.messages[0]?.content.startsWith("LONGSELF")); return !!c?.messages.at(-1)?.steps?.some(s => s.name === "fold" && s.status === "done" && s.fold); })()`,
   20000
 );
-await sleep(700);
 const atFold = await evalJs(
   `(() => { const g = document.querySelector("#contextGauge"), v = g.querySelector(".context-gauge-value").textContent, m = v.match(/^([\\d.]+)([kme])?$/); return { value: v, n: m ? Number(m[1]) * ({ k: 1000, m: 1000000, e: 100000000 }[m[2]] || 1) : 0, title: g.title }; })()`
 );
