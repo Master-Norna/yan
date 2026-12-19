@@ -5,6 +5,7 @@
 // 连接按名字复用，连接相关的几项变了就重连；进程随桥接退出一并结束
 "use strict";
 const { sendJson, readJson, jsonRoute, requestSignal, errorText } = require("../http.js");
+const { pathIsInside } = require("../work/paths.js");
 const fs = require("node:fs");
 const path = require("node:path");
 const { McpClient } = require("./client.js");
@@ -15,6 +16,15 @@ const CONNECTION_KEYS = ["command", "args", "cwd", "env", "url", "headers", "typ
 // 读出来补进结果，页面照有图处理。只认本机进程的服务（路径按它的工作目录解析，言不给 roots，它也以此为准）、
 // 链到确实存在的图片文件、不过 8MB、至多四张；结果里本就有图的不补
 const LINKED_IMAGES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
+function outputDirArg(args) {
+  if (!Array.isArray(args)) return null;
+  for (let i = 0; i < args.length; i++) {
+    const arg = String(args[i] ?? "");
+    if (arg === "--output-dir") return typeof args[i + 1] === "string" ? args[i + 1] : null;
+    if (arg.startsWith("--output-dir=")) return arg.slice("--output-dir=".length) || null;
+  }
+  return null;
+}
 async function attachLinkedImages(result, config) {
   const content = result?.content;
   if (!config?.command || !Array.isArray(content) || content.some(item => item?.type === "image")) return;
@@ -24,12 +34,10 @@ async function attachLinkedImages(result, config) {
     .join("\n");
   // 本机 MCP 返回的文字不能自行扩大文件读取范围。
   // 工作目录之外，只有服务启动参数里显式指定的 --output-dir 可以作为截图来源。
-  const outputIndex = config.args?.findIndex(arg => arg === "--output-dir") ?? -1;
-  const outputArg = outputIndex >= 0 ? config.args[outputIndex + 1] : null;
+  const outputArg = outputDirArg(config.args);
   const cwd = path.resolve(config.cwd || process.cwd());
   const allowed = [cwd, ...(typeof outputArg === "string" ? [path.resolve(cwd, outputArg)] : [])];
   const roots = await Promise.all(allowed.map(dir => fs.promises.realpath(dir).catch(() => null)));
-  const inside = (file, dir) => dir && (file === dir || file.startsWith(dir + path.sep));
   const files = new Set();
   for (const [, target] of text.matchAll(/\]\(([^)\n]+?\.(?:png|jpe?g|webp|gif))\)/gi)) {
     if (files.size >= 4) break;
@@ -38,7 +46,7 @@ async function attachLinkedImages(result, config) {
   for (const file of files)
     try {
       const real = await fs.promises.realpath(file);
-      if (!roots.some(root => inside(real, root))) continue;
+      if (!roots.some(root => root && pathIsInside(root, real))) continue;
       const stat = await fs.promises.stat(real);
       if (!stat.isFile() || stat.size > 8 * 1024 * 1024) continue;
       content.push({
@@ -230,3 +238,4 @@ module.exports = function createMcp({ version, toolEnv, prepare = config => conf
 
   return { closeAll, routes: { "POST /api/mcp/list": handleList, "POST /api/mcp/call": handleCall } };
 };
+module.exports.attachLinkedImages = attachLinkedImages;
