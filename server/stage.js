@@ -92,6 +92,7 @@ function prepareBrowser(config, where) {
     const allow = extra.findIndex(item => item.startsWith("--remote-allow-origins=")),
       origins = new Set(allow < 0 ? [] : extra[allow].slice("--remote-allow-origins=".length).split(",").filter(Boolean));
     origins.add(`http://127.0.0.1:${bridgePort}`);
+    origins.add(`http://localhost:${bridgePort}`);
     origins.add(`http://127.0.0.1:${port}`);
     const line = `--remote-allow-origins=${[...origins].join(",")}`;
     allow < 0 ? extra.push(line) : (extra[allow] = line);

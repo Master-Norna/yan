@@ -80,7 +80,7 @@ test("接法由言补齐：在人写的 --config 上合并，人写了的照人�
   assert.match(path.basename(bare.args.at(-1)), /^playwright-[0-9a-f]{8}[.]json$/);
   assert.deepEqual(launched(bare).launchOptions.args, [
     "--remote-debugging-port=9288",
-    "--remote-allow-origins=http://127.0.0.1:8787,http://127.0.0.1:9288",
+    "--remote-allow-origins=http://127.0.0.1:8787,http://localhost:8787,http://127.0.0.1:9288",
     "--hide-crash-restore-bubble",
     "--window-position=-32000,-32000"
   ]);
@@ -108,7 +108,7 @@ test("接法由言补齐：在人写的 --config 上合并，人写了的照人�
   assert.equal(browser.userDataDir, "D:/p");
   assert.deepEqual(browser.launchOptions.args, [
     "--remote-debugging-port=9300",
-    "--remote-allow-origins=http://127.0.0.1:8787,http://127.0.0.1:9300",
+    "--remote-allow-origins=http://127.0.0.1:8787,http://localhost:8787,http://127.0.0.1:9300",
     "--window-position=0,0",
     "--hide-crash-restore-bubble"
   ]);
