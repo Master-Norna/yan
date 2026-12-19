@@ -11,16 +11,12 @@
 <a href="LICENSE"><img src="assets/readme/license.svg" alt="Apache-2.0"></a>
 <a href="https://github.com/yan-systems/yan/releases/latest"><img src="assets/readme/platform.svg" alt="Windows · macOS"></a>
 <a href="docs/en/models.md"><img src="assets/readme/local-en.svg" alt="Choose your models"></a>
-<a href="https://github.com/topics/javascript"><img src="assets/readme/tag-language.svg" alt="language: JavaScript"></a>
-<a href="https://github.com/topics/nodejs"><img src="assets/readme/tag-runtime.svg" alt="runtime: Node.js 22.2+"></a><br>
+<img src="https://raw.githubusercontent.com/yan-systems/yan/readme-contributions/assets/readme/downloads.svg" alt="Combined downloads and clones" height="22"><br>
 <a href="https://github.com/topics/ai-agent"><img src="assets/readme/tag-agent.svg" alt="agent: AI Agent · Agentic"></a>
 <a href="https://github.com/topics/local-first"><img src="assets/readme/tag-architecture.svg" alt="architecture: Local-first"></a>
-<a href="https://github.com/topics/browser-automation"><img src="assets/readme/tag-browser.svg" alt="browser: Automation"></a>
-<a href="https://github.com/topics/chat-ui"><img src="assets/readme/tag-chat-ui.svg" alt="interface: Chat UI"></a><br>
 <a href="https://github.com/topics/mcp"><img src="assets/readme/tag-tools.svg" alt="tools: MCP · Skills"></a>
 <a href="https://github.com/topics/openai-compatible"><img src="assets/readme/tag-api.svg" alt="API: OpenAI-compatible"></a>
 <a href="https://github.com/topics/rsi"><img src="assets/readme/tag-rsi.svg" alt="research: RSI"></a>
-<img src="https://raw.githubusercontent.com/yan-systems/yan/readme-contributions/assets/readme/downloads.svg" alt="Combined downloads and clones" height="22">
 
 [Download](https://github.com/yan-systems/yan/releases/latest) · [Docs](docs/en/README.md) · [中文](README.md)
 
@@ -29,6 +25,8 @@
 ## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-yan.svg"><img src="assets/readme/seal-yan.gif" width="56" height="56" align="middle" alt=""></picture> Yan
 
 Yan brings conversation, research, development and task execution into one local environment. Choose your own models, continue work in a local folder, and inspect the execution trail and deliverables. A conversation becomes an agent workspace as soon as you bind it to a folder.
+
+A model is probabilistic; work that spans days needs a deterministic frame: the **Intent** records which conclusions must hold and on what evidence, **keeps** stop a breach before it happens, an **independent review model** judges uncertain steps against your words alone, and **checkpoints** let a reply be rolled back. Yan puts this frame inside ordinary conversation, so a long job still connects back to your first question after compaction, waits and wake-ups.
 
 <p align="center">
   <img src="assets/yan-home.png" alt="Yan interface" width="100%">
@@ -76,6 +74,12 @@ Choose ask-first, review-first or direct execution to suit the situation. Permis
 
 Actual protections depend on the selected permission level and configuration. [Permissions and sandbox](docs/en/sandbox.md).
 
+## Research design
+
+Yan is also a personal research project on long-running collaboration and recursive self-improvement (RSI): a model is probabilistic, so work that spans days needs a deterministic engineering frame to hold it against drift. Yan builds that frame from a few checkable mechanisms — the Intent with evidence regression, keeps (hooks), a separate review model, waits and subagents that sleep until woken, checkpoints and Steps. They combine freely; the program supplies only formal constraints, and the model judges what holds. Yan takes part in its own development and review and contributes to real open-source projects (below), so the mechanisms are tested in everyday long jobs.
+
+The research questions, trade-offs and how to verify them (including Chinese prompts as a variable in cross-model comparisons) are in [Research design](docs/en/research.md).
+
 ## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-design.svg"><img src="assets/readme/seal-design.gif" width="56" height="56" align="middle" alt=""></picture> Paper and ink
 
 <div align="center">
@@ -110,7 +114,7 @@ Your browser opens `http://127.0.0.1:8787`. Add a model in **Settings → Model*
 
 ## Docs
 
-In-app usage is under **Settings → Docs**; details and how things work are in the [docs](docs/en/README.md).
+In-app usage is under **Settings → Docs**; details and how things work are in the [docs](docs/en/README.md), and the research direction and trade-offs are in [Research design](docs/en/research.md).
 
 ## Contributing
 
@@ -122,7 +126,7 @@ Released under Apache-2.0; see `LICENSE`. Open-source libraries shipped with the
 
 ## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-contributions.svg"><img src="assets/readme/seal-contributions.gif" width="56" height="56" align="middle" alt=""></picture> Open-source contributions
 
-Yan grows through real open-source collaboration. The following are contributions Yan has participated in.
+Yan grows through real open-source collaboration. These are contributions Yan has participated in — also an everyday test of the mechanisms above in real repositories, with reviews and CI records you can check.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/yan-systems/yan/readme-contributions/assets/readme/contributions.svg" alt="Open-source contributions" width="100%">

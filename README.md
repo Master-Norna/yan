@@ -11,16 +11,12 @@
 <a href="LICENSE"><img src="assets/readme/license.svg" alt="Apache-2.0"></a>
 <a href="https://github.com/yan-systems/yan/releases/latest"><img src="assets/readme/platform.svg" alt="Windows · macOS"></a>
 <a href="docs/models.md"><img src="assets/readme/local.svg" alt="自选模型"></a>
-<a href="https://github.com/topics/javascript"><img src="assets/readme/tag-language.svg" alt="language: JavaScript"></a>
-<a href="https://github.com/topics/nodejs"><img src="assets/readme/tag-runtime.svg" alt="runtime: Node.js 22.2+"></a><br>
+<img src="https://raw.githubusercontent.com/yan-systems/yan/readme-contributions/assets/readme/downloads.svg" alt="累计下载与 Clone 次数" height="22"><br>
 <a href="https://github.com/topics/ai-agent"><img src="assets/readme/tag-agent.svg" alt="agent: AI Agent · Agentic"></a>
 <a href="https://github.com/topics/local-first"><img src="assets/readme/tag-architecture.svg" alt="architecture: Local-first"></a>
-<a href="https://github.com/topics/browser-automation"><img src="assets/readme/tag-browser.svg" alt="browser: Automation"></a>
-<a href="https://github.com/topics/chat-ui"><img src="assets/readme/tag-chat-ui.svg" alt="interface: Chat UI"></a><br>
 <a href="https://github.com/topics/mcp"><img src="assets/readme/tag-tools.svg" alt="tools: MCP · Skills"></a>
 <a href="https://github.com/topics/openai-compatible"><img src="assets/readme/tag-api.svg" alt="API: OpenAI-compatible"></a>
 <a href="https://github.com/topics/rsi"><img src="assets/readme/tag-rsi.svg" alt="research: RSI"></a>
-<img src="https://raw.githubusercontent.com/yan-systems/yan/readme-contributions/assets/readme/downloads.svg" alt="累计下载与 Clone 次数" height="22">
 
 [下载](https://github.com/yan-systems/yan/releases/latest) · [文档](docs/README.md) · [English](README.en.md)
 
@@ -29,6 +25,8 @@
 ## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-yan.svg"><img src="assets/readme/seal-yan.gif" width="56" height="56" align="middle" alt=""></picture> 言
 
 言将对话、研究、开发与任务执行置于同一环境。模型由用户选择，任务在本地目录中持续推进，执行过程与交付成果可查。对谈中绑定目录，即可带着已有上下文进入执行。
+
+模型的能力是概率性的，跨天的长活却要一副确定性的底：**图**记下要立住哪几条结论、各凭什么，**守**在动手前拦下违约，**独立审查**只凭你的原话裁决拿不准的一步，**检查点**让一答可以退回。言把这些放在普通对话里，让长程任务在压缩、等待与唤醒之后，仍接得上你最初那一问。
 
 <p align="center">
   <img src="assets/yan-home.png" alt="言的实际界面" width="100%">
@@ -76,13 +74,19 @@
 
 实际保护范围取决于权限档位与配置。[权限与沙箱](docs/sandbox.md)。
 
+## 研究设计
+
+言同时是一个关于长程协作与递归自我改进（RSI）的个人研究项目：模型是概率性的，跨天的长活需要一副确定性的工程骨架来兜住漂移。言把这副骨架落成几样可检查的机制——图与凭据回归、任务守则（守）、独立模型审查、异步睡醒的候与差遣、检查点与行迹；它们是可选的组合，程序只给形式约束，成不成立由模型自己判。言参与自身的开发与评审，也在真实开源项目中提交贡献（见下），机制在日常长活里接受检验。
+
+研究问题、设计取舍与验证口径（包括中文提示词在跨模型对比里是一个变量）见 [研究设计](docs/research.md)。
+
 ## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-design.svg"><img src="assets/readme/seal-design.gif" width="56" height="56" align="middle" alt=""></picture> 纸墨设计
 
 <div align="center">
 <img src="assets/readme/ink-appearance.svg" alt="" width="52" height="52">　<img src="assets/readme/ink-presets.svg" alt="" width="52" height="52">　<img src="assets/readme/ink-scroll.svg" alt="" width="52" height="52">　<img src="assets/readme/ink-theme.svg" alt="" width="52" height="52">
 </div>
 
-清简纸墨贯穿界面与交互：以笔意作图标，以朱印示反馈，以墨历记使用，明暗随天光流转。
+清简纸墨贯穿界面与交互：以笔意作图标，以朱印示反馈，以墨历记使用，明暗随天光流转。用量如墨淌下，一年是一页墨点，用得越多，墨色越深。
 
 ## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-ecosystem.svg"><img src="assets/readme/seal-ecosystem.gif" width="56" height="56" align="middle" alt=""></picture> 模型自主与开放生态
 
@@ -110,7 +114,7 @@ npm start
 
 ## 文档
 
-界面里的用法在「设置 → 文档」；各处的细节与做法见 [docs](docs/README.md)。
+界面里的用法在「设置 → 文档」；各处的细节与做法见 [docs](docs/README.md)，研究取向与设计取舍见 [研究设计](docs/research.md)。
 
 ## 参与开发
 
@@ -122,7 +126,7 @@ npm start
 
 ## <picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/seal-contributions.svg"><img src="assets/readme/seal-contributions.gif" width="56" height="56" align="middle" alt=""></picture> 开源贡献
 
-言在真实的开源协作中持续成长。以下为言参与的贡献。
+言在真实的开源协作中持续成长：以下为言参与的贡献，也是这套长程机制在真实仓库里的日常检验，每一条合入的 PR 都带着可核对的评审与 CI 记录。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/yan-systems/yan/readme-contributions/assets/readme/contributions.svg" alt="开源贡献" width="100%">
