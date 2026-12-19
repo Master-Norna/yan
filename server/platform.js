@@ -107,33 +107,99 @@ function browserFiles() {
   };
 }
 
-// 系统代理（Windows「设置 → 网络 → 代理」，Clash、v2rayN 开「系统代理」写的就是这里）：浏览器跟它走，Node 的 fetch 不认。
-// 不跟的话，授权页在浏览器里开得了，桥接去换令牌、调接口却是直连，国内连不上。只认手填的那种，PAC 脚本与仅 SOCKS 的不管。
-// 返回 setGlobalProxyFromEnv 认的样子；没开代理是 null
-function systemProxy() {
-  if (!WIN) return null;
-  let text = "";
-  try {
-    text = spawnSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"], {
-      windowsHide: true,
-      encoding: "utf8",
-      timeout: 3000
-    }).stdout;
-  } catch {}
-  const value = name => (text?.match(new RegExp(`^\\s*${name}\\s+REG_\\w+\\s+(.*)$`, "m"))?.[1] || "").trim();
+// 系统代理（Windows「设置 → 网络 → 代理」、macOS「系统设置 → 网络 → 代理」，Clash、Surge、v2rayN 开「系统代理」写的就是这里）：
+// 浏览器跟它走，Node 的 fetch 不认。不跟的话，授权页在浏览器里开得了，桥接去换令牌、调接口却是直连，国内连不上。
+// 只认手填的 HTTP/HTTPS 代理，PAC 脚本与仅 SOCKS 的不管。返回 setGlobalProxyFromEnv 认的样子；没开代理是 null
+function parseWindowsProxy(text) {
+  const value = name => (String(text || "").match(new RegExp(`^\\s*${name}\\s+REG_\\w+\\s+(.*)$`, "m"))?.[1] || "").trim();
   if (!/^0x0*1$/i.test(value("ProxyEnable"))) return null;
-  // 「127.0.0.1:7890」或分协议的「http=…;https=…;socks=…」
+  // 「127.0.0.1:7890」或分协议的「http=…;https=…;socks=…」；协议键不区分大小写，只在首个「=」切分
   const server = value("ProxyServer"),
-    parts = Object.fromEntries(server.split(";").map(part => (part.includes("=") ? part.split("=") : ["", part]).map(s => s.trim())));
-  const address = parts.https || parts[""] || parts.http;
-  if (!address) return null;
-  const proxy = /^\w+:\/\//.test(address) ? address : `http://${address}`;
+    parts = Object.fromEntries(
+      server
+        .split(";")
+        .map(part => {
+          const eq = part.indexOf("=");
+          return eq < 0 ? ["", part.trim()] : [part.slice(0, eq).trim().toLowerCase(), part.slice(eq + 1).trim()];
+        })
+        .filter(([, addr]) => addr)
+    );
+  // 两个变量各取本协议的地址，缺了才回落另一协议：只配了一种代理时两边都走它
+  const httpsAddress = parts.https || parts[""] || parts.http,
+    httpAddress = parts.http || parts[""] || parts.https;
+  if (!httpsAddress && !httpAddress) return null;
+  const proxy = address => (/^\w+:\/\//.test(address) ? address : `http://${address}`);
   // 例外：照写的主机名与「*.域名」留下；「192.168.*」这类网段、<local> Node 的 NO_PROXY 认不了，交给代理软件自己的直连规则
   const bypass = value("ProxyOverride")
     .split(";")
     .map(entry => entry.trim().replace(/^\*\./, "."))
     .filter(entry => entry && !entry.includes("*") && !entry.includes("<"));
-  return { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, NO_PROXY: [...new Set(["localhost", "127.0.0.1", "::1", ...bypass])].join(",") };
+  return {
+    HTTPS_PROXY: proxy(httpsAddress || httpAddress),
+    HTTP_PROXY: proxy(httpAddress || httpsAddress),
+    NO_PROXY: [...new Set(["localhost", "127.0.0.1", "::1", ...bypass])].join(",")
+  };
+}
+function parseMacProxy(text) {
+  const body = String(text || ""),
+    field = name => (body.match(new RegExp(`^\\s*${name}\\s*:\\s*(.+)$`, "m"))?.[1] || "").trim(),
+    endpoint = (enable, hostKey, portKey) => {
+      if (field(enable) !== "1") return "";
+      const host = field(hostKey),
+        port = field(portKey);
+      if (!host) return "";
+      if (/^\w+:\/\//.test(host)) return host;
+      const addr = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+      return port && /^\d+$/.test(port) ? `http://${addr}:${port}` : `http://${addr}`;
+    };
+  const httpsProxy = endpoint("HTTPSEnable", "HTTPSProxy", "HTTPSPort"),
+    httpProxy = endpoint("HTTPEnable", "HTTPProxy", "HTTPPort");
+  if (!httpsProxy && !httpProxy) return null;
+  const block = body.match(/ExceptionsList\s*:\s*<array>\s*\{([\s\S]*?)\}/)?.[1] || "",
+    bypass = [...block.matchAll(/^\s*\d+\s*:\s*(.+)$/gm)]
+      .map(match => match[1].trim().replace(/^\*\./, "."))
+      .filter(entry => entry && !entry.includes("*") && !entry.includes("<") && !entry.includes("/"));
+  // 两个变量各取本协议的地址，缺了才回落另一协议
+  return {
+    HTTPS_PROXY: httpsProxy || httpProxy,
+    HTTP_PROXY: httpProxy || httpsProxy,
+    NO_PROXY: [...new Set(["localhost", "127.0.0.1", "::1", ...bypass])].join(",")
+  };
+}
+function systemProxy() {
+  if (WIN) {
+    try {
+      const text = spawnSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"], {
+        windowsHide: true,
+        encoding: "utf8",
+        timeout: 3000
+      }).stdout;
+      return parseWindowsProxy(text);
+    } catch {
+      return null;
+    }
+  }
+  if (MAC) {
+    try {
+      const text = spawnSync("scutil", ["--proxy"], { encoding: "utf8", timeout: 3000 }).stdout;
+      return parseMacProxy(text);
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
-module.exports = { openUrl, openPath, reveal, OWN_GROUP, killTree, killTreeSync, curlProbe, browserFiles, systemProxy };
+module.exports = {
+  openUrl,
+  openPath,
+  reveal,
+  OWN_GROUP,
+  killTree,
+  killTreeSync,
+  curlProbe,
+  browserFiles,
+  systemProxy,
+  parseWindowsProxy,
+  parseMacProxy
+};
